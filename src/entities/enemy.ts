@@ -1,6 +1,7 @@
 import { approach, normalize } from '../engine/math';
-import { moveAndCollideTopDown } from '../engine/physics';
+import { findWalkableSpawnAround, moveAndCollideTopDown } from '../engine/physics';
 import type { ElementType, EnemyKind, Facing, ParsedLevel, Rect } from '../engine/types';
+import { getEnemyBiomeTheme, type EnemyBiomeTheme } from '../render/enemyPalettes';
 
 export interface EnemyProjectileSpawn {
   x: number;
@@ -23,9 +24,53 @@ export interface StatusTickEvent {
   label: string;
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  const full =
+    clean.length === 3
+      ? `${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`
+      : clean;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+    return `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+}
+
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radii: number | [number, number, number, number],
+): void {
+  const maxR = Math.max(0, Math.min(Math.abs(w) * 0.5, Math.abs(h) * 0.5));
+  const [rawTl, rawTr, rawBr, rawBl] =
+    typeof radii === 'number' ? [radii, radii, radii, radii] : radii;
+  const tl = Math.min(maxR, Math.max(0, rawTl));
+  const tr = Math.min(maxR, Math.max(0, rawTr));
+  const br = Math.min(maxR, Math.max(0, rawBr));
+  const bl = Math.min(maxR, Math.max(0, rawBl));
+
+  ctx.moveTo(x + tl, y);
+  ctx.lineTo(x + w - tr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + tr);
+  ctx.lineTo(x + w, y + h - br);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
+  ctx.lineTo(x + bl, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - bl);
+  ctx.lineTo(x, y + tl);
+  ctx.quadraticCurveTo(x, y, x + tl, y);
+  ctx.closePath();
+}
+
 export class Enemy {
   public readonly id: number;
   public readonly kind: EnemyKind;
+  public readonly levelId: number;
   public x: number;
   public y: number;
   public readonly w: number;
@@ -66,10 +111,14 @@ export class Enemy {
   private leapDirY = 0;
   private bossPatternIndex = 0;
   private bossAttackKind: 'ring' | 'spread' = 'spread';
+  private orbiterShotIndex = 0;
+  private slamCount = 0;
+  private telegraphProgress = 0;
 
-  constructor(id: number, kind: EnemyKind, x: number, y: number) {
+  constructor(id: number, kind: EnemyKind, x: number, y: number, levelId = 1) {
     this.id = id;
     this.kind = kind;
+    this.levelId = levelId;
 
     switch (kind) {
       case 'crawler':
@@ -112,6 +161,39 @@ export class Enemy {
         this.scoreValue = 1500;
         this.stompImmune = false;
         break;
+      case 'orbiter':
+        this.w = 28;
+        this.h = 28;
+        this.hp = 45;
+        this.contactDamage = 8;
+        this.scoreValue = 180;
+        this.stompImmune = false;
+        this.jumpZ = 8 + Math.sin(this.id) * 4;
+        break;
+      case 'bulwark':
+        this.w = 40;
+        this.h = 38;
+        this.hp = 110;
+        this.contactDamage = 14;
+        this.scoreValue = 320;
+        this.stompImmune = true;
+        break;
+      case 'bomber':
+        this.w = 30;
+        this.h = 30;
+        this.hp = 35;
+        this.contactDamage = 12;
+        this.scoreValue = 220;
+        this.stompImmune = false;
+        break;
+      case 'phantom':
+        this.w = 28;
+        this.h = 34;
+        this.hp = 55;
+        this.contactDamage = 12;
+        this.scoreValue = 260;
+        this.stompImmune = false;
+        break;
     }
 
     this.maxHp = this.hp;
@@ -119,6 +201,10 @@ export class Enemy {
     this.x = x - this.w * 0.5;
     this.y = y - this.h * 0.5;
     this.aiTimer = 0.6 + Math.random() * 0.8;
+  }
+
+  public getBiomeTheme(): EnemyBiomeTheme {
+    return getEnemyBiomeTheme(this.levelId);
   }
 
   get corroded(): boolean {
@@ -267,7 +353,14 @@ export class Enemy {
     if (this.dead) return false;
     this.hp = Math.max(0, this.hp - amount);
     this.hurtFlashTimer = 0.14;
-    const kbResist = this.kind === 'boss' ? 0.25 : this.kind === 'charger' ? 0.5 : 1;
+    const kbResist =
+      this.kind === 'boss'
+        ? 0.25
+        : this.kind === 'bulwark'
+          ? 0.2
+          : this.kind === 'charger'
+            ? 0.5
+            : 1;
     this.vx = knockX * kbResist;
     this.vy = knockY * kbResist;
     if (this.hp <= 0) {
@@ -281,6 +374,7 @@ export class Enemy {
     let landedShockwave = false;
     if (this.dead) return { projectiles, landedShockwave };
 
+    const theme = this.getBiomeTheme();
     this.animTime += dt;
     if (this.hurtFlashTimer > 0) this.hurtFlashTimer = Math.max(0, this.hurtFlashTimer - dt);
 
@@ -303,7 +397,7 @@ export class Enemy {
     if (this.hurtFlashTimer > 0) {
       this.vx = approach(this.vx, 0, 600 * dt);
       this.vy = approach(this.vy, 0, 600 * dt);
-      if (this.kind !== 'jumper' && this.kind !== 'boss') {
+      if (this.kind !== 'jumper' && this.kind !== 'boss' && this.kind !== 'orbiter') {
         this.jumpZ = approach(this.jumpZ, 0, 220 * dt);
       }
       moveAndCollideTopDown(this, level, dt);
@@ -367,7 +461,10 @@ export class Enemy {
           this.vx = dirToPlayer.x * speed;
           this.vy = dirToPlayer.y * speed;
         } else if (dist < 200) {
-          const retreat = normalize(-dirToPlayer.x * 0.8 + tangentX * 0.5, -dirToPlayer.y * 0.8 + tangentY * 0.5);
+          const retreat = normalize(
+            -dirToPlayer.x * 0.8 + tangentX * 0.5,
+            -dirToPlayer.y * 0.8 + tangentY * 0.5,
+          );
           this.vx = retreat.x * speed;
           this.vy = retreat.y * speed;
         } else {
@@ -386,7 +483,7 @@ export class Enemy {
             vy: Math.sin(angle) * projSpeed,
             radius: 6,
             damage: 10,
-            color: '#c084fc',
+            color: theme.projectile,
           });
           this.aiTimer = 1.9;
         }
@@ -424,6 +521,188 @@ export class Enemy {
           if (this.aiTimer <= 0) {
             this.actionState = 'patrol';
             this.aiTimer = 1.2;
+          }
+        }
+        break;
+      }
+
+      case 'orbiter': {
+        this.jumpZ = 8 + Math.sin(this.animTime * 4.5 + this.id) * 4;
+        if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+        const speed = 96 * speedMult;
+        const orbitSign = this.id % 2 === 0 ? 1 : -1;
+        const tangentX = -dirToPlayer.y * orbitSign;
+        const tangentY = dirToPlayer.x * orbitSign;
+
+        if (dist > 210) {
+          const approachDir = normalize(
+            dirToPlayer.x * 0.8 + tangentX * 0.6,
+            dirToPlayer.y * 0.8 + tangentY * 0.6,
+          );
+          this.vx = approachDir.x * speed;
+          this.vy = approachDir.y * speed;
+        } else if (dist < 160) {
+          const retreatDir = normalize(
+            -dirToPlayer.x * 0.78 + tangentX * 0.62,
+            -dirToPlayer.y * 0.78 + tangentY * 0.62,
+          );
+          this.vx = retreatDir.x * speed;
+          this.vy = retreatDir.y * speed;
+        } else {
+          this.vx = tangentX * speed;
+          this.vy = tangentY * speed;
+        }
+
+        this.aiTimer -= dt;
+        if (this.aiTimer <= 0 && dist < 620) {
+          const baseAngle = Math.atan2(dy, dx);
+          const spread = this.orbiterShotIndex % 2 === 0 ? 0.14 : 0.24;
+          const offsets = [-spread, spread];
+          this.orbiterShotIndex += 1;
+          const projSpeed = 275;
+          for (const offset of offsets) {
+            const a = baseAngle + offset;
+            projectiles.push({
+              x: this.centerX + Math.cos(a) * 15,
+              y: this.centerY + Math.sin(a) * 15,
+              vx: Math.cos(a) * projSpeed,
+              vy: Math.sin(a) * projSpeed,
+              radius: 5.5,
+              damage: 9,
+              color: theme.projectile,
+            });
+          }
+          this.aiTimer = 1.7;
+        }
+        break;
+      }
+
+      case 'bulwark': {
+        this.aiTimer -= dt;
+        if (this.actionState === 'patrol') {
+          this.telegraphProgress = 0;
+          const speed = 54 * speedMult;
+          this.vx = dirToPlayer.x * speed;
+          this.vy = dirToPlayer.y * speed;
+          if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+          if (dist < 220 && this.aiTimer <= 0) {
+            this.actionState = 'windup';
+            this.aiTimer = 0.65;
+            this.telegraphProgress = 0;
+            this.vx = 0;
+            this.vy = 0;
+          }
+        } else if (this.actionState === 'windup') {
+          this.vx = 0;
+          this.vy = 0;
+          this.telegraphProgress = Math.min(1, 1 - Math.max(0, this.aiTimer) / 0.65);
+          if (this.aiTimer <= 0) {
+            landedShockwave = true;
+            const baseAngle = this.slamCount % 2 === 0 ? 0 : Math.PI * 0.25;
+            this.slamCount += 1;
+            const orbSpeed = 200;
+            for (let i = 0; i < 4; i++) {
+              const a = baseAngle + i * (Math.PI * 0.5);
+              projectiles.push({
+                x: this.centerX + Math.cos(a) * 22,
+                y: this.centerY + Math.sin(a) * 22,
+                vx: Math.cos(a) * orbSpeed,
+                vy: Math.sin(a) * orbSpeed,
+                radius: 7,
+                damage: 12,
+                color: theme.projectileAlt,
+              });
+            }
+            this.actionState = 'patrol';
+            this.aiTimer = 2.4;
+            this.telegraphProgress = 0;
+          }
+        }
+        break;
+      }
+
+      case 'bomber': {
+        if (this.actionState === 'patrol') {
+          this.telegraphProgress = 0;
+          const speed = 108 * speedMult;
+          this.vx = dirToPlayer.x * speed;
+          this.vy = dirToPlayer.y * speed;
+          if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+          if (dist < 92) {
+            this.actionState = 'windup';
+            this.aiTimer = 0.72;
+            this.telegraphProgress = 0;
+            this.vx = 0;
+            this.vy = 0;
+          }
+        } else if (this.actionState === 'windup') {
+          this.vx = 0;
+          this.vy = 0;
+          this.aiTimer -= dt;
+          this.telegraphProgress = Math.min(1, 1 - Math.max(0, this.aiTimer) / 0.72);
+          if (this.aiTimer <= 0) {
+            this.dead = true;
+            landedShockwave = true;
+            const count = 6;
+            const orbSpeed = 235;
+            for (let i = 0; i < count; i++) {
+              const a = (i * Math.PI * 2) / count;
+              projectiles.push({
+                x: this.centerX + Math.cos(a) * 14,
+                y: this.centerY + Math.sin(a) * 14,
+                vx: Math.cos(a) * orbSpeed,
+                vy: Math.sin(a) * orbSpeed,
+                radius: 6.5,
+                damage: 11,
+                color: theme.projectile,
+              });
+            }
+          }
+        }
+        break;
+      }
+
+      case 'phantom': {
+        this.aiTimer -= dt;
+        if (this.actionState === 'patrol') {
+          this.telegraphProgress = 0;
+          const speed = 80 * speedMult;
+          this.vx = dirToPlayer.x * speed;
+          this.vy = dirToPlayer.y * speed;
+          if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+          if (this.aiTimer <= 0) {
+            const blinkPos = findWalkableSpawnAround(level, playerCx, playerCy, 95, 165);
+            this.x = blinkPos.x - this.w * 0.5;
+            this.y = blinkPos.y - this.h * 0.5;
+            const aim = normalize(playerCx - this.centerX, playerCy - this.centerY);
+            this.chargeDirX = aim.x || this.facing;
+            this.chargeDirY = aim.y;
+            this.facing = this.chargeDirX >= 0 ? 1 : -1;
+            this.actionState = 'windup';
+            this.aiTimer = 0.42;
+            this.telegraphProgress = 0;
+            this.vx = 0;
+            this.vy = 0;
+          }
+        } else if (this.actionState === 'windup') {
+          this.vx = 0;
+          this.vy = 0;
+          this.telegraphProgress = Math.min(1, 1 - Math.max(0, this.aiTimer) / 0.42);
+          if (this.aiTimer <= 0) {
+            this.actionState = 'charge';
+            this.aiTimer = 0.34;
+            this.telegraphProgress = 0;
+            this.vx = this.chargeDirX * 310 * speedMult;
+            this.vy = this.chargeDirY * 310 * speedMult;
+          }
+        } else if (this.actionState === 'charge') {
+          this.vx = this.chargeDirX * 310 * speedMult;
+          this.vy = this.chargeDirY * 310 * speedMult;
+          if (this.aiTimer <= 0) {
+            this.actionState = 'patrol';
+            this.aiTimer = 1.45;
+            this.vx = 0;
+            this.vy = 0;
           }
         }
         break;
@@ -478,14 +757,12 @@ export class Enemy {
                   vy: Math.sin(a) * orbSpeed,
                   radius: 8,
                   damage: 10,
-                  color: enraged ? '#fb7185' : '#a855f7',
+                  color: enraged ? '#fb7185' : theme.arcane.mid,
                 });
               }
             } else {
               const baseAngle = Math.atan2(dy, dx);
-              const offsets = enraged
-                ? [-0.42, -0.21, 0, 0.21, 0.42]
-                : [-0.26, 0, 0.26];
+              const offsets = enraged ? [-0.42, -0.21, 0, 0.21, 0.42] : [-0.26, 0, 0.26];
               const orbSpeed = enraged ? 310 : 265;
               for (const offset of offsets) {
                 const a = baseAngle + offset;
@@ -496,7 +773,7 @@ export class Enemy {
                   vy: Math.sin(a) * orbSpeed,
                   radius: 8,
                   damage: 10,
-                  color: enraged ? '#fb7185' : '#c084fc',
+                  color: enraged ? '#fb7185' : theme.projectile,
                 });
               }
             }
@@ -525,7 +802,7 @@ export class Enemy {
                 vy: Math.sin(a) * orbSpeed,
                 radius: 7,
                 damage: 10,
-                color: '#f43f5e',
+                color: enraged ? '#f43f5e' : theme.projectileAlt,
               });
             }
             this.actionState = 'patrol';
@@ -538,21 +815,29 @@ export class Enemy {
       }
     }
 
-    const move = moveAndCollideTopDown(this, level, dt);
-    moveHitWall = move.hitX || move.hitY;
+    if (!this.dead) {
+      const move = moveAndCollideTopDown(this, level, dt);
+      moveHitWall = move.hitX || move.hitY;
 
-    if (this.kind === 'charger' && this.actionState === 'charge' && moveHitWall) {
-      this.actionState = 'patrol';
-      this.aiTimer = 1.1;
-      this.vx = 0;
-      this.vy = 0;
+      if (
+        (this.kind === 'charger' || this.kind === 'phantom') &&
+        this.actionState === 'charge' &&
+        moveHitWall
+      ) {
+        this.actionState = 'patrol';
+        this.aiTimer = this.kind === 'phantom' ? 1.45 : 1.1;
+        this.vx = 0;
+        this.vy = 0;
+      }
     }
 
     return { projectiles, landedShockwave };
   }
 
   render(ctx: CanvasRenderingContext2D): void {
-    if (this.dead) return;
+    if (this.dead || !Number.isFinite(this.x) || !Number.isFinite(this.y)) return;
+    const theme = this.getBiomeTheme();
+    const [tr, tg, tb] = theme.telegraphRgb;
     const flash = this.hurtFlashTimer > 0;
     const cx = this.centerX;
     const bottomY = this.y + this.h;
@@ -563,7 +848,7 @@ export class Enemy {
     if (this.kind === 'charger' && this.actionState === 'windup') {
       ctx.save();
       const pulse = 0.55 + Math.sin(this.animTime * 28) * 0.35;
-      ctx.strokeStyle = `rgba(249, 115, 22, ${pulse.toFixed(3)})`;
+      ctx.strokeStyle = `rgba(${tr}, ${tg}, ${tb}, ${pulse.toFixed(3)})`;
       ctx.lineWidth = 3;
       ctx.setLineDash([10, 8]);
       ctx.beginPath();
@@ -574,20 +859,90 @@ export class Enemy {
       ctx.restore();
     }
 
+    // Bulwark pulsing expanding slam warning ring
+    if (this.kind === 'bulwark' && this.actionState === 'windup') {
+      ctx.save();
+      const prog = this.telegraphProgress;
+      const ringR = 24 + prog * 86;
+      const pulse = 0.45 + Math.sin(this.animTime * 22) * 0.25;
+      ctx.strokeStyle = `rgba(${tr}, ${tg}, ${tb}, ${Math.min(0.95, pulse + prog * 0.35).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${tr}, ${tg}, ${tb}, ${(0.08 + prog * 0.14).toFixed(3)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(cx, bottomY - 4, ringR, ringR * 0.52, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(${tr}, ${tg}, ${tb}, 0.55)`;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.ellipse(cx, bottomY - 4, 110, 57, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Bomber armed detonation danger ring (radius 84)
+    if (this.kind === 'bomber' && this.actionState === 'windup') {
+      ctx.save();
+      const prog = this.telegraphProgress;
+      const pulse = 0.5 + Math.sin(this.animTime * (20 + prog * 24)) * 0.35;
+      ctx.fillStyle = `rgba(${tr}, ${tg}, ${tb}, ${(0.1 + prog * 0.2).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(${tr}, ${tg}, ${tb}, ${Math.min(0.98, 0.55 + pulse * 0.4).toFixed(3)})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(this.centerX, this.centerY, 84, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.35 + prog * 0.45).toFixed(3)})`;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.arc(this.centerX, this.centerY, 20 + prog * 64, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Phantom dashed lunge aim line
+    if (this.kind === 'phantom' && this.actionState === 'windup') {
+      ctx.save();
+      const pulse = 0.6 + Math.sin(this.animTime * 34) * 0.3;
+      ctx.strokeStyle = `rgba(${tr}, ${tg}, ${tb}, ${pulse.toFixed(3)})`;
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(this.centerX, this.centerY);
+      ctx.lineTo(this.centerX + this.chargeDirX * 190, this.centerY + this.chargeDirY * 190);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.translate(cx, bottomY - this.jumpZ);
     ctx.scale(this.facing, 1);
 
     if (this.kind === 'crawler') {
-      this.renderCrawler(ctx, flash);
+      this.renderCrawler(ctx, flash, theme);
     } else if (this.kind === 'jumper') {
-      this.renderJumper(ctx, flash);
+      this.renderJumper(ctx, flash, theme);
     } else if (this.kind === 'spitter') {
-      this.renderSpitter(ctx, flash);
+      this.renderSpitter(ctx, flash, theme);
     } else if (this.kind === 'charger') {
-      this.renderCharger(ctx, flash);
+      this.renderCharger(ctx, flash, theme);
     } else if (this.kind === 'boss') {
-      this.renderBoss(ctx, flash);
+      this.renderBoss(ctx, flash, theme);
+    } else if (this.kind === 'orbiter') {
+      this.renderOrbiter(ctx, flash, theme);
+    } else if (this.kind === 'bulwark') {
+      this.renderBulwark(ctx, flash, theme);
+    } else if (this.kind === 'bomber') {
+      this.renderBomber(ctx, flash, theme);
+    } else if (this.kind === 'phantom') {
+      this.renderPhantom(ctx, flash, theme);
     }
 
     ctx.restore();
@@ -606,7 +961,11 @@ export class Enemy {
     }
   }
 
-  private renderStatusEffects(ctx: CanvasRenderingContext2D, cx: number, bodyBottomY: number): void {
+  private renderStatusEffects(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    bodyBottomY: number,
+  ): void {
     const bodyCenterY = bodyBottomY - this.h * 0.5;
 
     if (this.corroded) {
@@ -695,12 +1054,13 @@ export class Enemy {
 
   private renderGroundShadow(ctx: CanvasRenderingContext2D, cx: number, bottomY: number): void {
     ctx.save();
+    const baseRy = this.kind === 'boss' ? 8 : this.kind === 'bulwark' ? 6.4 : 4.2;
+    const widthScale = this.kind === 'phantom' ? 0.4 : 0.52;
     if (this.jumpZ <= 1) {
-      const rx = this.w * 0.52;
-      const ry = this.kind === 'boss' ? 8 : 4.2;
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.32)';
+      const rx = this.w * widthScale;
+      ctx.fillStyle = this.kind === 'phantom' ? 'rgba(2, 6, 23, 0.2)' : 'rgba(2, 6, 23, 0.32)';
       ctx.beginPath();
-      ctx.ellipse(cx, bottomY - 0.5, rx, ry, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, bottomY - 0.5, rx, baseRy, 0, 0, Math.PI * 2);
       ctx.fill();
     } else {
       const airFactor = Math.max(0.35, 1 - this.jumpZ / 95);
@@ -714,12 +1074,16 @@ export class Enemy {
     ctx.restore();
   }
 
-  private renderCrawler(ctx: CanvasRenderingContext2D, flash: boolean): void {
+  private renderCrawler(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
     const bob = Math.sin(this.animTime * 11) * 1.1;
     const scuttle = this.animTime * 18;
 
     // Dark underbelly
-    ctx.fillStyle = flash ? '#fecaca' : '#2a0808';
+    ctx.fillStyle = flash ? theme.accent.highlight : theme.outline.primary;
     ctx.beginPath();
     ctx.ellipse(0, -4.5 + bob * 0.3, 12.5, 4.2, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -733,7 +1097,7 @@ export class Enemy {
       const stride = Math.sin(phase) * 2.4;
       const lift = Math.max(0, Math.cos(phase)) * 1.9;
       const bx = legBases[i];
-      ctx.strokeStyle = flash ? '#fda4af' : '#7f1d1d';
+      ctx.strokeStyle = flash ? theme.accent.rim : theme.primary.dark;
       ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(bx, -5.5);
@@ -741,7 +1105,7 @@ export class Enemy {
       ctx.lineTo(bx + stride, -lift);
       ctx.stroke();
 
-      ctx.strokeStyle = flash ? '#ffffff' : '#b91c1c';
+      ctx.strokeStyle = flash ? '#ffffff' : theme.primary.mid;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(bx, -5.5);
@@ -751,7 +1115,7 @@ export class Enemy {
 
     // Animated mandibles/pincers
     const snap = Math.sin(this.animTime * 10) * 1.2;
-    ctx.strokeStyle = flash ? '#ffffff' : '#e2e8f0';
+    ctx.strokeStyle = flash ? '#ffffff' : theme.accent.highlight;
     ctx.lineWidth = 1.9;
     ctx.beginPath();
     ctx.moveTo(11, -6 + bob * 0.4);
@@ -760,16 +1124,16 @@ export class Enemy {
     ctx.quadraticCurveTo(17, -9 - snap * 0.7, 16, -6 - snap * 0.5);
     ctx.stroke();
 
-    // Segmented glossy crimson beetle-slime shell
+    // Segmented glossy biome beetle-slime shell
     const shellGrad = ctx.createLinearGradient(-4, -23 + bob, 4, -4);
     if (flash) {
       shellGrad.addColorStop(0, '#ffffff');
-      shellGrad.addColorStop(1, '#fecaca');
+      shellGrad.addColorStop(1, theme.accent.highlight);
     } else {
-      shellGrad.addColorStop(0, '#fb7185');
-      shellGrad.addColorStop(0.26, '#ef4444');
-      shellGrad.addColorStop(0.68, '#b91c1c');
-      shellGrad.addColorStop(1, '#7f1d1d');
+      shellGrad.addColorStop(0, theme.primary.light);
+      shellGrad.addColorStop(0.26, theme.primary.mid);
+      shellGrad.addColorStop(0.68, theme.primary.dark);
+      shellGrad.addColorStop(1, theme.primary.deep);
     }
 
     ctx.fillStyle = shellGrad;
@@ -780,7 +1144,7 @@ export class Enemy {
     ctx.closePath();
     ctx.fill();
 
-    // Dark carapace segment seams & coral rims
+    // Dark carapace segment seams & biome rims
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(-14.2, -6.5 + bob * 0.3);
@@ -791,14 +1155,14 @@ export class Enemy {
 
     const seams = [-5.5, 2.5];
     for (const sx of seams) {
-      ctx.strokeStyle = flash ? '#fca5a5' : '#450a0a';
+      ctx.strokeStyle = flash ? theme.accent.rim : theme.outline.primary;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(sx - 2, -24 + bob);
       ctx.quadraticCurveTo(sx + 2.5, -14 + bob, sx - 1, -5);
       ctx.stroke();
 
-      ctx.strokeStyle = flash ? '#ffffff' : 'rgba(254, 202, 202, 0.45)';
+      ctx.strokeStyle = flash ? '#ffffff' : hexToRgba(theme.accent.rim, 0.45);
       ctx.lineWidth = 0.9;
       ctx.beginPath();
       ctx.moveTo(sx - 0.6, -24 + bob);
@@ -807,7 +1171,7 @@ export class Enemy {
     }
 
     // Organic dark spots
-    ctx.fillStyle = flash ? '#fecaca' : 'rgba(69, 10, 10, 0.55)';
+    ctx.fillStyle = flash ? theme.accent.highlight : hexToRgba(theme.primary.deep, 0.55);
     ctx.beginPath();
     ctx.ellipse(-9.5, -13 + bob * 0.7, 2.8, 2.1, -0.3, 0, Math.PI * 2);
     ctx.ellipse(-1.2, -16.5 + bob * 0.8, 2.5, 1.8, 0.2, 0, Math.PI * 2);
@@ -815,7 +1179,7 @@ export class Enemy {
     ctx.restore();
 
     // Shell outline
-    ctx.strokeStyle = flash ? '#ffffff' : '#450a0a';
+    ctx.strokeStyle = flash ? '#ffffff' : theme.outline.primary;
     ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(-14.2, -6.5 + bob * 0.3);
@@ -830,12 +1194,12 @@ export class Enemy {
     ctx.ellipse(-3, -18.5 + bob, 5.5, 2, -0.25, 0, Math.PI * 2);
     ctx.fill();
 
-    // Glowing amber eye under head plate
-    ctx.fillStyle = '#450a0a';
+    // Glowing eye under head plate
+    ctx.fillStyle = theme.eye.socket;
     ctx.beginPath();
     ctx.ellipse(9.2, -11.5 + bob * 0.5, 3.6, 2.8, -0.1, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#fde047';
+    ctx.fillStyle = theme.eye.core;
     ctx.beginPath();
     ctx.ellipse(9.8, -11.4 + bob * 0.5, 2.3, 1.8, -0.1, 0, Math.PI * 2);
     ctx.fill();
@@ -847,7 +1211,7 @@ export class Enemy {
     // Twitching antennae with glowing bulbs
     const tw1 = Math.sin(this.animTime * 14) * 2.1;
     const tw2 = Math.cos(this.animTime * 11 + 0.8) * 1.9;
-    ctx.strokeStyle = flash ? '#ffffff' : '#7f1d1d';
+    ctx.strokeStyle = flash ? '#ffffff' : theme.primary.dark;
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(8, -18 + bob);
@@ -856,25 +1220,28 @@ export class Enemy {
     ctx.quadraticCurveTo(9, -27 + bob + tw2, 13.5, -27.5 + bob + tw2);
     ctx.stroke();
 
-    ctx.fillStyle = '#fde047';
+    ctx.fillStyle = theme.glow.bright;
     ctx.beginPath();
     ctx.arc(17, -23.5 + bob + tw1, 1.8, 0, Math.PI * 2);
     ctx.arc(13.5, -27.5 + bob + tw2, 1.5, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  private renderJumper(ctx: CanvasRenderingContext2D, flash: boolean): void {
+  private renderJumper(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
     const airborne = this.jumpZ > 4;
     const bob = airborne ? 0 : Math.sin(this.animTime * 6.5) * 1.8;
     const sacPuff = airborne ? 1.5 : 1 + Math.sin(this.animTime * 5.2) * 1.8;
 
-    // Hind webbed legs (extended trailing when airborne, folded when grounded)
-    ctx.fillStyle = flash ? '#dcfce7' : '#15803d';
-    ctx.strokeStyle = flash ? '#ffffff' : '#052e16';
+    // Hind webbed legs
+    ctx.fillStyle = flash ? theme.accent.highlight : theme.secondary.dark;
+    ctx.strokeStyle = flash ? '#ffffff' : theme.outline.secondary;
     ctx.lineWidth = 1.2;
     ctx.lineJoin = 'round';
     if (airborne) {
-      // Stretched trailing webbed hind leg
       ctx.beginPath();
       ctx.moveTo(-7, -9);
       ctx.lineTo(-17, -2);
@@ -885,7 +1252,6 @@ export class Enemy {
       ctx.fill();
       ctx.stroke();
 
-      // Extended forelimb
       ctx.beginPath();
       ctx.moveTo(8, -8);
       ctx.lineTo(15, -3);
@@ -895,7 +1261,6 @@ export class Enemy {
       ctx.fill();
       ctx.stroke();
     } else {
-      // Folded muscular hind thigh + webbed foot
       ctx.beginPath();
       ctx.ellipse(-8.5, -8.5 + bob * 0.5, 7, 6.2, -0.35, 0, Math.PI * 2);
       ctx.fill();
@@ -915,30 +1280,30 @@ export class Enemy {
     const sacGrad = ctx.createRadialGradient(8.5, -9.5 + bob, 1, 8.5, -9.5 + bob, 6.5);
     if (flash) {
       sacGrad.addColorStop(0, '#ffffff');
-      sacGrad.addColorStop(1, '#dcfce7');
+      sacGrad.addColorStop(1, theme.accent.highlight);
     } else {
-      sacGrad.addColorStop(0, '#d9f99d');
-      sacGrad.addColorStop(0.65, '#84cc16');
-      sacGrad.addColorStop(1, '#4d7c0f');
+      sacGrad.addColorStop(0, theme.arcane.light);
+      sacGrad.addColorStop(0.65, theme.secondary.light);
+      sacGrad.addColorStop(1, theme.secondary.mid);
     }
     ctx.fillStyle = sacGrad;
     ctx.beginPath();
     ctx.ellipse(8.2, -8.5 + bob * 0.8, 5.2 + sacPuff * 0.85, 4 + sacPuff * 0.65, 0.15, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = flash ? '#ffffff' : '#14532d';
+    ctx.strokeStyle = flash ? '#ffffff' : theme.outline.secondary;
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Plump toxic-green slime frog body
+    // Plump biome slime frog body
     const bodyGrad = ctx.createLinearGradient(-4, -24 + bob, 4, -2);
     if (flash) {
       bodyGrad.addColorStop(0, '#ffffff');
-      bodyGrad.addColorStop(1, '#bbf7d0');
+      bodyGrad.addColorStop(1, theme.secondary.light);
     } else {
-      bodyGrad.addColorStop(0, '#86efac');
-      bodyGrad.addColorStop(0.32, '#22c55e');
-      bodyGrad.addColorStop(0.75, '#16a34a');
-      bodyGrad.addColorStop(1, '#14532d');
+      bodyGrad.addColorStop(0, theme.secondary.light);
+      bodyGrad.addColorStop(0.32, theme.secondary.mid);
+      bodyGrad.addColorStop(0.75, theme.secondary.dark);
+      bodyGrad.addColorStop(1, theme.secondary.deep);
     }
 
     ctx.fillStyle = bodyGrad;
@@ -950,35 +1315,35 @@ export class Enemy {
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = flash ? '#ffffff' : '#052e16';
+    ctx.strokeStyle = flash ? '#ffffff' : theme.outline.secondary;
     ctx.lineWidth = 1.25;
     ctx.stroke();
 
     // Grounded forelegs tucked cleanly in front
     if (!airborne) {
-      ctx.fillStyle = flash ? '#dcfce7' : '#16a34a';
+      ctx.fillStyle = flash ? theme.accent.highlight : theme.secondary.mid;
       ctx.beginPath();
-      ctx.roundRect(4, -5.5, 4.5, 5.8, 2);
+      roundRectPath(ctx, 4, -5.5, 4.5, 5.8, 2);
       ctx.fill();
       ctx.stroke();
     }
 
-    // Toxic dorsal spots
-    ctx.fillStyle = flash ? '#bbf7d0' : '#14532d';
+    // Dorsal spots
+    ctx.fillStyle = flash ? theme.secondary.light : theme.secondary.deep;
     ctx.beginPath();
     ctx.ellipse(-7, -15 + bob * 0.8, 2.8, 1.9, -0.35, 0, Math.PI * 2);
     ctx.ellipse(-1, -18.5 + bob * 0.9, 2.2, 1.6, 0.2, 0, Math.PI * 2);
     ctx.ellipse(-3, -11.5 + bob * 0.7, 1.8, 1.3, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = flash ? '#ffffff' : '#a3e635';
+    ctx.fillStyle = flash ? '#ffffff' : theme.glow.soft;
     ctx.beginPath();
     ctx.arc(-6.6, -15.4 + bob * 0.8, 0.75, 0, Math.PI * 2);
     ctx.arc(-0.8, -18.8 + bob * 0.9, 0.65, 0, Math.PI * 2);
     ctx.fill();
 
     // Mouth line
-    ctx.strokeStyle = '#052e16';
+    ctx.strokeStyle = theme.outline.secondary;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(4.5, -11.5 + bob * 0.8);
@@ -991,29 +1356,29 @@ export class Enemy {
     ctx.ellipse(-4.5, -20.2 + bob * 0.9, 4.2, 1.6, -0.3, 0, Math.PI * 2);
     ctx.fill();
 
-    // Two bulging glossy perched eyes (back eye slightly recessed)
+    // Two bulging glossy perched eyes
     const eyes = [
       { x: 1.5, y: -23.5 + bob, r: 4.3 },
       { x: 8.2, y: -22.2 + bob, r: 5 },
     ];
     for (const e of eyes) {
-      ctx.fillStyle = flash ? '#ffffff' : '#15803d';
+      ctx.fillStyle = flash ? '#ffffff' : theme.secondary.mid;
       ctx.beginPath();
       ctx.arc(e.x, e.y, e.r + 1.1, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#fef08a';
+      ctx.fillStyle = theme.eye.core;
       ctx.beginPath();
       ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#052e16';
+      ctx.strokeStyle = theme.outline.secondary;
       ctx.lineWidth = 0.9;
       ctx.stroke();
 
       // Horizontal frog pupil
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = theme.eye.pupil;
       ctx.beginPath();
-      ctx.roundRect(e.x - 1.2, e.y - 1, 3.6, 2.2, 1);
+      roundRectPath(ctx, e.x - 1.2, e.y - 1, 3.6, 2.2, 1);
       ctx.fill();
 
       // Wet highlight dot
@@ -1024,13 +1389,17 @@ export class Enemy {
     }
   }
 
-  private renderSpitter(ctx: CanvasRenderingContext2D, flash: boolean): void {
+  private renderSpitter(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
     const charging = this.aiTimer < 0.45;
     const sway = Math.sin(this.animTime * (charging ? 11 : 4.2)) * (charging ? 2 : 1.1);
     const flare = charging ? 1.22 : 1;
 
-    // Rooted creeping dark-violet base tendrils
-    ctx.strokeStyle = flash ? '#f3e8ff' : '#3b0764';
+    // Rooted creeping base tendrils
+    ctx.strokeStyle = flash ? theme.accent.highlight : theme.arcane.deep;
     ctx.lineWidth = 3.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1042,7 +1411,7 @@ export class Enemy {
     ctx.quadraticCurveTo(-3, -1, -6, 0);
     ctx.stroke();
 
-    // Layered back violet petals/frills
+    // Layered back petals/frills
     const backPetals = [
       { ax: -6, ay: -28, cx: -19 * flare, cy: -34, tx: -16 * flare, ty: -18 },
       { ax: -2, ay: -30, cx: -12 * flare, cy: -43, tx: -3, ty: -32 },
@@ -1053,11 +1422,11 @@ export class Enemy {
       const pGrad = ctx.createLinearGradient(pt.ax, pt.ay, pt.tx, pt.ty);
       if (flash) {
         pGrad.addColorStop(0, '#ffffff');
-        pGrad.addColorStop(1, '#e9d5ff');
+        pGrad.addColorStop(1, theme.accent.highlight);
       } else {
-        pGrad.addColorStop(0, '#581c87');
-        pGrad.addColorStop(0.6, '#9333ea');
-        pGrad.addColorStop(1, charging ? '#f5d0fe' : '#c084fc');
+        pGrad.addColorStop(0, theme.arcane.dark);
+        pGrad.addColorStop(0.6, theme.arcane.mid);
+        pGrad.addColorStop(1, charging ? theme.glow.bright : theme.arcane.light);
       }
       ctx.fillStyle = pGrad;
       ctx.beginPath();
@@ -1066,21 +1435,21 @@ export class Enemy {
       ctx.quadraticCurveTo(pt.ax + 2, pt.ay + 6, pt.ax + sway * 0.4, pt.ay);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#3b0764';
+      ctx.strokeStyle = theme.outline.arcane;
       ctx.lineWidth = 1;
       ctx.stroke();
     }
 
-    // Bulbous mutated purple slime-plant body
+    // Bulbous mutated slime-plant body
     const bodyGrad = ctx.createLinearGradient(-8, -33, 8, -2);
     if (flash) {
       bodyGrad.addColorStop(0, '#ffffff');
-      bodyGrad.addColorStop(1, '#e9d5ff');
+      bodyGrad.addColorStop(1, theme.accent.highlight);
     } else {
-      bodyGrad.addColorStop(0, '#c084fc');
-      bodyGrad.addColorStop(0.32, '#9333ea');
-      bodyGrad.addColorStop(0.74, '#6b21a8');
-      bodyGrad.addColorStop(1, '#3b0764');
+      bodyGrad.addColorStop(0, theme.arcane.light);
+      bodyGrad.addColorStop(0.32, theme.arcane.mid);
+      bodyGrad.addColorStop(0.74, theme.arcane.dark);
+      bodyGrad.addColorStop(1, theme.arcane.deep);
     }
 
     ctx.fillStyle = bodyGrad;
@@ -1092,12 +1461,14 @@ export class Enemy {
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = flash ? '#ffffff' : '#2e1065';
+    ctx.strokeStyle = flash ? '#ffffff' : theme.outline.arcane;
     ctx.lineWidth = 1.3;
     ctx.stroke();
 
     // Bioluminescent veins & glossy brow sheen
-    ctx.strokeStyle = charging ? 'rgba(253, 224, 71, 0.58)' : 'rgba(216, 180, 254, 0.35)';
+    ctx.strokeStyle = charging
+      ? hexToRgba(theme.glow.bright, 0.65)
+      : hexToRgba(theme.arcane.light, 0.4);
     ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.moveTo(-5, -4);
@@ -1112,14 +1483,14 @@ export class Enemy {
     ctx.fill();
 
     // Front flared side petal
-    ctx.fillStyle = flash ? '#f3e8ff' : '#7e22ce';
+    ctx.fillStyle = flash ? theme.accent.highlight : theme.arcane.dark;
     ctx.beginPath();
     ctx.moveTo(-8 + sway * 0.5, -20);
     ctx.quadraticCurveTo(-17 * flare + sway, -21, -14 * flare + sway * 0.6, -12);
     ctx.quadraticCurveTo(-8, -14, -8 + sway * 0.5, -20);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#2e1065';
+    ctx.strokeStyle = theme.outline.arcane;
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -1131,13 +1502,13 @@ export class Enemy {
     const mawGlow = ctx.createRadialGradient(mawX, mawY, 1.5, mawX, mawY, haloR);
     if (charging) {
       mawGlow.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
-      mawGlow.addColorStop(0.35, 'rgba(253, 224, 71, 0.9)');
-      mawGlow.addColorStop(0.7, 'rgba(244, 63, 94, 0.55)');
-      mawGlow.addColorStop(1, 'rgba(244, 63, 94, 0)');
+      mawGlow.addColorStop(0.35, hexToRgba(theme.glow.bright, 0.9));
+      mawGlow.addColorStop(0.7, hexToRgba(theme.projectile, 0.55));
+      mawGlow.addColorStop(1, hexToRgba(theme.projectile, 0));
     } else {
-      mawGlow.addColorStop(0, 'rgba(245, 208, 254, 0.9)');
-      mawGlow.addColorStop(0.45, 'rgba(192, 132, 252, 0.55)');
-      mawGlow.addColorStop(1, 'rgba(147, 51, 234, 0)');
+      mawGlow.addColorStop(0, hexToRgba(theme.arcane.light, 0.9));
+      mawGlow.addColorStop(0.45, hexToRgba(theme.projectile, 0.55));
+      mawGlow.addColorStop(1, hexToRgba(theme.arcane.mid, 0));
     }
     ctx.fillStyle = mawGlow;
     ctx.beginPath();
@@ -1145,12 +1516,12 @@ export class Enemy {
     ctx.fill();
 
     // Maw rim and core
-    ctx.fillStyle = '#2e1065';
+    ctx.fillStyle = theme.outline.arcane;
     ctx.beginPath();
     ctx.ellipse(mawX - 0.5, mawY, 5.2, 6.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = charging ? '#fef08a' : '#e879f9';
+    ctx.fillStyle = charging ? theme.glow.bright : theme.projectile;
     ctx.beginPath();
     ctx.ellipse(mawX + 0.5, mawY, 3.6 + pulse * 0.25, 4.4 + pulse * 0.25, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -1162,12 +1533,12 @@ export class Enemy {
     }
 
     // Expressive fierce brow-ridged eyes
-    ctx.fillStyle = '#1e1b4b';
+    ctx.fillStyle = theme.eye.socket;
     ctx.beginPath();
-    ctx.roundRect(-2 + sway * 0.7, -28, 10, 6.2, 2);
+    roundRectPath(ctx, -2 + sway * 0.7, -28, 10, 6.2, 2);
     ctx.fill();
 
-    ctx.fillStyle = charging ? '#fef08a' : '#ffffff';
+    ctx.fillStyle = charging ? theme.glow.bright : theme.eye.core;
     ctx.beginPath();
     ctx.moveTo(0 + sway * 0.7, -27);
     ctx.lineTo(6.8 + sway * 0.7, -24.5);
@@ -1176,42 +1547,54 @@ export class Enemy {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#4c1d95';
+    ctx.fillStyle = theme.eye.pupil;
     ctx.beginPath();
     ctx.arc(4.2 + sway * 0.7, -24.4, 1.3, 0, Math.PI * 2);
     ctx.fill();
 
-    // Tiny animated dripping acid beads
+    // Animated dripping projectile beads
     for (let i = 0; i < 3; i++) {
       const t = (this.animTime * (0.9 + i * 0.25) + i * 0.37) % 1;
       const dx = i === 0 ? mawX + 1.5 : i === 1 ? -11.5 * flare + sway * 0.6 : mawX - 3.5;
       const startY = i === 1 ? -12 : mawY + 5.5;
       const dy = startY + t * (i === 1 ? 11 : 14);
       const r = Math.max(0.6, (1 - t * 0.5) * 1.9);
-      ctx.fillStyle = charging && i === 0 ? `rgba(253, 224, 71, ${(1 - t * 0.7).toFixed(2)})` : `rgba(216, 180, 254, ${(1 - t * 0.7).toFixed(2)})`;
+      ctx.fillStyle =
+        charging && i === 0
+          ? hexToRgba(theme.glow.bright, 1 - t * 0.7)
+          : hexToRgba(theme.projectile, 1 - t * 0.7);
       ctx.beginPath();
       ctx.arc(dx, dy, r, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  private renderCharger(ctx: CanvasRenderingContext2D, flash: boolean): void {
+  private renderCharger(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
+    const [tr, tg, tb] = theme.telegraphRgb;
     const windup = this.actionState === 'windup';
     const charging = this.actionState === 'charge';
     const activeCharge = windup || charging;
     const jitterX = windup ? Math.sin(this.animTime * 55) * 1.6 : 0;
-    const bob = charging ? Math.sin(this.animTime * 26) * 1.4 : windup ? 1.5 : Math.sin(this.animTime * 8) * 0.8;
+    const bob = charging
+      ? Math.sin(this.animTime * 26) * 1.4
+      : windup
+        ? 1.5
+        : Math.sin(this.animTime * 8) * 0.8;
 
     ctx.save();
     ctx.translate(jitterX, 0);
 
-    // Fiery radial heat glow during windup/charge
+    // Radial heat glow during windup/charge
     if (activeCharge) {
       const heatR = charging ? 30 : 25;
       const heat = ctx.createRadialGradient(2, -16 + bob, 4, 2, -16 + bob, heatR);
-      heat.addColorStop(0, 'rgba(254, 240, 138, 0.35)');
-      heat.addColorStop(0.55, 'rgba(249, 115, 22, 0.32)');
-      heat.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      heat.addColorStop(0, hexToRgba(theme.glow.bright, 0.35));
+      heat.addColorStop(0.55, `rgba(${tr}, ${tg}, ${tb}, 0.32)`);
+      heat.addColorStop(1, `rgba(${tr}, ${tg}, ${tb}, 0)`);
       ctx.fillStyle = heat;
       ctx.beginPath();
       ctx.arc(2, -16 + bob, heatR, 0, Math.PI * 2);
@@ -1222,8 +1605,7 @@ export class Enemy {
     const spikeXs = [-11, 0, 10];
     for (const sx of spikeXs) {
       const topY = sx === 0 ? -40 + bob : -37.5 + bob;
-      // Shaded back facet
-      ctx.fillStyle = flash ? '#e2e8f0' : '#64748b';
+      ctx.fillStyle = flash ? theme.accent.highlight : theme.armor.mid;
       ctx.beginPath();
       ctx.moveTo(sx - 5.2, -26.5 + bob);
       ctx.lineTo(sx, topY);
@@ -1231,8 +1613,7 @@ export class Enemy {
       ctx.closePath();
       ctx.fill();
 
-      // Bright gleaming front facet
-      ctx.fillStyle = flash ? '#ffffff' : activeCharge ? '#ffedd5' : '#f1f5f9';
+      ctx.fillStyle = flash ? '#ffffff' : activeCharge ? theme.glow.bright : theme.armor.light;
       ctx.beginPath();
       ctx.moveTo(sx, topY);
       ctx.lineTo(sx + 5.2, -26.5 + bob);
@@ -1240,7 +1621,7 @@ export class Enemy {
       ctx.closePath();
       ctx.fill();
 
-      ctx.strokeStyle = '#0f172a';
+      ctx.strokeStyle = theme.outline.armor;
       ctx.lineWidth = 1.1;
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -1254,43 +1635,43 @@ export class Enemy {
     // Animated stomping hooves/feet
     const hoofCycle = this.animTime * (charging ? 26 : 10);
     const hoofOff = windup ? -1.5 : Math.sin(hoofCycle) * 2.5;
-    ctx.fillStyle = flash ? '#cbd5e1' : '#0f172a';
+    ctx.fillStyle = flash ? theme.armor.light : theme.outline.armor;
     ctx.beginPath();
-    ctx.roundRect(-14 + hoofOff, -6, 7.5, 6.2, 2);
-    ctx.roundRect(6 - hoofOff, -6, 7.5, 6.2, 2);
+    roundRectPath(ctx, -14 + hoofOff, -6, 7.5, 6.2, 2);
+    roundRectPath(ctx, 6 - hoofOff, -6, 7.5, 6.2, 2);
     ctx.fill();
 
-    // Muscular metallic-slate bull-slime body
+    // Muscular armored bull-slime body
     const bodyGrad = ctx.createLinearGradient(-16, -29 + bob, 16, -2);
     if (flash) {
       bodyGrad.addColorStop(0, '#ffffff');
-      bodyGrad.addColorStop(1, '#e2e8f0');
+      bodyGrad.addColorStop(1, theme.armor.light);
     } else if (activeCharge) {
-      bodyGrad.addColorStop(0, '#f97316');
-      bodyGrad.addColorStop(0.55, '#9a3412');
-      bodyGrad.addColorStop(1, '#334155');
+      bodyGrad.addColorStop(0, theme.primary.light);
+      bodyGrad.addColorStop(0.55, theme.primary.dark);
+      bodyGrad.addColorStop(1, theme.armor.dark);
     } else {
-      bodyGrad.addColorStop(0, '#64748b');
-      bodyGrad.addColorStop(0.42, '#475569');
-      bodyGrad.addColorStop(0.85, '#334155');
-      bodyGrad.addColorStop(1, '#1e293b');
+      bodyGrad.addColorStop(0, theme.armor.light);
+      bodyGrad.addColorStop(0.42, theme.armor.mid);
+      bodyGrad.addColorStop(0.85, theme.armor.dark);
+      bodyGrad.addColorStop(1, theme.armor.deep);
     }
     ctx.fillStyle = bodyGrad;
     ctx.beginPath();
-    ctx.roundRect(-18, -29 + bob, 36, 26, [11, 10, 6, 6]);
+    roundRectPath(ctx, -18, -29 + bob, 36, 26, [11, 10, 6, 6]);
     ctx.fill();
-    ctx.strokeStyle = flash ? '#ffffff' : '#0f172a';
+    ctx.strokeStyle = flash ? '#ffffff' : theme.outline.armor;
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
     // Riveted shoulder & brow armor plates
-    ctx.fillStyle = flash ? '#f8fafc' : '#334155';
+    ctx.fillStyle = flash ? theme.accent.highlight : theme.armor.dark;
     ctx.beginPath();
-    ctx.roundRect(-15.5, -24 + bob, 15.5, 16, 4);
-    ctx.roundRect(2.5, -26.5 + bob, 15, 11.5, 3.5);
+    roundRectPath(ctx, -15.5, -24 + bob, 15.5, 16, 4);
+    roundRectPath(ctx, 2.5, -26.5 + bob, 15, 11.5, 3.5);
     ctx.fill();
 
-    ctx.strokeStyle = flash ? '#ffffff' : '#94a3b8';
+    ctx.strokeStyle = flash ? '#ffffff' : theme.armor.light;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(-14, -22.5 + bob);
@@ -1299,11 +1680,11 @@ export class Enemy {
     ctx.lineTo(16, -25 + bob);
     ctx.stroke();
 
-    ctx.strokeStyle = '#0f172a';
+    ctx.strokeStyle = theme.outline.armor;
     ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.roundRect(-15.5, -24 + bob, 15.5, 16, 4);
-    ctx.roundRect(2.5, -26.5 + bob, 15, 11.5, 3.5);
+    roundRectPath(ctx, -15.5, -24 + bob, 15.5, 16, 4);
+    roundRectPath(ctx, 2.5, -26.5 + bob, 15, 11.5, 3.5);
     ctx.stroke();
 
     // Crisp metallic rivets
@@ -1316,16 +1697,16 @@ export class Enemy {
       [14.5, -23.5 + bob],
     ];
     for (const [rx, ry] of rivets) {
-      ctx.fillStyle = '#e2e8f0';
+      ctx.fillStyle = theme.accent.highlight;
       ctx.beginPath();
       ctx.arc(rx, ry, 1.05, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Curved sweeping ivory horn with shading & growth ridges
+    // Curved sweeping ivory horn with growth ridges
     const hornGrad = ctx.createLinearGradient(13, -13 + bob, 27, -26 + bob);
-    hornGrad.addColorStop(0, '#d6d3d1');
-    hornGrad.addColorStop(0.45, '#f5f5f4');
+    hornGrad.addColorStop(0, theme.armor.light);
+    hornGrad.addColorStop(0.45, theme.accent.highlight);
     hornGrad.addColorStop(1, '#ffffff');
     ctx.fillStyle = hornGrad;
     ctx.beginPath();
@@ -1334,12 +1715,11 @@ export class Enemy {
     ctx.quadraticCurveTo(24.5, -14 + bob, 14.5, -10.5 + bob);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#44403c';
+    ctx.strokeStyle = theme.outline.armor;
     ctx.lineWidth = 1.1;
     ctx.stroke();
 
-    // Growth ridge lines on horn
-    ctx.strokeStyle = 'rgba(120, 113, 108, 0.55)';
+    ctx.strokeStyle = hexToRgba(theme.armor.mid, 0.55);
     ctx.lineWidth = 0.8;
     ctx.beginPath();
     ctx.moveTo(17, -17 + bob);
@@ -1348,12 +1728,12 @@ export class Enemy {
     ctx.lineTo(22, -15.8 + bob);
     ctx.stroke();
 
-    // Glowing ember eye
-    ctx.fillStyle = '#0f172a';
+    // Glowing eye
+    ctx.fillStyle = theme.outline.armor;
     ctx.beginPath();
-    ctx.roundRect(5.2, -21.2 + bob, 9, 5.2, 1.5);
+    roundRectPath(ctx, 5.2, -21.2 + bob, 9, 5.2, 1.5);
     ctx.fill();
-    ctx.fillStyle = activeCharge ? '#fef08a' : '#ef4444';
+    ctx.fillStyle = activeCharge ? theme.glow.bright : theme.eye.iris;
     ctx.beginPath();
     ctx.moveTo(6.2, -20.2 + bob);
     ctx.lineTo(13.2, -18.5 + bob);
@@ -1374,16 +1754,16 @@ export class Enemy {
         const pt = (this.animTime * 4.5 + i * 0.5) % 1;
         const px = 18 + pt * 11;
         const py = -10 + bob + pt * 4;
-        ctx.fillStyle = `rgba(255, 237, 213, ${(1 - pt) * 0.85})`;
+        ctx.fillStyle = hexToRgba(theme.accent.highlight, (1 - pt) * 0.85);
         ctx.beginPath();
         ctx.arc(px, py, 2 + pt * 3.2, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
-    // Fiery aerodynamic flare streaks during charge
+    // Aerodynamic flare streaks during charge
     if (charging) {
-      ctx.strokeStyle = 'rgba(254, 240, 138, 0.82)';
+      ctx.strokeStyle = hexToRgba(theme.glow.bright, 0.82);
       ctx.lineWidth = 2;
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -1393,7 +1773,7 @@ export class Enemy {
       ctx.lineTo(-19, -10 + bob);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(249, 115, 22, 0.72)';
+      ctx.strokeStyle = `rgba(${tr}, ${tg}, ${tb}, 0.72)`;
       ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(27, -26.5 + bob);
@@ -1406,12 +1786,527 @@ export class Enemy {
     ctx.restore();
   }
 
-  private renderBoss(ctx: CanvasRenderingContext2D, flash: boolean): void {
+  private renderOrbiter(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
+    const hover = Math.sin(this.animTime * 4.8 + this.id) * 1.4;
+    const cy = -18 + hover;
+
+    // Outer ambient glow
+    const haloR = 22 + Math.sin(this.animTime * 6 + this.id) * 2.5;
+    const halo = ctx.createRadialGradient(0, cy, 2, 0, cy, haloR);
+    halo.addColorStop(0, hexToRgba(theme.glow.bright, flash ? 0.85 : 0.45));
+    halo.addColorStop(0.55, hexToRgba(theme.projectile, 0.24));
+    halo.addColorStop(1, hexToRgba(theme.projectile, 0));
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, cy, haloR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer counter-rotating rune ring
+    ctx.save();
+    ctx.translate(0, cy);
+    ctx.rotate(this.animTime * 1.65 + this.id);
+    ctx.strokeStyle = flash ? '#ffffff' : theme.arcane.light;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 17.5, 8.2, 0.35, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Tiny rune ticks on outer ring
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const rx = Math.cos(a) * 17.5;
+      const ry = Math.sin(a) * 8.2;
+      ctx.fillStyle = theme.glow.bright;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Inner counter-rotating rune ring
+    ctx.save();
+    ctx.translate(0, cy);
+    ctx.rotate(-this.animTime * 2.35 + this.id * 0.5);
+    ctx.strokeStyle = flash ? '#ffffff' : theme.primary.light;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 13.5, 13.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // 3 orbiting faceted crystal shards
+    for (let i = 0; i < 3; i++) {
+      const a = this.animTime * 3.1 + this.id + (i * Math.PI * 2) / 3;
+      const sx = Math.cos(a) * 18.5;
+      const sy = cy + Math.sin(a) * 10.5;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(a + Math.PI * 0.5);
+      ctx.fillStyle = flash ? '#ffffff' : i % 2 === 0 ? theme.secondary.light : theme.arcane.mid;
+      ctx.strokeStyle = theme.outline.arcane;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(0, -4.5);
+      ctx.lineTo(2.8, 0);
+      ctx.lineTo(0, 4.5);
+      ctx.lineTo(-2.8, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Faceted glowing eye-crystal core
+    const coreGrad = ctx.createLinearGradient(-8, cy - 11, 8, cy + 11);
+    if (flash) {
+      coreGrad.addColorStop(0, '#ffffff');
+      coreGrad.addColorStop(1, theme.accent.highlight);
+    } else {
+      coreGrad.addColorStop(0, theme.primary.light);
+      coreGrad.addColorStop(0.5, theme.arcane.mid);
+      coreGrad.addColorStop(1, theme.primary.deep);
+    }
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, cy - 11.5);
+    ctx.lineTo(10, cy);
+    ctx.lineTo(0, cy + 11.5);
+    ctx.lineTo(-10, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : theme.outline.arcane;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Inner bright crystal facet highlight
+    ctx.fillStyle = hexToRgba(theme.accent.highlight, 0.45);
+    ctx.beginPath();
+    ctx.moveTo(0, cy - 9.2);
+    ctx.lineTo(5.8, cy - 1);
+    ctx.lineTo(0, cy - 2);
+    ctx.lineTo(-5.8, cy - 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // Eye iris & slit pupil
+    ctx.fillStyle = theme.eye.socket;
+    ctx.beginPath();
+    ctx.ellipse(2.2, cy, 4.6, 5.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = theme.glow.bright;
+    ctx.beginPath();
+    ctx.ellipse(2.6, cy, 3.3, 3.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = theme.eye.pupil;
+    ctx.beginPath();
+    ctx.ellipse(3.1, cy, 1.3, 3.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(1.5, cy - 1.7, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private renderBulwark(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
+    const windup = this.actionState === 'windup';
+    const lift = windup ? Math.sin(this.telegraphProgress * Math.PI) * 5.5 : 0;
+    const bob = windup ? -lift : Math.sin(this.animTime * 4.5 + this.id) * 1.1;
+    const step = windup ? 0 : Math.sin(this.animTime * 6.5) * 1.8;
+
+    // Massive grounded feet/boots
+    ctx.fillStyle = flash ? theme.armor.light : theme.armor.deep;
+    ctx.strokeStyle = theme.outline.armor;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    roundRectPath(ctx, -17 + step, -9, 12, 9, 2.5);
+    roundRectPath(ctx, 5 - step, -9, 12, 9, 2.5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Heavy armored monolith torso
+    const torsoGrad = ctx.createLinearGradient(-20, -40 + bob, 20, -6);
+    if (flash) {
+      torsoGrad.addColorStop(0, '#ffffff');
+      torsoGrad.addColorStop(1, theme.armor.light);
+    } else {
+      torsoGrad.addColorStop(0, theme.armor.light);
+      torsoGrad.addColorStop(0.38, theme.armor.mid);
+      torsoGrad.addColorStop(0.78, theme.armor.dark);
+      torsoGrad.addColorStop(1, theme.armor.deep);
+    }
+    ctx.fillStyle = torsoGrad;
+    ctx.beginPath();
+    roundRectPath(ctx, -19, -39 + bob, 38, 33, [8, 8, 5, 5]);
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : theme.outline.armor;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Rear heavy shoulder pauldron
+    ctx.fillStyle = flash ? theme.accent.highlight : theme.armor.dark;
+    ctx.beginPath();
+    roundRectPath(ctx, -23.5, -36 + bob, 11, 14, [5, 3, 4, 3]);
+    ctx.fill();
+    ctx.strokeStyle = theme.outline.armor;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Front raised shoulder pauldron with biome trim
+    ctx.fillStyle = flash ? theme.accent.highlight : theme.armor.mid;
+    ctx.beginPath();
+    roundRectPath(ctx, -6, -42 + bob, 18, 11, [5, 6, 3, 3]);
+    ctx.fill();
+    ctx.strokeStyle = theme.outline.armor;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.strokeStyle = theme.primary.light;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-4, -39.5 + bob);
+    ctx.lineTo(10, -39.5 + bob);
+    ctx.stroke();
+
+    // Pulsing core crack across monolith chest
+    const crackPulse = windup ? 0.95 : 0.55 + Math.sin(this.animTime * 6) * 0.25;
+    ctx.save();
+    ctx.globalAlpha = crackPulse;
+    ctx.strokeStyle = windup ? theme.glow.bright : theme.glow.soft;
+    ctx.lineWidth = windup ? 2.6 : 1.8;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-12, -28 + bob);
+    ctx.lineTo(-6, -22 + bob);
+    ctx.lineTo(-9, -15 + bob);
+    ctx.lineTo(-2, -10 + bob);
+    ctx.stroke();
+    ctx.restore();
+
+    // Visor slit eyes recessed into head block
+    ctx.fillStyle = theme.outline.armor;
+    ctx.beginPath();
+    roundRectPath(ctx, -2, -32.5 + bob, 15, 6.2, 2);
+    ctx.fill();
+
+    ctx.fillStyle = windup ? theme.glow.bright : theme.eye.core;
+    ctx.beginPath();
+    roundRectPath(ctx, 1, -30.5 + bob, 10.5, 2.3, 1);
+    ctx.fill();
+
+    // Massive biome runic front tower shield plate
+    const shieldGrad = ctx.createLinearGradient(8, -29 + bob, 22, -2 + bob);
+    if (flash) {
+      shieldGrad.addColorStop(0, '#ffffff');
+      shieldGrad.addColorStop(1, theme.accent.highlight);
+    } else {
+      shieldGrad.addColorStop(0, theme.primary.light);
+      shieldGrad.addColorStop(0.28, theme.armor.dark);
+      shieldGrad.addColorStop(0.76, theme.primary.dark);
+      shieldGrad.addColorStop(1, theme.armor.deep);
+    }
+    ctx.fillStyle = shieldGrad;
+    ctx.beginPath();
+    ctx.moveTo(8, -28 + bob);
+    ctx.lineTo(22.5, -24 + bob);
+    ctx.lineTo(22.5, -9 + bob);
+    ctx.lineTo(15.5, -1.5 + bob);
+    ctx.lineTo(8, -8 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = theme.outline.armor;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Glowing rune cross etched into shield face
+    ctx.strokeStyle = windup ? theme.glow.bright : theme.glow.soft;
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(15.5, -21 + bob);
+    ctx.lineTo(15.5, -7.5 + bob);
+    ctx.moveTo(11, -15 + bob);
+    ctx.lineTo(20, -15 + bob);
+    ctx.stroke();
+
+    ctx.fillStyle = theme.accent.highlight;
+    ctx.beginPath();
+    ctx.arc(15.5, -15 + bob, windup ? 2.6 : 1.9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private renderBomber(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
+    const armed = this.actionState === 'windup';
+    const prog = armed ? this.telegraphProgress : 0;
+    const swell = armed
+      ? 1 + prog * 0.28 + Math.sin(this.animTime * (24 + prog * 28)) * 0.06
+      : 1 + Math.sin(this.animTime * 6.5 + this.id) * 0.04;
+    const bob = armed ? 0 : Math.sin(this.animTime * 9 + this.id) * 1.6;
+    const blinkWhite = armed && Math.sin(this.animTime * (22 + prog * 30)) > 0.55;
+
+    ctx.save();
+    ctx.translate(0, -15 + bob);
+    ctx.scale(swell, swell);
+
+    // Outer unstable spore glow when armed
+    if (armed) {
+      const gR = 24 + prog * 8;
+      const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, gR);
+      glow.addColorStop(0, hexToRgba(theme.glow.bright, 0.72));
+      glow.addColorStop(0.55, hexToRgba(theme.projectile, 0.35));
+      glow.addColorStop(1, hexToRgba(theme.projectile, 0));
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, gR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Glowing undulating fuse tendrils radiating from top/sides
+    ctx.lineCap = 'round';
+    const tendrils = [
+      { bx: -7, by: -10, cx: -14, cy: -18, tx: -11, ty: -22 },
+      { bx: 0, by: -12, cx: 4, cy: -22, tx: 1, ty: -25 },
+      { bx: 8, by: -9, cx: 16, cy: -15, tx: 14, ty: -19 },
+    ];
+    for (let i = 0; i < tendrils.length; i++) {
+      const t = tendrils[i];
+      const wave = Math.sin(this.animTime * (armed ? 18 : 8) + i * 2.1) * 2.2;
+      ctx.strokeStyle = flash || blinkWhite ? '#ffffff' : theme.primary.dark;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(t.bx, t.by);
+      ctx.quadraticCurveTo(t.cx + wave, t.cy, t.tx + wave * 0.7, t.ty);
+      ctx.stroke();
+
+      ctx.fillStyle = armed ? '#ffffff' : theme.glow.bright;
+      ctx.beginPath();
+      ctx.arc(t.tx + wave * 0.7, t.ty, armed ? 2.6 : 1.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Tiny scurrying root legs underneath
+    ctx.strokeStyle = theme.outline.secondary;
+    ctx.lineWidth = 2.2;
+    const kick = Math.sin(this.animTime * 16) * 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-6, 9);
+    ctx.lineTo(-9 + kick, 14.5);
+    ctx.moveTo(6, 9);
+    ctx.lineTo(9 - kick, 14.5);
+    ctx.stroke();
+
+    // Translucent bulbous spore body
+    const bodyGrad = ctx.createRadialGradient(-3, -4, 2, 0, 0, 15.5);
+    if (flash || blinkWhite) {
+      bodyGrad.addColorStop(0, '#ffffff');
+      bodyGrad.addColorStop(1, theme.accent.highlight);
+    } else {
+      bodyGrad.addColorStop(0, hexToRgba(theme.secondary.light, 0.94));
+      bodyGrad.addColorStop(0.55, hexToRgba(theme.secondary.mid, 0.88));
+      bodyGrad.addColorStop(1, hexToRgba(theme.primary.dark, 0.95));
+    }
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 13.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : theme.outline.secondary;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Pulsing inner core sac visible inside translucent dome
+    const coreR = 5.4 + Math.sin(this.animTime * (armed ? 32 : 9)) * 1.1 + prog * 2.2;
+    ctx.fillStyle = armed ? '#ffffff' : theme.glow.bright;
+    ctx.globalAlpha = armed ? 0.95 : 0.72;
+    ctx.beginPath();
+    ctx.arc(0, 1, coreR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = hexToRgba(theme.projectile, 0.65);
+    ctx.beginPath();
+    ctx.arc(0, 1, coreR * 0.58, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dark spore spots & glossy rim sheen
+    ctx.fillStyle = hexToRgba(theme.outline.secondary, 0.55);
+    ctx.beginPath();
+    ctx.ellipse(-7, 2, 2.2, 1.7, -0.4, 0, Math.PI * 2);
+    ctx.ellipse(6, -6, 2.1, 1.5, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(-4.5, -7.2, 4.4, 1.9, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Frenzied glowing eyes
+    ctx.fillStyle = theme.eye.socket;
+    ctx.beginPath();
+    ctx.arc(4.5, -1.5, 2.7, 0, Math.PI * 2);
+    ctx.arc(10.2, -2, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = armed ? theme.glow.bright : theme.eye.core;
+    ctx.beginPath();
+    ctx.arc(4.9, -1.5, 1.5, 0, Math.PI * 2);
+    ctx.arc(10.4, -2, 1.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  private renderPhantom(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
+    const windup = this.actionState === 'windup';
+    const lunging = this.actionState === 'charge';
+    const hover = Math.sin(this.animTime * 5.2 + this.id) * 2.2;
+    const wave = Math.sin(this.animTime * (lunging ? 18 : 7.5) + this.id) * 3.2;
+    const alpha = flash
+      ? 1
+      : windup || lunging
+        ? 0.94
+        : 0.72 + Math.sin(this.animTime * 8 + this.id) * 0.16;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(lunging ? 3 : 0, hover);
+
+    // Subtle spectral backglow during windup/lunge
+    if (windup || lunging) {
+      const aura = ctx.createRadialGradient(0, -18, 2, 0, -18, 24);
+      aura.addColorStop(0, hexToRgba(theme.glow.soft, 0.45));
+      aura.addColorStop(1, hexToRgba(theme.arcane.mid, 0));
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, -18, 24, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Undulating spectral smoke tail & hooded cloak
+    const cloakGrad = ctx.createLinearGradient(-12, -36, 12, 0);
+    if (flash) {
+      cloakGrad.addColorStop(0, '#ffffff');
+      cloakGrad.addColorStop(1, theme.accent.highlight);
+    } else {
+      cloakGrad.addColorStop(0, theme.arcane.light);
+      cloakGrad.addColorStop(0.32, theme.arcane.mid);
+      cloakGrad.addColorStop(0.75, theme.arcane.dark);
+      cloakGrad.addColorStop(1, theme.arcane.deep);
+    }
+
+    ctx.fillStyle = cloakGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, -37);
+    ctx.quadraticCurveTo(13, -34, 12.5, -20);
+    ctx.quadraticCurveTo(13.5, -10, 9.5 + wave * 0.4, -2);
+    ctx.lineTo(4.5, -6.5);
+    ctx.lineTo(-0.5 + wave * 0.6, 0);
+    ctx.lineTo(-5.5, -7);
+    ctx.lineTo(-11.5 - wave * 0.5, -1.5);
+    ctx.quadraticCurveTo(-15.5, -12, -13, -23);
+    ctx.quadraticCurveTo(-11.5, -35, 0, -37);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = flash ? '#ffffff' : theme.outline.arcane;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Bright cloak edge highlight
+    ctx.strokeStyle = hexToRgba(theme.accent.rim, 0.5);
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-2, -35.5);
+    ctx.quadraticCurveTo(-11, -33, -11.5, -22);
+    ctx.stroke();
+
+    // Dark void hood interior
+    ctx.fillStyle = theme.outline.arcane;
+    ctx.beginPath();
+    ctx.ellipse(4.5, -25.5, 7.2, 8.2, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sharp glowing spectral eyes
+    ctx.fillStyle = windup || lunging ? '#ffffff' : theme.glow.bright;
+    ctx.beginPath();
+    ctx.moveTo(1.5, -27.5);
+    ctx.lineTo(6.2, -25.2);
+    ctx.lineTo(2.4, -24.2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(10.5, -27.2);
+    ctx.lineTo(7.4, -25.2);
+    ctx.lineTo(10, -24.4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Twin floating spectral blades/claws
+    const bladeSwing = windup ? -0.45 : lunging ? 0.35 : Math.sin(this.animTime * 6 + this.id) * 0.18;
+    const claws = [
+      { x: 13.5, y: -17, scale: 1 },
+      { x: -12, y: -15, scale: 0.85 },
+    ];
+    for (const c of claws) {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(bladeSwing * c.scale);
+      ctx.scale(c.scale, c.scale);
+      ctx.fillStyle = flash ? '#ffffff' : theme.glow.soft;
+      ctx.strokeStyle = theme.outline.arcane;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(-4, 4);
+      ctx.lineTo(10, -7);
+      ctx.lineTo(3, 5);
+      ctx.lineTo(-1, 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = theme.accent.highlight;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, 2);
+      ctx.lineTo(9, -6);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  private renderBoss(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
     const enraged = this.hp <= this.maxHp * 0.5;
     const windup = this.actionState === 'windup';
     const bob = Math.sin(this.animTime * (enraged ? 7.5 : 4.2)) * (enraged ? 3.2 : 2.2);
 
-    // Enraged crackling crimson/magenta aura
+    // Enraged crackling crimson/magenta aura (dramatic phase shift)
     if (enraged) {
       const auraR = 54 + Math.sin(this.animTime * 14) * 5;
       const aura = ctx.createRadialGradient(0, -34 + bob, 14, 0, -34 + bob, auraR);
@@ -1423,7 +2318,6 @@ export class Enemy {
       ctx.arc(0, -34 + bob, auraR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Deterministic crackling energy arcs
       ctx.strokeStyle = 'rgba(253, 164, 175, 0.85)';
       ctx.lineWidth = 1.8;
       ctx.lineCap = 'round';
@@ -1446,9 +2340,9 @@ export class Enemy {
     // Tattered royal mantle/cloak billowing behind
     const capeWave = Math.sin(this.animTime * (enraged ? 11 : 6)) * 4;
     const capeGrad = ctx.createLinearGradient(-16, -54 + bob, -44, -2);
-    capeGrad.addColorStop(0, enraged ? '#881337' : '#3b0764');
-    capeGrad.addColorStop(0.7, enraged ? '#be123c' : '#581c87');
-    capeGrad.addColorStop(1, enraged ? '#4c0519' : '#1e0536');
+    capeGrad.addColorStop(0, enraged ? '#881337' : theme.primary.dark);
+    capeGrad.addColorStop(0.7, enraged ? '#be123c' : theme.arcane.dark);
+    capeGrad.addColorStop(1, enraged ? '#4c0519' : theme.arcane.deep);
     ctx.fillStyle = capeGrad;
     ctx.beginPath();
     ctx.moveTo(-22, -52 + bob);
@@ -1461,30 +2355,30 @@ export class Enemy {
     ctx.closePath();
     ctx.fill();
 
-    // Gold/crimson frayed trim on mantle edge
-    ctx.strokeStyle = enraged ? '#fda4af' : '#facc15';
+    // Gold/biome frayed trim on mantle edge
+    ctx.strokeStyle = enraged ? '#fda4af' : theme.accent.trim;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(-22, -52 + bob);
     ctx.quadraticCurveTo(-40, -32 + bob + capeWave * 0.5, -45, -10 + capeWave);
     ctx.stroke();
 
-    // Imposing dark-amethyst slime monarch body with dripping bottom tendrils
+    // Imposing monarch body with dripping bottom tendrils
     const drip1 = Math.sin(this.animTime * 4.1) * 1.8;
     const drip2 = Math.sin(this.animTime * 4.8 + 1.5) * 2.1;
     const drip3 = Math.sin(this.animTime * 5.2 + 3.2) * 1.7;
     const bodyGrad = ctx.createLinearGradient(-18, -64 + bob, 18, 0);
     if (flash) {
       bodyGrad.addColorStop(0, '#ffffff');
-      bodyGrad.addColorStop(1, '#f3e8ff');
+      bodyGrad.addColorStop(1, theme.accent.highlight);
     } else if (enraged) {
       bodyGrad.addColorStop(0, '#e11d48');
       bodyGrad.addColorStop(0.45, '#881337');
       bodyGrad.addColorStop(1, '#2e0526');
     } else {
-      bodyGrad.addColorStop(0, '#7e22ce');
-      bodyGrad.addColorStop(0.45, '#581c87');
-      bodyGrad.addColorStop(1, '#1e0536');
+      bodyGrad.addColorStop(0, theme.arcane.mid);
+      bodyGrad.addColorStop(0.45, theme.arcane.dark);
+      bodyGrad.addColorStop(1, theme.arcane.deep);
     }
 
     ctx.fillStyle = bodyGrad;
@@ -1501,7 +2395,7 @@ export class Enemy {
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = flash ? '#ffffff' : enraged ? '#4c0519' : '#1e0536';
+    ctx.strokeStyle = flash ? '#ffffff' : enraged ? '#4c0519' : theme.outline.arcane;
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -1512,7 +2406,7 @@ export class Enemy {
     ctx.fill();
 
     // Glowing arcane runic markings on chest and flanks
-    const runeColor = enraged || windup ? '#fde047' : '#c084fc';
+    const runeColor = enraged || windup ? '#fde047' : theme.glow.soft;
     const runeGlowAlpha = windup ? 0.95 : 0.65 + Math.sin(this.animTime * 6) * 0.25;
     ctx.save();
     ctx.globalAlpha = Math.max(0.3, Math.min(1, runeGlowAlpha));
@@ -1520,7 +2414,6 @@ export class Enemy {
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // Central diamond rune
     ctx.beginPath();
     ctx.moveTo(0, -14 + bob);
     ctx.lineTo(-5, -8 + bob);
@@ -1528,7 +2421,6 @@ export class Enemy {
     ctx.lineTo(5, -8 + bob);
     ctx.closePath();
     ctx.stroke();
-    // Flanking arc runes
     ctx.beginPath();
     ctx.moveTo(-20, -34 + bob);
     ctx.lineTo(-24, -26 + bob);
@@ -1567,9 +2459,9 @@ export class Enemy {
     ctx.fillStyle = '#d97706';
     ctx.fillRect(-21.5, -65.5 + bob, 43, 4.5);
     const jewels = [
-      { x: 0, y: -63.3 + bob, r: 3.1, color: enraged ? '#ef4444' : '#38bdf8' },
-      { x: -12, y: -63.3 + bob, r: 2.2, color: enraged ? '#fbbf24' : '#f43f5e' },
-      { x: 12, y: -63.3 + bob, r: 2.2, color: enraged ? '#fbbf24' : '#f43f5e' },
+      { x: 0, y: -63.3 + bob, r: 3.1, color: enraged ? '#ef4444' : theme.projectile },
+      { x: -12, y: -63.3 + bob, r: 2.2, color: enraged ? '#fbbf24' : theme.primary.light },
+      { x: 12, y: -63.3 + bob, r: 2.2, color: enraged ? '#fbbf24' : theme.primary.light },
     ];
     for (const j of jewels) {
       ctx.fillStyle = j.color;
@@ -1587,16 +2479,15 @@ export class Enemy {
     }
 
     // Menacing furrowed brow & glowing eyes
-    const eyeColor = enraged ? '#fef08a' : '#38bdf8';
+    const eyeColor = enraged ? '#fef08a' : theme.glow.bright;
     const eyeGlow = ctx.createRadialGradient(13, -41 + bob, 2, 13, -41 + bob, 16);
-    eyeGlow.addColorStop(0, enraged ? 'rgba(254, 240, 138, 0.5)' : 'rgba(56, 189, 248, 0.45)');
+    eyeGlow.addColorStop(0, enraged ? 'rgba(254, 240, 138, 0.5)' : hexToRgba(theme.glow.bright, 0.45));
     eyeGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = eyeGlow;
     ctx.beginPath();
     ctx.arc(13, -41 + bob, 16, 0, Math.PI * 2);
     ctx.fill();
 
-    // Left eye
     ctx.fillStyle = eyeColor;
     ctx.beginPath();
     ctx.moveTo(1, -46 + bob);
@@ -1605,7 +2496,6 @@ export class Enemy {
     ctx.lineTo(2, -38.5 + bob);
     ctx.closePath();
     ctx.fill();
-    // Right eye
     ctx.beginPath();
     ctx.moveTo(27, -45.5 + bob);
     ctx.lineTo(17, -41.5 + bob);
@@ -1614,7 +2504,6 @@ export class Enemy {
     ctx.closePath();
     ctx.fill();
 
-    // Bright eye cores
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(9, -40.2 + bob, 1.8, 0, Math.PI * 2);
@@ -1630,13 +2519,11 @@ export class Enemy {
     ctx.closePath();
     ctx.fill();
 
-    // Subtle glowing throat core inside grin
-    ctx.fillStyle = enraged ? 'rgba(244, 63, 94, 0.55)' : 'rgba(168, 85, 247, 0.45)';
+    ctx.fillStyle = enraged ? 'rgba(244, 63, 94, 0.55)' : hexToRgba(theme.arcane.mid, 0.45);
     ctx.beginPath();
     ctx.ellipse(8, -24 + bob, 9, 3.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Irregular interlocking ivory fangs
     ctx.fillStyle = '#f8fafc';
     const upperFangs = [-5, 1, 8, 15, 21];
     for (let i = 0; i < upperFangs.length; i++) {

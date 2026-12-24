@@ -7,6 +7,7 @@ export type Action =
   | 'up'
   | 'down'
   | 'melee'
+  | 'special'
   | 'switchWeapon'
   | 'weaponBlade'
   | 'weaponWhip'
@@ -33,6 +34,9 @@ const KEY_BINDINGS: Record<string, Action[]> = {
   KeyL: ['dash'],
   KeyJ: ['melee'],
   KeyX: ['melee'],
+  KeyF: ['special'],
+  KeyU: ['special'],
+  KeyV: ['special'],
   KeyK: ['shoot'],
   KeyC: ['shoot'],
   KeyQ: ['switchWeapon'],
@@ -123,6 +127,9 @@ export class InputManager {
     if (e.button === 0) {
       this.pendingClick = { x: pos.x, y: pos.y };
       this.queuedPressed.add('melee');
+    } else if (e.button === 1) {
+      e.preventDefault();
+      this.queuedPressed.add('special');
     } else if (e.button === 2) {
       this.queuedPressed.add('shoot');
     }

@@ -40,17 +40,20 @@ export const LEVELS: LevelDefinition[] = [
       {
         delay: 11,
         spawns: [
-          { kind: 'crawler', count: 5 },
-          { kind: 'jumper', count: 4 },
+          { kind: 'crawler', count: 4 },
+          { kind: 'jumper', count: 3 },
           { kind: 'spitter', count: 2 },
+          { kind: 'orbiter', count: 2 },
         ],
       },
       {
         delay: 13,
         spawns: [
-          { kind: 'crawler', count: 6 },
-          { kind: 'jumper', count: 4 },
-          { kind: 'spitter', count: 4 },
+          { kind: 'crawler', count: 4 },
+          { kind: 'jumper', count: 3 },
+          { kind: 'spitter', count: 3 },
+          { kind: 'orbiter', count: 2 },
+          { kind: 'bomber', count: 2 },
         ],
       },
     ],
@@ -115,32 +118,40 @@ export const LEVELS: LevelDefinition[] = [
         delay: 2.5,
         spawns: [
           { kind: 'crawler', count: 4 },
-          { kind: 'jumper', count: 3 },
+          { kind: 'jumper', count: 2 },
           { kind: 'charger', count: 2 },
+          { kind: 'orbiter', count: 2 },
         ],
       },
       {
         delay: 11,
         spawns: [
-          { kind: 'jumper', count: 4 },
-          { kind: 'spitter', count: 3 },
+          { kind: 'jumper', count: 3 },
+          { kind: 'spitter', count: 2 },
           { kind: 'charger', count: 2 },
+          { kind: 'orbiter', count: 1 },
+          { kind: 'bulwark', count: 1 },
         ],
       },
       {
         delay: 12,
         spawns: [
-          { kind: 'crawler', count: 5 },
-          { kind: 'spitter', count: 4 },
-          { kind: 'charger', count: 3 },
+          { kind: 'crawler', count: 4 },
+          { kind: 'spitter', count: 3 },
+          { kind: 'charger', count: 2 },
+          { kind: 'bulwark', count: 1 },
+          { kind: 'phantom', count: 2 },
         ],
       },
       {
         delay: 13,
         spawns: [
-          { kind: 'jumper', count: 5 },
-          { kind: 'spitter', count: 4 },
-          { kind: 'charger', count: 4 },
+          { kind: 'jumper', count: 4 },
+          { kind: 'spitter', count: 3 },
+          { kind: 'charger', count: 3 },
+          { kind: 'orbiter', count: 2 },
+          { kind: 'bulwark', count: 1 },
+          { kind: 'phantom', count: 2 },
         ],
       },
     ],
@@ -204,25 +215,33 @@ export const LEVELS: LevelDefinition[] = [
       {
         delay: 2.5,
         spawns: [
-          { kind: 'crawler', count: 5 },
-          { kind: 'jumper', count: 4 },
+          { kind: 'crawler', count: 4 },
+          { kind: 'jumper', count: 3 },
           { kind: 'spitter', count: 2 },
+          { kind: 'orbiter', count: 2 },
+          { kind: 'bomber', count: 2 },
         ],
       },
       {
         delay: 11,
         spawns: [
-          { kind: 'jumper', count: 4 },
-          { kind: 'spitter', count: 4 },
-          { kind: 'charger', count: 3 },
+          { kind: 'jumper', count: 3 },
+          { kind: 'spitter', count: 3 },
+          { kind: 'charger', count: 2 },
+          { kind: 'bulwark', count: 2 },
+          { kind: 'phantom', count: 2 },
         ],
       },
       {
         delay: 13,
         spawns: [
-          { kind: 'crawler', count: 6 },
-          { kind: 'spitter', count: 4 },
-          { kind: 'charger', count: 4 },
+          { kind: 'crawler', count: 4 },
+          { kind: 'spitter', count: 3 },
+          { kind: 'charger', count: 2 },
+          { kind: 'orbiter', count: 2 },
+          { kind: 'bulwark', count: 2 },
+          { kind: 'bomber', count: 2 },
+          { kind: 'phantom', count: 2 },
         ],
       },
       {
@@ -413,6 +432,34 @@ export function parseLevel(def: LevelDefinition): ParsedLevel {
         case '4':
           enemies.push({
             kind: 'charger',
+            x: worldX + TILE_SIZE * 0.5,
+            y: worldY + TILE_SIZE * 0.5,
+          });
+          break;
+        case '5':
+          enemies.push({
+            kind: 'orbiter',
+            x: worldX + TILE_SIZE * 0.5,
+            y: worldY + TILE_SIZE * 0.5,
+          });
+          break;
+        case '6':
+          enemies.push({
+            kind: 'bulwark',
+            x: worldX + TILE_SIZE * 0.5,
+            y: worldY + TILE_SIZE * 0.5,
+          });
+          break;
+        case '7':
+          enemies.push({
+            kind: 'bomber',
+            x: worldX + TILE_SIZE * 0.5,
+            y: worldY + TILE_SIZE * 0.5,
+          });
+          break;
+        case '8':
+          enemies.push({
+            kind: 'phantom',
             x: worldX + TILE_SIZE * 0.5,
             y: worldY + TILE_SIZE * 0.5,
           });

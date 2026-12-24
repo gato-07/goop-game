@@ -38,7 +38,16 @@ export interface MapProp {
   variant: number;
 }
 
-export type EnemyKind = 'crawler' | 'jumper' | 'spitter' | 'charger' | 'boss';
+export type EnemyKind =
+  | 'crawler'
+  | 'jumper'
+  | 'spitter'
+  | 'charger'
+  | 'boss'
+  | 'orbiter'
+  | 'bulwark'
+  | 'bomber'
+  | 'phantom';
 
 export type PickupKind = 'orb' | 'heart' | 'energy';
 
@@ -124,6 +133,10 @@ export interface Projectile {
   pierce: number;
   element?: ElementType;
   hitIds: Set<number>;
+  shape?: 'orb' | 'slash_wave';
+  angle?: number;
+  arcWidth?: number;
+  canParry?: boolean;
 }
 
 export interface SlashEffect {

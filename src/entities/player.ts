@@ -2,6 +2,7 @@ import { approach, normalize } from '../engine/math';
 import { moveAndCollideTopDown } from '../engine/physics';
 import { renderPlayerSprite } from '../render/playerSprite';
 import { BASE_STATS, type ComputedStats } from '../systems/stats';
+import { BLADE_SPECIAL, WHIP_SPECIAL, getWeaponSpecialConfig } from '../systems/specials';
 import type { InputManager } from '../engine/input';
 import type { ElementType, Facing, MeleeWeapon, ParsedLevel, Rect } from '../engine/types';
 
@@ -43,8 +44,45 @@ export interface ShootEvent {
   baseDamage: number;
 }
 
+export interface BladeFanSpecialEvent {
+  kind: 'blade_fan';
+  weapon: 'blade';
+  originX: number;
+  originY: number;
+  angle: number;
+  meleeRange: number;
+  meleeHalfArc: number;
+  waveAngles: number[];
+  waveSpeed: number;
+  waveLife: number;
+  waveRadius: number;
+  baseDamage: number;
+  knockback: number;
+}
+
+export interface WhipFlurryStrikeEvent {
+  kind: 'whip_flurry_strike';
+  weapon: 'whip';
+  originX: number;
+  originY: number;
+  angle: number;
+  range: number;
+  tipX: number;
+  tipY: number;
+  sweetspotStartRatio: number;
+  baseDamage: number;
+  sweetspotBaseDamage: number;
+  knockback: number;
+  strikeIndex: number;
+  totalStrikes: number;
+  isFinisher: boolean;
+}
+
+export type SpecialEvent = BladeFanSpecialEvent | WhipFlurryStrikeEvent;
+
 export interface PlayerUpdateOutput {
   attack: AttackEvent | null;
+  special: SpecialEvent | null;
   switchedWeapon: MeleeWeapon | null;
   shoot: ShootEvent | null;
   dashed: boolean;
@@ -85,6 +123,11 @@ export class Player {
   public comboStep: 0 | 1 | 2 | 3 = 0;
   private comboResetTimer = 0;
   private shootCooldown = 0;
+  public bladeSpecialCooldown = 0;
+  public whipSpecialCooldown = 0;
+  private whipFlurryRemaining = 0;
+  private whipFlurryTimer = 0;
+  private whipFlurryStrikeIndex = 0;
   public invulnTimer = 0;
   public hurtStunTimer = 0;
 
@@ -112,6 +155,11 @@ export class Player {
     this.comboStep = 0;
     this.comboResetTimer = 0;
     this.shootCooldown = 0;
+    this.bladeSpecialCooldown = 0;
+    this.whipSpecialCooldown = 0;
+    this.whipFlurryRemaining = 0;
+    this.whipFlurryTimer = 0;
+    this.whipFlurryStrikeIndex = 0;
     this.invulnTimer = 0.8;
     this.hurtStunTimer = 0;
     this.attackVisualTimer = 0;
@@ -136,6 +184,64 @@ export class Player {
 
   getDashCooldown(): number {
     return this.dashCooldown;
+  }
+
+  getSpecialCooldown(weapon: MeleeWeapon = this.activeWeapon): number {
+    return weapon === 'blade' ? this.bladeSpecialCooldown : this.whipSpecialCooldown;
+  }
+
+  getSpecialMaxCooldown(weapon: MeleeWeapon = this.activeWeapon): number {
+    return getWeaponSpecialConfig(weapon).cooldown;
+  }
+
+  getSpecialEnergyCost(weapon: MeleeWeapon = this.activeWeapon): number {
+    return getWeaponSpecialConfig(weapon).energyCost;
+  }
+
+  isWhipFlurryActive(): boolean {
+    return this.whipFlurryRemaining > 0;
+  }
+
+  isSpecialReady(weapon: MeleeWeapon = this.activeWeapon): boolean {
+    return this.getSpecialCooldown(weapon) <= 0 && this.energy >= this.getSpecialEnergyCost(weapon);
+  }
+
+  private createWhipFlurryStrikeEvent(
+    strikeIndex: number,
+    stats: ComputedStats,
+  ): WhipFlurryStrikeEvent {
+    const isFinisher = strikeIndex === WHIP_SPECIAL.totalStrikes;
+    const angleOffset = isFinisher
+      ? 0
+      : (strikeIndex % 2 === 0 ? 1 : -1) * WHIP_SPECIAL.angleJitterRad;
+    const strikeAngle = this.aimAngle + angleOffset;
+    const cosA = Math.cos(strikeAngle);
+    const sinA = Math.sin(strikeAngle);
+    const range = isFinisher ? WHIP_SPECIAL.finisherRange : WHIP_SPECIAL.strikeRange;
+    const originX = this.centerX + cosA * 10;
+    const originY = this.centerY + sinA * 10;
+    const tipX = originX + cosA * range;
+    const tipY = originY + sinA * range;
+
+    return {
+      kind: 'whip_flurry_strike',
+      weapon: 'whip',
+      originX,
+      originY,
+      angle: strikeAngle,
+      range,
+      tipX,
+      tipY,
+      sweetspotStartRatio: 1 - stats.whipSweetspotRatio,
+      baseDamage: isFinisher ? WHIP_SPECIAL.finisherBaseDamage : WHIP_SPECIAL.strikeBaseDamage,
+      sweetspotBaseDamage: isFinisher
+        ? WHIP_SPECIAL.finisherSweetspotDamage
+        : WHIP_SPECIAL.strikeSweetspotDamage,
+      knockback: isFinisher ? WHIP_SPECIAL.finisherKnockback : WHIP_SPECIAL.strikeKnockback,
+      strikeIndex,
+      totalStrikes: WHIP_SPECIAL.totalStrikes,
+      isFinisher,
+    };
   }
 
   getRect(): Rect {
@@ -196,6 +302,7 @@ export class Player {
   ): PlayerUpdateOutput {
     const out: PlayerUpdateOutput = {
       attack: null,
+      special: null,
       switchedWeapon: null,
       shoot: null,
       dashed: false,
@@ -211,8 +318,20 @@ export class Player {
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
     if (this.meleeCooldown > 0) this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
     if (this.shootCooldown > 0) this.shootCooldown = Math.max(0, this.shootCooldown - dt);
+    if (this.bladeSpecialCooldown > 0) {
+      this.bladeSpecialCooldown = Math.max(0, this.bladeSpecialCooldown - dt);
+    }
+    if (this.whipSpecialCooldown > 0) {
+      this.whipSpecialCooldown = Math.max(0, this.whipSpecialCooldown - dt);
+    }
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
-    if (this.hurtStunTimer > 0) this.hurtStunTimer = Math.max(0, this.hurtStunTimer - dt);
+    if (this.hurtStunTimer > 0) {
+      this.hurtStunTimer = Math.max(0, this.hurtStunTimer - dt);
+      if (this.whipFlurryRemaining > 0) {
+        this.whipFlurryRemaining = 0;
+        this.whipFlurryTimer = 0;
+      }
+    }
     if (this.attackVisualTimer > 0) this.attackVisualTimer = Math.max(0, this.attackVisualTimer - dt);
     if (this.comboResetTimer > 0) {
       this.comboResetTimer -= dt;
@@ -244,6 +363,10 @@ export class Player {
 
     // 8-directional Dash trigger
     if (input.isPressed('dash') && this.dashCooldown <= 0 && this.hurtStunTimer <= 0) {
+      if (this.whipFlurryRemaining > 0) {
+        this.whipFlurryRemaining = 0;
+        this.whipFlurryTimer = 0;
+      }
       const dir =
         moveVec.x !== 0 || moveVec.y !== 0
           ? moveVec
@@ -269,7 +392,8 @@ export class Player {
       this.vx = approach(this.vx, 0, 900 * dt);
       this.vy = approach(this.vy, 0, 900 * dt);
     } else {
-      const speed = stats.moveSpeed * (this.boostTimer > 0 ? 1.4 : 1);
+      const flurryMult = this.whipFlurryRemaining > 0 ? WHIP_SPECIAL.moveSpeedMult : 1;
+      const speed = stats.moveSpeed * (this.boostTimer > 0 ? 1.4 : 1) * flurryMult;
       if (moveVec.x !== 0 || moveVec.y !== 0) {
         this.vx = approach(this.vx, moveVec.x * speed, 2200 * dt);
         this.vy = approach(this.vy, moveVec.y * speed, 2200 * dt);
@@ -279,25 +403,101 @@ export class Player {
       }
     }
 
-    // Weapon switching
-    let desiredWeapon: MeleeWeapon | null = null;
-    if (input.isPressed('weaponBlade')) {
-      desiredWeapon = 'blade';
-    } else if (input.isPressed('weaponWhip')) {
-      desiredWeapon = 'whip';
-    } else if (input.isPressed('switchWeapon')) {
-      desiredWeapon = this.activeWeapon === 'blade' ? 'whip' : 'blade';
+    // Active whip flurry channel progression (suppresses switch, melee, shoot, and re-cast)
+    const channelingFlurry = this.whipFlurryRemaining > 0;
+    if (channelingFlurry) {
+      this.whipFlurryTimer -= dt;
+      if (this.whipFlurryTimer <= 0 && this.hurtStunTimer <= 0) {
+        this.whipFlurryStrikeIndex += 1;
+        this.whipFlurryRemaining = Math.max(0, this.whipFlurryRemaining - 1);
+        this.whipFlurryTimer = this.whipFlurryRemaining > 0 ? WHIP_SPECIAL.strikeInterval : 0;
+        const strikeEvent = this.createWhipFlurryStrikeEvent(this.whipFlurryStrikeIndex, stats);
+        this.attackVisualTimer = strikeEvent.isFinisher ? 0.24 : 0.14;
+        out.special = strikeEvent;
+      }
     }
 
-    if (desiredWeapon && desiredWeapon !== this.activeWeapon) {
-      this.activeWeapon = desiredWeapon;
-      this.comboStep = 0;
-      this.comboResetTimer = 0;
-      out.switchedWeapon = desiredWeapon;
+    // Weapon switching
+    if (!channelingFlurry) {
+      let desiredWeapon: MeleeWeapon | null = null;
+      if (input.isPressed('weaponBlade')) {
+        desiredWeapon = 'blade';
+      } else if (input.isPressed('weaponWhip')) {
+        desiredWeapon = 'whip';
+      } else if (input.isPressed('switchWeapon')) {
+        desiredWeapon = this.activeWeapon === 'blade' ? 'whip' : 'blade';
+      }
+
+      if (desiredWeapon && desiredWeapon !== this.activeWeapon) {
+        this.activeWeapon = desiredWeapon;
+        this.comboStep = 0;
+        this.comboResetTimer = 0;
+        out.switchedWeapon = desiredWeapon;
+      }
     }
+
+    // Weapon Special abilities (Blade "Corte Abanico" / Whip "Tormenta de Latigazos")
+    if (
+      !channelingFlurry &&
+      input.isPressed('special') &&
+      this.hurtStunTimer <= 0 &&
+      !this.isWhipFlurryActive()
+    ) {
+      if (this.activeWeapon === 'blade') {
+        if (this.bladeSpecialCooldown <= 0 && this.energy >= BLADE_SPECIAL.energyCost) {
+          this.energy -= BLADE_SPECIAL.energyCost;
+          this.bladeSpecialCooldown = BLADE_SPECIAL.cooldown;
+          this.meleeCooldown = Math.max(this.meleeCooldown, BLADE_SPECIAL.lockoutTime);
+          this.comboStep = 3;
+          this.comboResetTimer = 0.45;
+          this.attackVisualTimer = 0.22;
+
+          if (this.dashTimer <= 0) {
+            this.vx += Math.cos(this.aimAngle) * 90;
+            this.vy += Math.sin(this.aimAngle) * 90;
+          }
+
+          out.special = {
+            kind: 'blade_fan',
+            weapon: 'blade',
+            originX: this.centerX,
+            originY: this.centerY,
+            angle: this.aimAngle,
+            meleeRange: BLADE_SPECIAL.meleeArcRange,
+            meleeHalfArc: BLADE_SPECIAL.meleeHalfArc,
+            waveAngles: [
+              this.aimAngle - BLADE_SPECIAL.fanSpreadRad,
+              this.aimAngle,
+              this.aimAngle + BLADE_SPECIAL.fanSpreadRad,
+            ],
+            waveSpeed: BLADE_SPECIAL.waveSpeed,
+            waveLife: BLADE_SPECIAL.waveLife,
+            waveRadius: BLADE_SPECIAL.waveRadius,
+            baseDamage: BLADE_SPECIAL.waveBaseDamage,
+            knockback: BLADE_SPECIAL.knockback,
+          };
+        }
+      } else if (this.whipSpecialCooldown <= 0 && this.energy >= WHIP_SPECIAL.energyCost) {
+        this.energy -= WHIP_SPECIAL.energyCost;
+        this.whipSpecialCooldown = WHIP_SPECIAL.cooldown;
+        this.meleeCooldown = Math.max(this.meleeCooldown, 0.25);
+        this.whipFlurryStrikeIndex = 1;
+        this.whipFlurryRemaining = WHIP_SPECIAL.totalStrikes - 1;
+        this.whipFlurryTimer = WHIP_SPECIAL.strikeInterval;
+        this.attackVisualTimer = 0.16;
+        out.special = this.createWhipFlurryStrikeEvent(1, stats);
+      }
+    }
+
+    const suppressStandardActions = channelingFlurry || this.isWhipFlurryActive();
 
     // 360° Melee Attack (Hoja Goop combo arc or Látigo Goop elastic line)
-    if (input.isPressed('melee') && this.meleeCooldown <= 0 && this.hurtStunTimer <= 0) {
+    if (
+      !suppressStandardActions &&
+      input.isPressed('melee') &&
+      this.meleeCooldown <= 0 &&
+      this.hurtStunTimer <= 0
+    ) {
       const cosA = Math.cos(this.aimAngle);
       const sinA = Math.sin(this.aimAngle);
 
@@ -370,6 +570,7 @@ export class Player {
     // 360° Goop Bolt
     const energyCost = 22;
     if (
+      !suppressStandardActions &&
       input.isPressed('shoot') &&
       this.shootCooldown <= 0 &&
       this.energy >= energyCost &&

@@ -25,10 +25,11 @@ import type {
 } from '../engine/types';
 import { Enemy } from '../entities/enemy';
 import { Pickup } from '../entities/pickup';
-import { Player, type AttackEvent } from '../entities/player';
+import { Player, type AttackEvent, type SpecialEvent } from '../entities/player';
 import { LEVELS, parseLevel } from '../levels/levels';
 import { BuildMenuController } from '../render/buildMenu';
 import { renderLevelMap } from '../render/mapRenderer';
+import { PauseMenuController } from '../render/pauseMenu';
 import {
   TitleMenuController,
   type TitleLeaderboardState,
@@ -43,6 +44,7 @@ import {
   submitBestScore,
   writeCachedProfile,
 } from '../services/accountApi';
+import { getWeaponSpecialConfig } from '../systems/specials';
 import { ELEMENT_CATALOG, PlayerBuild, type ComputedStats } from '../systems/stats';
 import type { AuthModalController } from '../ui/authModal';
 
@@ -69,6 +71,7 @@ export class Game {
   private readonly build = new PlayerBuild();
   private readonly buildMenu = new BuildMenuController();
   private readonly titleMenu = new TitleMenuController();
+  private readonly pauseMenu = new PauseMenuController();
   private readonly authModal: AuthModalController | null;
 
   private userStatus: TitleUserStatus = {
@@ -116,9 +119,10 @@ export class Game {
   private waveBannerTimer = 0;
   private nearAltar = false;
 
-  // Raw keyboard event queues routed exclusively while mode === 'upgrade' or 'title'
+  // Raw keyboard event queues routed exclusively while mode === 'upgrade', 'title', or 'paused'
   private upgradeKeyQueue: string[] = [];
   private titleKeyQueue: string[] = [];
+  private pauseKeyQueue: string[] = [];
 
   private readonly onUpgradeKeyDown = (e: KeyboardEvent): void => {
     if (this.authModal?.isOpen()) return;
@@ -132,7 +136,7 @@ export class Game {
     ) {
       return;
     }
-    if (this.mode !== 'upgrade' && this.mode !== 'title') return;
+    if (this.mode !== 'upgrade' && this.mode !== 'title' && this.mode !== 'paused') return;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
       e.preventDefault();
     }
@@ -146,6 +150,27 @@ export class Game {
         return;
       }
       this.titleKeyQueue.push(e.code);
+      return;
+    }
+    if (this.mode === 'paused') {
+      if (
+        e.repeat &&
+        [
+          'Escape',
+          'KeyP',
+          'Backspace',
+          'Enter',
+          'Space',
+          'ArrowUp',
+          'ArrowDown',
+          'KeyW',
+          'KeyS',
+          'Tab',
+        ].includes(e.code)
+      ) {
+        return;
+      }
+      this.pauseKeyQueue.push(e.code);
       return;
     }
     if (e.repeat && ['Escape', 'KeyI', 'KeyE', 'KeyP', 'Enter', 'Space', 'KeyQ', 'Tab'].includes(e.code)) {
@@ -240,7 +265,7 @@ export class Game {
     this.player.energy = this.player.maxEnergy;
 
     this.enemies = this.level.enemies.map(
-      (e) => new Enemy(this.nextEntityId++, e.kind, e.x, e.y),
+      (e) => new Enemy(this.nextEntityId++, e.kind, e.x, e.y, this.level.id),
     );
     this.pickups = this.level.pickups.map((p) => new Pickup(p.kind, p.x, p.y));
     this.projectiles = [];
@@ -287,7 +312,7 @@ export class Game {
           240,
           440,
         );
-        this.enemies.push(new Enemy(this.nextEntityId++, group.kind, pos.x, pos.y));
+        this.enemies.push(new Enemy(this.nextEntityId++, group.kind, pos.x, pos.y, this.level.id));
         this.particles.addRing({
           x: pos.x,
           y: pos.y,
@@ -342,14 +367,8 @@ export class Game {
     }
 
     if (this.mode === 'paused') {
-      if (this.input.isPressed('pause') || this.input.isPressed('confirm')) {
-        this.mode = 'playing';
-      } else if (this.input.isPressed('restart')) {
-        this.loadLevel(this.levelIndex, false);
-        this.mode = 'playing';
-      }
+      this.updatePausedMenu();
       this.input.consumeQueued();
-      this.input.consumeClick();
       return;
     }
 
@@ -403,6 +422,8 @@ export class Game {
       return;
     }
     if (this.input.isPressed('pause')) {
+      this.pauseMenu.reset();
+      this.pauseKeyQueue = [];
       this.mode = 'paused';
       this.input.consumeQueued();
       this.input.consumeClick();
@@ -516,6 +537,11 @@ export class Game {
       this.resolveMeleeAttack(playerOut.attack, stats);
     }
 
+    // Weapon special ability (Blade "Corte Abanico" / Whip "Tormenta de Latigazos")
+    if (playerOut.special) {
+      this.resolveSpecialEvent(playerOut.special, stats);
+    }
+
     // 360° Goop bolt
     if (playerOut.shoot) {
       const s = playerOut.shoot;
@@ -625,19 +651,53 @@ export class Game {
       }
 
       if (!remove && proj.fromPlayer) {
+        if (proj.canParry) {
+          for (const other of this.projectiles) {
+            if (other.fromPlayer || other.life <= 0) continue;
+            const dist = Math.hypot(proj.x - other.x, proj.y - other.y);
+            if (dist <= proj.radius + other.radius + 4) {
+              const dir = normalize(proj.vx, proj.vy);
+              other.fromPlayer = true;
+              other.vx = dir.x * 520;
+              other.vy = dir.y * 520;
+              other.gravity = 0;
+              other.color = '#fde047';
+              other.damage = 30;
+              other.life = 1.4;
+              other.hitIds.clear();
+              this.parriedProjectileIds.add(other.id);
+
+              const bonusEnergy = this.build.triggerParry();
+              if (bonusEnergy > 0) {
+                this.player.gainEnergy(bonusEnergy);
+              }
+              this.particles.burst(other.x, other.y, 8, '#fde047');
+              this.particles.addText(
+                other.x,
+                other.y - 12,
+                stats.hasReflejoViscoso ? 'PARRY +CRIT!' : 'PARRY!',
+                '#fde047',
+                1.1,
+              );
+              this.hitstopTimer = 0.04;
+            }
+          }
+        }
+
         for (const enemy of this.enemies) {
           if (enemy.dead || proj.hitIds.has(enemy.id)) continue;
           if (circleIntersectsRect(proj.x, proj.y, proj.radius, enemy.getRect())) {
             proj.hitIds.add(enemy.id);
             const kbDir = normalize(proj.vx, proj.vy);
             const isParry = this.parriedProjectileIds.has(proj.id);
+            const isSlashWave = proj.shape === 'slash_wave';
             this.hitEnemy(enemy, stats, {
               baseDamage: proj.damage,
-              kind: isParry ? 'parry' : 'ranged',
-              weapon: isParry ? undefined : this.player.activeWeapon,
+              kind: isParry ? 'parry' : isSlashWave ? 'melee' : 'ranged',
+              weapon: isParry ? undefined : isSlashWave ? 'blade' : this.player.activeWeapon,
               knockX: kbDir.x * 190,
               knockY: kbDir.y * 190,
-              isHeavy: isParry,
+              isHeavy: isParry || isSlashWave,
             });
             if (proj.pierce <= 0) {
               remove = true;
@@ -913,6 +973,256 @@ export class Game {
     if (click && this.mode === 'title') {
       const res = this.titleMenu.handleClick(click.x, click.y, this.width, this.height);
       applyTitleResult(res);
+    }
+  }
+
+  private updatePausedMenu(): void {
+    if (this.input.hasMouseMoved) {
+      const hovering = this.pauseMenu.updateHover(
+        this.input.mouseX,
+        this.input.mouseY,
+        this.width,
+        this.height,
+      );
+      this.canvas.style.cursor = hovering ? 'pointer' : 'default';
+    }
+
+    const applyPauseResult = (res: ReturnType<PauseMenuController['handleKey']>): void => {
+      if (res.sound === 'confirm') {
+        this.sound.playCheckpoint();
+      } else if (res.sound === 'switch') {
+        this.sound.playWeaponSwitch();
+      }
+      if (res.action === 'resume') {
+        this.pauseMenu.reset();
+        this.pauseKeyQueue = [];
+        this.canvas.style.cursor = 'default';
+        this.mode = 'playing';
+      } else if (res.action === 'return_to_menu') {
+        this.pauseMenu.reset();
+        this.pauseKeyQueue = [];
+        this.titleMenu.reset();
+        this.titleKeyQueue = [];
+        this.canvas.style.cursor = 'default';
+        this.loadLevel(0, true);
+        this.mode = 'title';
+      }
+    };
+
+    while (this.pauseKeyQueue.length > 0 && this.mode === 'paused') {
+      const code = this.pauseKeyQueue.shift()!;
+      if (code === 'KeyR' && this.pauseMenu.view === 'main') {
+        this.pauseMenu.reset();
+        this.pauseKeyQueue = [];
+        this.canvas.style.cursor = 'default';
+        this.loadLevel(this.levelIndex, false);
+        this.mode = 'playing';
+        break;
+      }
+      const res = this.pauseMenu.handleKey(code);
+      applyPauseResult(res);
+    }
+
+    const click = this.input.consumeClick();
+    if (click && this.mode === 'paused') {
+      const res = this.pauseMenu.handleClick(click.x, click.y, this.width, this.height);
+      applyPauseResult(res);
+    }
+  }
+
+  private resolveSpecialEvent(ev: SpecialEvent, stats: ComputedStats): void {
+    if (ev.kind === 'blade_fan') {
+      this.sound.playSlash(3);
+      this.camera.shake(6, 0.16);
+      const elem = this.build.getWeaponElement('blade');
+      const elemColor = this.getElementAccent(elem);
+      const waveColor = elemColor ?? '#38bdf8';
+
+      this.particles.addSlash({
+        x: ev.originX,
+        y: ev.originY,
+        radius: ev.meleeRange,
+        angle: ev.angle,
+        arc: ev.meleeHalfArc * 2,
+        comboStep: 3,
+        color: elemColor,
+        life: 0.18,
+        maxLife: 0.18,
+      });
+      this.particles.addText(ev.originX, ev.originY - 18, '¡ABANICO!', waveColor, 1.15);
+
+      const sharedHitIds = new Set<number>();
+      const dirX = Math.cos(ev.angle);
+      const dirY = Math.sin(ev.angle);
+      for (const enemy of this.enemies) {
+        if (enemy.dead) continue;
+        const radius = (enemy.w + enemy.h) * 0.28;
+        if (
+          circleIntersectsArc(
+            enemy.centerX,
+            enemy.centerY,
+            radius,
+            ev.originX,
+            ev.originY,
+            ev.meleeRange,
+            ev.angle,
+            ev.meleeHalfArc,
+          )
+        ) {
+          sharedHitIds.add(enemy.id);
+          this.hitEnemy(enemy, stats, {
+            baseDamage: ev.baseDamage,
+            kind: 'melee',
+            weapon: 'blade',
+            isComboFinisher: true,
+            knockX: dirX * ev.knockback,
+            knockY: dirY * ev.knockback,
+            isHeavy: true,
+          });
+        }
+      }
+
+      this.deflectProjectiles(
+        {
+          weapon: 'blade',
+          kind: 'arc',
+          originX: ev.originX,
+          originY: ev.originY,
+          angle: ev.angle,
+          range: ev.meleeRange,
+          halfArc: ev.meleeHalfArc,
+          baseDamage: ev.baseDamage,
+          knockback: ev.knockback,
+          comboStep: 3,
+        },
+        stats,
+      );
+
+      for (const wa of ev.waveAngles) {
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          x: ev.originX + Math.cos(wa) * 20,
+          y: ev.originY + Math.sin(wa) * 20,
+          vx: Math.cos(wa) * ev.waveSpeed,
+          vy: Math.sin(wa) * ev.waveSpeed,
+          radius: ev.waveRadius,
+          damage: ev.baseDamage,
+          fromPlayer: true,
+          life: ev.waveLife,
+          maxLife: ev.waveLife,
+          color: waveColor,
+          gravity: 0,
+          pierce: 99,
+          element: elem,
+          hitIds: sharedHitIds,
+          shape: 'slash_wave',
+          angle: wa,
+          arcWidth: 1.05,
+          canParry: true,
+        });
+      }
+      return;
+    }
+
+    // Whip "Tormenta de Latigazos" strike
+    this.sound.playWhip();
+    const elem = this.build.getWeaponElement('whip');
+    const elemColor = this.getElementAccent(elem);
+    const sparkColor = elemColor ?? (ev.isFinisher ? '#f97316' : '#fde047');
+
+    if (ev.strikeIndex === 1) {
+      this.particles.addText(ev.originX, ev.originY - 18, '¡RÁFAGA!', elemColor ?? '#fde047', 1.15);
+    }
+
+    this.particles.addWhip({
+      originX: ev.originX,
+      originY: ev.originY,
+      tipX: ev.tipX,
+      tipY: ev.tipY,
+      facing: this.player.facing,
+      color: elemColor,
+      life: ev.isFinisher ? 0.22 : 0.14,
+      maxLife: ev.isFinisher ? 0.22 : 0.14,
+    });
+    this.particles.burst(
+      ev.tipX,
+      ev.tipY,
+      ev.isFinisher ? 12 : 5,
+      sparkColor,
+      40,
+      ev.isFinisher ? 200 : 140,
+      2,
+      ev.isFinisher ? 4.8 : 3.6,
+      0,
+      0.1,
+      0.24,
+    );
+
+    const sweetX1 = ev.originX + (ev.tipX - ev.originX) * ev.sweetspotStartRatio;
+    const sweetY1 = ev.originY + (ev.tipY - ev.originY) * ev.sweetspotStartRatio;
+    const dirX = Math.cos(ev.angle);
+    const dirY = Math.sin(ev.angle);
+    let hitAny = false;
+
+    for (const enemy of this.enemies) {
+      if (enemy.dead) continue;
+      const radius = (enemy.w + enemy.h) * 0.28;
+      if (
+        segmentIntersectsCircle(
+          ev.originX,
+          ev.originY,
+          ev.tipX,
+          ev.tipY,
+          enemy.centerX,
+          enemy.centerY,
+          radius,
+        )
+      ) {
+        hitAny = true;
+        const isSweetspot = segmentIntersectsCircle(
+          sweetX1,
+          sweetY1,
+          ev.tipX,
+          ev.tipY,
+          enemy.centerX,
+          enemy.centerY,
+          radius,
+        );
+        this.hitEnemy(enemy, stats, {
+          baseDamage: isSweetspot ? ev.sweetspotBaseDamage : ev.baseDamage,
+          kind: 'melee',
+          weapon: 'whip',
+          isWhipSweetspot: isSweetspot,
+          knockX: dirX * ev.knockback,
+          knockY: dirY * ev.knockback,
+          isHeavy: ev.isFinisher,
+        });
+      }
+    }
+
+    this.deflectProjectiles(
+      {
+        weapon: 'whip',
+        kind: 'whip',
+        originX: ev.originX,
+        originY: ev.originY,
+        angle: ev.angle,
+        range: ev.range,
+        tipX: ev.tipX,
+        tipY: ev.tipY,
+        sweetspotStartRatio: ev.sweetspotStartRatio,
+        baseDamage: ev.baseDamage,
+        sweetspotBaseDamage: ev.sweetspotBaseDamage,
+        knockback: ev.knockback,
+        comboStep: 1,
+      },
+      stats,
+    );
+
+    if (hitAny) {
+      this.player.gainEnergy(ev.isFinisher ? 8 : 3);
+      this.camera.shake(ev.isFinisher ? 8 : 2.5, ev.isFinisher ? 0.16 : 0.08);
+      this.hitstopTimer = ev.isFinisher ? 0.055 : 0.012;
     }
   }
 
@@ -1397,16 +1707,49 @@ export class Game {
     // Projectiles
     for (const proj of this.projectiles) {
       ctx.save();
-      ctx.fillStyle = proj.color;
-      ctx.shadowColor = proj.color;
-      ctx.shadowBlur = 12;
-      ctx.beginPath();
-      ctx.arc(proj.x, proj.y, proj.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(proj.x - 1.5, proj.y - 1.5, proj.radius * 0.4, 0, Math.PI * 2);
-      ctx.fill();
+      if (proj.shape === 'slash_wave') {
+        const angle = proj.angle ?? Math.atan2(proj.vy, proj.vx);
+        const halfArc = proj.arcWidth ?? 1.05;
+        const lifeRatio = Math.max(0.2, proj.life / Math.max(0.01, proj.maxLife));
+        ctx.translate(proj.x, proj.y);
+        ctx.rotate(angle);
+        ctx.lineCap = 'round';
+
+        ctx.globalAlpha = Math.min(0.32, lifeRatio * 0.42);
+        ctx.fillStyle = proj.color;
+        ctx.beginPath();
+        ctx.arc(0, 0, proj.radius, -halfArc, halfArc);
+        ctx.arc(-proj.radius * 0.25, 0, proj.radius * 0.72, halfArc, -halfArc, true);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.globalAlpha = Math.min(1, lifeRatio * 1.2);
+        ctx.strokeStyle = proj.color;
+        ctx.shadowColor = proj.color;
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = 7 * lifeRatio + 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, proj.radius, -halfArc, halfArc);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(1.8, 3.2 * lifeRatio);
+        ctx.beginPath();
+        ctx.arc(0, 0, proj.radius * 0.9, -halfArc * 0.88, halfArc * 0.88);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = proj.color;
+        ctx.shadowColor = proj.color;
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(proj.x, proj.y, proj.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(proj.x - 1.5, proj.y - 1.5, proj.radius * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
@@ -1467,7 +1810,7 @@ export class Game {
         this.leaderboardState,
       );
     } else if (this.mode === 'paused') {
-      this.renderCenterBanner(ctx, 'PAUSA', 'Enter / Espacio para continuar  ·  R para reiniciar arena');
+      this.pauseMenu.render(ctx, this.width, this.height, this.worldTime);
     } else if (this.mode === 'level_clear') {
       this.renderCenterBanner(
         ctx,
@@ -1498,7 +1841,7 @@ export class Game {
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(14, 14, 290, 116, 10);
+    ctx.roundRect(14, 14, 290, 146, 10);
     ctx.fill();
     ctx.stroke();
 
@@ -1610,6 +1953,52 @@ export class Game {
       26,
       111,
     );
+
+    // [F] Weapon Special cooldown & energy row
+    const specCfg = getWeaponSpecialConfig(this.player.activeWeapon);
+    const specCd = this.player.getSpecialCooldown();
+    const specMaxCd = this.player.getSpecialMaxCooldown();
+    const specReady = this.player.isSpecialReady();
+    const specHasEnergy = this.player.energy >= specCfg.energyCost;
+    const specRatio = specMaxCd > 0 ? Math.max(0, Math.min(1, 1 - specCd / specMaxCd)) : 1;
+    const specColor = this.player.activeWeapon === 'blade' ? bladeColor : whipColor;
+
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = specReady ? specColor : 'rgba(100, 116, 139, 0.45)';
+    ctx.lineWidth = specReady ? 1.5 : 1;
+    ctx.beginPath();
+    ctx.roundRect(24, 122, 270, 24, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    if (specRatio > 0) {
+      ctx.save();
+      ctx.globalAlpha = specReady ? 0.38 : 0.22;
+      ctx.fillStyle = specHasEnergy ? specColor : '#64748b';
+      ctx.beginPath();
+      ctx.roundRect(24, 122, Math.max(0, 270 * specRatio), 24, 6);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = specReady ? '#f8fafc' : '#94a3b8';
+    ctx.font = '800 10.5px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillText(`[F] ${specCfg.shortName} · ${specCfg.energyCost} EN`, 32, 134);
+
+    ctx.textAlign = 'right';
+    ctx.font = '800 10.5px ui-sans-serif, system-ui, sans-serif';
+    if (specCd > 0) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(`${specCd.toFixed(1)}s`, 286, 134);
+    } else if (!specHasEnergy) {
+      ctx.fillStyle = '#fda4af';
+      ctx.fillText('SIN EN', 286, 134);
+    } else {
+      ctx.fillStyle = specColor;
+      ctx.fillText('LISTA', 286, 134);
+    }
     ctx.restore();
 
     // Top-right card: Arena, Wave, Living Enemies, Score & Combo
@@ -1690,7 +2079,7 @@ export class Game {
     ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
     ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
     ctx.fillText(
-      `WASD/Flechas · Ratón/Mov: Apuntar 360° · J/Clic: Atacar · K/Clic der: Disparo · Shift/Esp: Dash · Q/1/2: Arma · I/E: Altar · M: Audio (${this.sound.muted ? 'OFF' : 'ON'})`,
+      `WASD/Flechas · Ratón: Apuntar · J/Clic: Atacar · K/Clic der: Disparo · F: Especial · Shift/Esp: Dash · Q/1/2: Arma · I/E: Altar · M: Audio (${this.sound.muted ? 'OFF' : 'ON'})`,
       14,
       this.height - 10,
     );

@@ -29,8 +29,22 @@ import { Player, type AttackEvent } from '../entities/player';
 import { LEVELS, parseLevel } from '../levels/levels';
 import { BuildMenuController } from '../render/buildMenu';
 import { renderLevelMap } from '../render/mapRenderer';
-import { TitleMenuController } from '../render/titleMenu';
+import {
+  TitleMenuController,
+  type TitleLeaderboardState,
+  type TitleUserStatus,
+} from '../render/titleMenu';
+import {
+  clearCachedProfile,
+  fetchLeaderboard,
+  fetchSession,
+  logoutAccount,
+  readCachedProfile,
+  submitBestScore,
+  writeCachedProfile,
+} from '../services/accountApi';
 import { ELEMENT_CATALOG, PlayerBuild, type ComputedStats } from '../systems/stats';
+import type { AuthModalController } from '../ui/authModal';
 
 interface HitEnemyOptions {
   baseDamage: number;
@@ -55,6 +69,26 @@ export class Game {
   private readonly build = new PlayerBuild();
   private readonly buildMenu = new BuildMenuController();
   private readonly titleMenu = new TitleMenuController();
+  private readonly authModal: AuthModalController | null;
+
+  private userStatus: TitleUserStatus = {
+    authenticated: false,
+    username: null,
+    bestScore: 0,
+  };
+  private leaderboardState: TitleLeaderboardState = {
+    status: 'idle',
+    entries: [],
+  };
+  private runScoreStatus:
+    | 'idle'
+    | 'saving'
+    | 'saved_new_record'
+    | 'saved_no_record'
+    | 'guest'
+    | 'error' = 'idle';
+  private runScoreRank: number | null = null;
+  private runSubmitted = false;
 
   private mode: GameMode = 'title';
   private levelIndex = 0;
@@ -87,6 +121,17 @@ export class Game {
   private titleKeyQueue: string[] = [];
 
   private readonly onUpgradeKeyDown = (e: KeyboardEvent): void => {
+    if (this.authModal?.isOpen()) return;
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    if (
+      active instanceof HTMLElement &&
+      (active.tagName === 'INPUT' ||
+        active.tagName === 'TEXTAREA' ||
+        active.tagName === 'SELECT' ||
+        active.isContentEditable)
+    ) {
+      return;
+    }
     if (this.mode !== 'upgrade' && this.mode !== 'title') return;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
       e.preventDefault();
@@ -109,8 +154,9 @@ export class Game {
     this.upgradeKeyQueue.push(e.code);
   };
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, authModal?: AuthModalController) {
     this.canvas = canvas;
+    this.authModal = authModal ?? null;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       throw new Error('Could not initialize 2D canvas context');
@@ -119,12 +165,43 @@ export class Game {
     this.width = canvas.width;
     this.height = canvas.height;
     this.camera = new Camera(this.width, this.height);
+
+    const cached = readCachedProfile();
+    if (cached) {
+      this.userStatus = {
+        authenticated: false,
+        username: cached.username,
+        bestScore: cached.bestScore,
+      };
+    }
+
+    if (this.authModal) {
+      this.authModal.setCallbacks({
+        onAuthenticated: (user) => {
+          this.userStatus = {
+            authenticated: true,
+            username: user.username,
+            bestScore: user.bestScore,
+          };
+          this.titleKeyQueue = [];
+          this.input.consumeClick();
+          this.input.consumeQueued();
+        },
+        onGuestContinue: () => {
+          this.titleKeyQueue = [];
+          this.input.consumeClick();
+          this.input.consumeQueued();
+        },
+      });
+    }
+
     this.loadLevel(0, true);
   }
 
   start(): void {
     this.input.attach(this.canvas);
     window.addEventListener('keydown', this.onUpgradeKeyDown);
+    void this.bootstrapSession();
     this.lastTimestamp = performance.now();
     const tick = (now: number): void => {
       const dt = Math.min(0.05, Math.max(0, (now - this.lastTimestamp) / 1000));
@@ -151,6 +228,9 @@ export class Game {
       this.score = 0;
       this.build.reset();
       this.buildMenu.reset();
+      this.runScoreStatus = 'idle';
+      this.runScoreRank = null;
+      this.runSubmitted = false;
     }
 
     this.player = new Player(this.level.playerSpawn.x, this.level.playerSpawn.y);
@@ -249,6 +329,13 @@ export class Game {
     }
 
     if (this.mode === 'title') {
+      if (this.authModal?.isOpen()) {
+        this.titleKeyQueue = [];
+        this.canvas.style.cursor = 'default';
+        this.input.consumeQueued();
+        this.input.consumeClick();
+        return;
+      }
       this.updateTitleMenu();
       this.input.consumeQueued();
       return;
@@ -283,7 +370,7 @@ export class Game {
           this.player.activeWeapon = prevWeapon;
           this.mode = 'playing';
         } else {
-          this.mode = 'victory';
+          this.enterEndState('victory');
         }
       }
       this.input.consumeQueued();
@@ -293,7 +380,11 @@ export class Game {
 
     if (this.mode === 'gameover' || this.mode === 'victory') {
       this.particles.update(dt);
-      if (this.input.isPressed('confirm') || this.input.isPressed('restart')) {
+      if (this.input.isPressed('pause')) {
+        this.titleMenu.reset();
+        this.titleKeyQueue = [];
+        this.mode = 'title';
+      } else if (this.input.isPressed('confirm') || this.input.isPressed('restart')) {
         this.loadLevel(0, true);
         this.mode = 'playing';
       }
@@ -652,7 +743,11 @@ export class Game {
         30,
         '#facc15',
       );
-      this.mode = this.levelIndex + 1 < LEVELS.length ? 'level_clear' : 'victory';
+      if (this.levelIndex + 1 < LEVELS.length) {
+        this.mode = 'level_clear';
+      } else {
+        this.enterEndState('victory');
+      }
     }
 
     this.particles.update(dt);
@@ -667,6 +762,106 @@ export class Game {
     );
 
     this.input.consumeQueued();
+  }
+
+  private async bootstrapSession(): Promise<void> {
+    const cached = readCachedProfile();
+    const res = await fetchSession();
+    if (res.authenticated && res.user) {
+      this.userStatus = {
+        authenticated: true,
+        username: res.user.username,
+        bestScore: res.user.bestScore,
+      };
+      return;
+    }
+
+    this.userStatus = {
+      authenticated: false,
+      username: cached?.username ?? null,
+      bestScore: cached?.bestScore ?? 0,
+    };
+
+    if (this.mode === 'title' && this.authModal) {
+      this.authModal.open('login', cached?.username);
+    }
+  }
+
+  private async loadLeaderboard(): Promise<void> {
+    this.leaderboardState = {
+      status: 'loading',
+      entries: this.leaderboardState.entries,
+    };
+    const res = await fetchLeaderboard(20);
+    if (res.ok) {
+      this.leaderboardState = {
+        status: 'ready',
+        entries: res.entries,
+      };
+    } else {
+      this.leaderboardState = {
+        status: 'error',
+        entries: [],
+        errorMessage: res.error ?? 'No se pudo cargar la tabla de puntajes.',
+      };
+    }
+  }
+
+  private enterEndState(outcome: 'gameover' | 'victory'): void {
+    this.mode = outcome;
+    if (this.runSubmitted) return;
+    this.runSubmitted = true;
+
+    if (!this.userStatus.authenticated) {
+      this.runScoreStatus = 'guest';
+      return;
+    }
+
+    this.runScoreStatus = 'saving';
+    this.runScoreRank = null;
+    const submittedScore = this.score;
+    const submittedArena = this.level.id;
+
+    void submitBestScore({
+      score: submittedScore,
+      arena: submittedArena,
+      outcome,
+    }).then((res) => {
+      if (!res.ok) {
+        this.runScoreStatus = 'error';
+        return;
+      }
+      this.runScoreRank = res.rank;
+      const currentUsername = this.userStatus.username;
+      if (currentUsername) {
+        const nextBest = Math.max(this.userStatus.bestScore, res.bestScore);
+        this.userStatus = {
+          ...this.userStatus,
+          bestScore: nextBest,
+        };
+        writeCachedProfile({ username: currentUsername, bestScore: nextBest });
+      }
+      this.runScoreStatus = res.updated ? 'saved_new_record' : 'saved_no_record';
+    });
+  }
+
+  private getEndScoreStatusLine(): string {
+    switch (this.runScoreStatus) {
+      case 'saving':
+        return 'Guardando puntaje en la tabla...';
+      case 'saved_new_record':
+        return this.runScoreRank !== null
+          ? `¡NUEVO RÉCORD PERSONAL! · Puesto #${this.runScoreRank}`
+          : '¡NUEVO RÉCORD PERSONAL!';
+      case 'saved_no_record':
+        return `Tu récord personal: ${this.userStatus.bestScore}`;
+      case 'guest':
+        return 'Inicia sesión desde el inicio para guardar tu récord';
+      case 'error':
+        return 'No se pudo guardar el puntaje (sin conexión)';
+      default:
+        return '';
+    }
   }
 
   private updateTitleMenu(): void {
@@ -692,6 +887,19 @@ export class Game {
         this.titleKeyQueue = [];
         this.canvas.style.cursor = 'default';
         this.mode = 'playing';
+      } else if (res.action === 'open_leaderboard' || res.action === 'refresh_leaderboard') {
+        void this.loadLeaderboard();
+      } else if (res.action === 'open_auth') {
+        this.authModal?.open('login', this.userStatus.username ?? undefined);
+      } else if (res.action === 'logout') {
+        clearCachedProfile();
+        this.userStatus = {
+          authenticated: false,
+          username: null,
+          bestScore: 0,
+        };
+        void logoutAccount();
+        this.authModal?.open('login', '');
       }
     };
 
@@ -1131,7 +1339,7 @@ export class Game {
     this.particles.burst(this.player.centerX, this.player.centerY, 14, '#fb7185');
     this.particles.addText(this.player.centerX, this.player.y - 10, `-${amount}`, '#fda4af', 1.1);
     if (this.player.hp <= 0) {
-      this.mode = 'gameover';
+      this.enterEndState('gameover');
     }
   }
 
@@ -1250,7 +1458,14 @@ export class Game {
     if (this.mode === 'upgrade') {
       this.buildMenu.render(ctx, this.width, this.height, this.build, this.player.hp, this.comboCount);
     } else if (this.mode === 'title') {
-      this.titleMenu.render(ctx, this.width, this.height, this.worldTime);
+      this.titleMenu.render(
+        ctx,
+        this.width,
+        this.height,
+        this.worldTime,
+        this.userStatus,
+        this.leaderboardState,
+      );
     } else if (this.mode === 'paused') {
       this.renderCenterBanner(ctx, 'PAUSA', 'Enter / Espacio para continuar  ·  R para reiniciar arena');
     } else if (this.mode === 'level_clear') {
@@ -1263,13 +1478,15 @@ export class Game {
       this.renderCenterBanner(
         ctx,
         'DERROTADO',
-        `Puntaje final: ${this.score}  ·  Pulsa Espacio o R para reintentar`,
+        `Puntaje final: ${this.score}  ·  Espacio/R: reintentar  ·  Esc: inicio`,
+        this.getEndScoreStatusLine(),
       );
     } else if (this.mode === 'victory') {
       this.renderCenterBanner(
         ctx,
         '¡VICTORIA TOTAL!',
-        `Has vencido al Rey Gloom  ·  Puntaje final: ${this.score}  ·  Espacio para jugar de nuevo`,
+        `Has vencido al Rey Gloom  ·  Puntaje: ${this.score}  ·  Espacio: jugar  ·  Esc: inicio`,
+        this.getEndScoreStatusLine(),
       );
     }
   }
@@ -1480,27 +1697,40 @@ export class Game {
     ctx.restore();
   }
 
-  private renderCenterBanner(ctx: CanvasRenderingContext2D, title: string, subtitle: string): void {
+  private renderCenterBanner(
+    ctx: CanvasRenderingContext2D,
+    title: string,
+    subtitle: string,
+    extraLine?: string,
+  ): void {
     ctx.save();
     ctx.fillStyle = 'rgba(9, 13, 24, 0.74)';
     ctx.fillRect(0, 0, this.width, this.height);
 
+    const boxH = extraLine ? 186 : 160;
+    const boxY = this.height * 0.5 - boxH * 0.5;
     ctx.fillStyle = 'rgba(20, 28, 46, 0.94)';
     ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(this.width * 0.5 - 330, this.height * 0.5 - 80, 660, 160, 16);
+    ctx.roundRect(this.width * 0.5 - 330, boxY, 660, boxH, 16);
     ctx.fill();
     ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fbbf24';
     ctx.font = '900 34px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(title, this.width * 0.5, this.height * 0.5 - 12);
+    ctx.fillText(title, this.width * 0.5, this.height * 0.5 - (extraLine ? 28 : 12));
 
     ctx.fillStyle = '#e2e8f0';
     ctx.font = '600 15.5px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(subtitle, this.width * 0.5, this.height * 0.5 + 34);
+    ctx.fillText(subtitle, this.width * 0.5, this.height * 0.5 + (extraLine ? 14 : 34));
+
+    if (extraLine) {
+      ctx.fillStyle = this.runScoreStatus === 'saved_new_record' ? '#86efac' : this.runScoreStatus === 'error' ? '#fda4af' : '#fde68a';
+      ctx.font = '700 14px ui-sans-serif, system-ui, sans-serif';
+      ctx.fillText(extraLine, this.width * 0.5, this.height * 0.5 + 52);
+    }
     ctx.restore();
   }
 }

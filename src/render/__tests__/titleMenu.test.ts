@@ -56,11 +56,13 @@ describe('TitleMenuController', () => {
     expect(menu.hoveredButtonId).toBeNull();
   });
 
-  it('handles clicking Comenzar partida, Configuraciones, Volver, and outside buttons', () => {
+  it('handles clicking Comenzar partida, Tabla de puntajes, Configuraciones, auth button, and Volver', () => {
     const menu = new TitleMenuController();
     const mainRects = getTitleHitRects('main', 960, 540);
     const startCenter = centerOf(mainRects[0]);
-    const settingsCenter = centerOf(mainRects[1]);
+    const boardCenter = centerOf(mainRects[1]);
+    const settingsCenter = centerOf(mainRects[2]);
+    const authCenter = centerOf(mainRects[3]);
 
     expect(menu.handleClick(10, 10)).toEqual({ action: 'none' });
     expect(menu.handleClick(startCenter.x, startCenter.y)).toEqual({
@@ -68,99 +70,111 @@ describe('TitleMenuController', () => {
       sound: 'confirm',
     });
 
-    menu.hoveredButtonId = 'settings';
-    expect(menu.handleClick(settingsCenter.x, settingsCenter.y)).toEqual({
-      action: 'open_settings',
+    // Auth button emits open_auth when logged out, logout when authenticated
+    expect(menu.handleClick(authCenter.x, authCenter.y)).toEqual({
+      action: 'open_auth',
       sound: 'switch',
     });
-    expect(menu.view).toBe('settings');
-    expect(menu.hoveredButtonId).toBeNull();
+    menu.userAuthenticated = true;
+    expect(menu.handleClick(authCenter.x, authCenter.y)).toEqual({
+      action: 'logout',
+      sound: 'switch',
+    });
 
-    // Outside click in settings does nothing
-    expect(menu.handleClick(5, 5)).toEqual({ action: 'none' });
-    expect(menu.view).toBe('settings');
-
-    const backRect = getTitleHitRects('settings', 960, 540)[0];
-    const backCenter = centerOf(backRect);
-    menu.hoveredButtonId = 'back';
-    expect(menu.handleClick(backCenter.x, backCenter.y)).toEqual({
+    // Leaderboard view
+    expect(menu.handleClick(boardCenter.x, boardCenter.y)).toEqual({
+      action: 'open_leaderboard',
+      sound: 'switch',
+    });
+    expect(menu.view).toBe('leaderboard');
+    const boardRects = getTitleHitRects('leaderboard', 960, 540);
+    expect(menu.handleClick(centerOf(boardRects[0]).x, centerOf(boardRects[0]).y)).toEqual({
+      action: 'refresh_leaderboard',
+      sound: 'switch',
+    });
+    expect(menu.handleClick(centerOf(boardRects[1]).x, centerOf(boardRects[1]).y)).toEqual({
       action: 'back',
       sound: 'switch',
     });
     expect(menu.view).toBe('main');
     expect(menu.selectedIndex).toBe(1);
-    expect(menu.hoveredButtonId).toBeNull();
+
+    // Settings view
+    expect(menu.handleClick(settingsCenter.x, settingsCenter.y)).toEqual({
+      action: 'open_settings',
+      sound: 'switch',
+    });
+    expect(menu.view).toBe('settings');
+    expect(menu.handleClick(5, 5)).toEqual({ action: 'none' });
+    const backRect = getTitleHitRects('settings', 960, 540)[0];
+    expect(menu.handleClick(centerOf(backRect).x, centerOf(backRect).y)).toEqual({
+      action: 'back',
+      sound: 'switch',
+    });
+    expect(menu.view).toBe('main');
+    expect(menu.selectedIndex).toBe(2);
   });
 
-  it('supports keyboard navigation on main and returning from settings', () => {
+  it('supports keyboard navigation across all 3 main options and returning from subviews', () => {
     const menu = new TitleMenuController();
 
     expect(menu.handleKey('ArrowDown')).toEqual({ action: 'none', sound: 'switch' });
     expect(menu.selectedIndex).toBe(1);
-
-    expect(menu.handleKey('Enter')).toEqual({ action: 'open_settings', sound: 'switch' });
-    expect(menu.view).toBe('settings');
-
+    expect(menu.handleKey('Enter')).toEqual({ action: 'open_leaderboard', sound: 'switch' });
+    expect(menu.view).toBe('leaderboard');
     expect(menu.handleKey('Escape')).toEqual({ action: 'back', sound: 'switch' });
     expect(menu.view).toBe('main');
     expect(menu.selectedIndex).toBe(1);
 
-    expect(menu.handleKey('ArrowUp')).toEqual({ action: 'none', sound: 'switch' });
-    expect(menu.selectedIndex).toBe(0);
+    expect(menu.handleKey('ArrowDown')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.selectedIndex).toBe(2);
+    expect(menu.handleKey('Enter')).toEqual({ action: 'open_settings', sound: 'switch' });
+    expect(menu.view).toBe('settings');
+    expect(menu.handleKey('Escape')).toEqual({ action: 'back', sound: 'switch' });
+    expect(menu.view).toBe('main');
+    expect(menu.selectedIndex).toBe(2);
 
+    expect(menu.handleKey('ArrowDown')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.selectedIndex).toBe(0);
     expect(menu.handleKey('Enter')).toEqual({ action: 'start', sound: 'confirm' });
 
-    expect(menu.handleKey('Tab')).toEqual({ action: 'none', sound: 'switch' });
-    expect(menu.selectedIndex).toBe(1);
-    expect(menu.handleKey('Space')).toEqual({ action: 'open_settings', sound: 'switch' });
-    expect(menu.view).toBe('settings');
-    expect(menu.handleKey('Enter')).toEqual({ action: 'back', sound: 'switch' });
-    expect(menu.view).toBe('main');
-    expect(menu.selectedIndex).toBe(1);
-
+    expect(menu.handleKey('ArrowUp')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.selectedIndex).toBe(2);
     expect(menu.handleKey('KeyW')).toEqual({ action: 'none', sound: 'switch' });
-    expect(menu.selectedIndex).toBe(0);
-    expect(menu.handleKey('KeyS')).toEqual({ action: 'none', sound: 'switch' });
     expect(menu.selectedIndex).toBe(1);
+    expect(menu.handleKey('KeyS')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.selectedIndex).toBe(2);
     expect(menu.handleKey('KeyZ')).toEqual({ action: 'none' });
   });
 
   it('updates hover state, syncs selectedIndex on main, and tracks last rendered viewport', () => {
     const menu = new TitleMenuController();
     const defaultRects = getTitleHitRects('main', 960, 540);
-    const startCenter = centerOf(defaultRects[0]);
-    const settingsCenter = centerOf(defaultRects[1]);
 
-    // Works before first render using default 960x540 bounds
-    expect(menu.updateHover(settingsCenter.x, settingsCenter.y)).toBe(true);
-    expect(menu.hoveredButtonId).toBe('settings');
+    expect(menu.updateHover(centerOf(defaultRects[1]).x, centerOf(defaultRects[1]).y)).toBe(true);
+    expect(menu.hoveredButtonId).toBe('leaderboard');
     expect(menu.selectedIndex).toBe(1);
 
-    expect(menu.updateHover(startCenter.x, startCenter.y)).toBe(true);
+    expect(menu.updateHover(centerOf(defaultRects[2]).x, centerOf(defaultRects[2]).y)).toBe(true);
+    expect(menu.hoveredButtonId).toBe('settings');
+    expect(menu.selectedIndex).toBe(2);
+
+    expect(menu.updateHover(centerOf(defaultRects[0]).x, centerOf(defaultRects[0]).y)).toBe(true);
     expect(menu.hoveredButtonId).toBe('start');
     expect(menu.selectedIndex).toBe(0);
 
+    expect(menu.updateHover(centerOf(defaultRects[3]).x, centerOf(defaultRects[3]).y)).toBe(true);
+    expect(menu.hoveredButtonId).toBe('auth');
+
     expect(menu.updateHover(0, 0)).toBe(false);
     expect(menu.hoveredButtonId).toBeNull();
 
-    // After render with custom viewport, defaults should track that viewport
     const { ctx } = createSpyContext();
     menu.render(ctx, 1280, 720, 1.5);
-    const largeSettingsRect = getTitleHitRects('main', 1280, 720)[1];
-    const largeSettingsCenter = centerOf(largeSettingsRect);
+    const largeSettingsCenter = centerOf(getTitleHitRects('main', 1280, 720)[2]);
     expect(menu.updateHover(largeSettingsCenter.x, largeSettingsCenter.y)).toBe(true);
     expect(menu.hoveredButtonId).toBe('settings');
-    expect(menu.selectedIndex).toBe(1);
-
-    expect(menu.handleClick(largeSettingsCenter.x, largeSettingsCenter.y)).toEqual({
-      action: 'open_settings',
-      sound: 'switch',
-    });
-    const largeBackCenter = centerOf(getTitleHitRects('settings', 1280, 720)[0]);
-    expect(menu.updateHover(largeBackCenter.x, largeBackCenter.y)).toBe(true);
-    expect(menu.hoveredButtonId).toBe('back');
-    expect(menu.updateHover(0, 0)).toBe(false);
-    expect(menu.hoveredButtonId).toBeNull();
+    expect(menu.selectedIndex).toBe(2);
 
     menu.reset();
     expect(menu.view).toBe('main');
@@ -168,14 +182,43 @@ describe('TitleMenuController', () => {
     expect(menu.hoveredButtonId).toBeNull();
   });
 
-  it('renders expected texts in both main and settings views', () => {
+  it('renders expected texts in main, leaderboard, and settings views', () => {
     const menu = new TitleMenuController();
 
     const mainSpy = createSpyContext();
-    menu.render(mainSpy.ctx, 960, 540, 2.0);
+    menu.render(mainSpy.ctx, 960, 540, 2.0, {
+      authenticated: true,
+      username: 'Caski',
+      bestScore: 1850,
+    });
     expect(mainSpy.texts).toContain('GOOP');
     expect(mainSpy.texts).toContain('Comenzar partida');
+    expect(mainSpy.texts).toContain('Tabla de puntajes');
     expect(mainSpy.texts).toContain('Configuraciones');
+    expect(mainSpy.texts).toContain('Caski · Récord 1850');
+    expect(mainSpy.texts).toContain('Salir');
+
+    menu.view = 'leaderboard';
+    const boardSpy = createSpyContext();
+    menu.render(
+      boardSpy.ctx,
+      960,
+      540,
+      2.2,
+      { authenticated: true, username: 'Caski', bestScore: 1850 },
+      {
+        status: 'ready',
+        entries: [
+          { rank: 1, username: 'Caski', bestScore: 1850, bestArena: 3, bestOutcome: 'victory' },
+        ],
+      },
+    );
+    expect(boardSpy.texts).toContain('Tabla de puntajes');
+    expect(boardSpy.texts).toContain('Caski');
+    expect(boardSpy.texts).toContain('1850');
+    expect(boardSpy.texts).toContain('VICTORIA');
+    expect(boardSpy.texts).toContain('Actualizar');
+    expect(boardSpy.texts).toContain('Volver');
 
     menu.view = 'settings';
     const settingsSpy = createSpyContext();

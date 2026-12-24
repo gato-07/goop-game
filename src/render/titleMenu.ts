@@ -1,12 +1,20 @@
-export type TitleScreenView = 'main' | 'settings';
-export type TitleMenuAction = 'none' | 'start' | 'open_settings' | 'back';
+export type TitleScreenView = 'main' | 'leaderboard' | 'settings';
+export type TitleMenuAction =
+  | 'none'
+  | 'start'
+  | 'open_leaderboard'
+  | 'open_settings'
+  | 'open_auth'
+  | 'logout'
+  | 'refresh_leaderboard'
+  | 'back';
 
 export interface TitleMenuActionResult {
   action: TitleMenuAction;
   sound?: 'confirm' | 'switch';
 }
 
-export type TitleButtonId = 'start' | 'settings' | 'back';
+export type TitleButtonId = 'start' | 'leaderboard' | 'settings' | 'auth' | 'refresh' | 'back';
 
 export interface TitleHitRect {
   id: TitleButtonId;
@@ -16,7 +24,27 @@ export interface TitleHitRect {
   h: number;
 }
 
-interface SettingsPanelLayout {
+export interface TitleUserStatus {
+  authenticated: boolean;
+  username: string | null;
+  bestScore: number;
+}
+
+export interface TitleLeaderboardRow {
+  rank: number;
+  username: string;
+  bestScore: number;
+  bestArena: number;
+  bestOutcome: string;
+}
+
+export interface TitleLeaderboardState {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  entries: TitleLeaderboardRow[];
+  errorMessage?: string;
+}
+
+interface PanelLayout {
   x: number;
   y: number;
   w: number;
@@ -38,6 +66,7 @@ interface DecorativeParticle {
 const DEFAULT_VIEW_W = 960;
 const DEFAULT_VIEW_H = 540;
 const FONT_FAMILY = '"Inter", "Segoe UI", system-ui, sans-serif';
+const MAIN_MENU_COUNT = 3;
 
 const PARTICLES: readonly DecorativeParticle[] = Array.from({ length: 22 }, (_, i) => {
   const s = (i * 0.61803398875) % 1;
@@ -103,11 +132,19 @@ function containsPoint(rect: TitleHitRect, x: number, y: number): boolean {
   return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
 }
 
-function getSettingsPanelLayout(viewW: number, viewH: number): SettingsPanelLayout {
+function getSettingsPanelLayout(viewW: number, viewH: number): PanelLayout {
   const w = Math.min(460, Math.max(260, viewW - 40));
   const h = Math.min(288, Math.max(210, viewH - 120));
   const x = Math.floor((viewW - w) / 2);
   const y = Math.floor(Math.max(24, Math.min((viewH - h) / 2 + 18, viewH - h - 24)));
+  return { x, y, w, h };
+}
+
+function getLeaderboardPanelLayout(viewW: number, viewH: number): PanelLayout {
+  const w = Math.min(620, Math.max(300, viewW - 48));
+  const h = Math.min(410, Math.max(280, viewH - 96));
+  const x = Math.floor((viewW - w) / 2);
+  const y = Math.floor(Math.max(26, (viewH - h) / 2 + 10));
   return { x, y, w, h };
 }
 
@@ -125,19 +162,39 @@ export function getTitleHitRects(
     return [{ id: 'back', x: btnX, y: btnY, w: btnW, h: btnH }];
   }
 
+  if (view === 'leaderboard') {
+    const panel = getLeaderboardPanelLayout(viewW, viewH);
+    const gap = 14;
+    const btnH = viewH < 400 ? 38 : 44;
+    const btnW = Math.min(180, Math.floor((panel.w - 56 - gap) / 2));
+    const totalW = btnW * 2 + gap;
+    const startX = Math.floor((viewW - totalW) / 2);
+    const btnY = Math.floor(panel.y + panel.h - btnH - 34);
+    return [
+      { id: 'refresh', x: startX, y: btnY, w: btnW, h: btnH },
+      { id: 'back', x: startX + btnW + gap, y: btnY, w: btnW, h: btnH },
+    ];
+  }
+
   const btnW = Math.min(320, Math.max(200, viewW - 48));
-  const btnH = viewH < 400 ? 48 : 56;
-  const gap = viewH < 400 ? 12 : 16;
-  const groupH = btnH * 2 + gap;
+  const btnH = viewH < 400 ? 44 : 50;
+  const gap = viewH < 400 ? 10 : 12;
+  const groupH = btnH * MAIN_MENU_COUNT + gap * (MAIN_MENU_COUNT - 1);
   const btnX = Math.floor((viewW - btnW) / 2);
   const startY = Math.round(
-    Math.max(viewH * 0.42, Math.min(viewH * 0.49, viewH - groupH - 76)),
+    Math.max(viewH * 0.36, Math.min(viewH * 0.43, viewH - groupH - 78)),
   );
-  const settingsY = startY + btnH + gap;
+
+  const authBtnW = 104;
+  const authBtnH = 30;
+  const authBtnX = viewW - 18 - authBtnW;
+  const authBtnY = 18;
 
   return [
     { id: 'start', x: btnX, y: startY, w: btnW, h: btnH },
-    { id: 'settings', x: btnX, y: settingsY, w: btnW, h: btnH },
+    { id: 'leaderboard', x: btnX, y: startY + btnH + gap, w: btnW, h: btnH },
+    { id: 'settings', x: btnX, y: startY + (btnH + gap) * 2, w: btnW, h: btnH },
+    { id: 'auth', x: authBtnX, y: authBtnY, w: authBtnW, h: authBtnH },
   ];
 }
 
@@ -145,6 +202,7 @@ export class TitleMenuController {
   public view: TitleScreenView = 'main';
   public selectedIndex = 0;
   public hoveredButtonId: TitleButtonId | null = null;
+  public userAuthenticated = false;
 
   private lastViewW = DEFAULT_VIEW_W;
   private lastViewH = DEFAULT_VIEW_H;
@@ -167,8 +225,10 @@ export class TitleMenuController {
         if (this.view === 'main') {
           if (rect.id === 'start') {
             this.selectedIndex = 0;
-          } else if (rect.id === 'settings') {
+          } else if (rect.id === 'leaderboard') {
             this.selectedIndex = 1;
+          } else if (rect.id === 'settings') {
+            this.selectedIndex = 2;
           }
         }
         return true;
@@ -200,14 +260,38 @@ export class TitleMenuController {
           this.selectedIndex = 0;
           return { action: 'start', sound: 'confirm' };
         }
+        if (rect.id === 'leaderboard') {
+          this.selectedIndex = 1;
+          this.view = 'leaderboard';
+          this.hoveredButtonId = null;
+          return { action: 'open_leaderboard', sound: 'switch' };
+        }
         if (rect.id === 'settings') {
+          this.selectedIndex = 2;
           this.view = 'settings';
           this.hoveredButtonId = null;
           return { action: 'open_settings', sound: 'switch' };
         }
+        if (rect.id === 'auth') {
+          this.hoveredButtonId = null;
+          return {
+            action: this.userAuthenticated ? 'logout' : 'open_auth',
+            sound: 'switch',
+          };
+        }
+      } else if (this.view === 'leaderboard') {
+        if (rect.id === 'refresh') {
+          return { action: 'refresh_leaderboard', sound: 'switch' };
+        }
+        if (rect.id === 'back') {
+          this.view = 'main';
+          this.selectedIndex = 1;
+          this.hoveredButtonId = null;
+          return { action: 'back', sound: 'switch' };
+        }
       } else if (rect.id === 'back') {
         this.view = 'main';
-        this.selectedIndex = 1;
+        this.selectedIndex = 2;
         this.hoveredButtonId = null;
         return { action: 'back', sound: 'switch' };
       }
@@ -221,16 +305,24 @@ export class TitleMenuController {
       switch (code) {
         case 'ArrowUp':
         case 'KeyW':
+          this.selectedIndex = (this.selectedIndex + MAIN_MENU_COUNT - 1) % MAIN_MENU_COUNT;
+          return { action: 'none', sound: 'switch' };
+
         case 'ArrowDown':
         case 'KeyS':
         case 'Tab':
-          this.selectedIndex = this.selectedIndex === 0 ? 1 : 0;
+          this.selectedIndex = (this.selectedIndex + 1) % MAIN_MENU_COUNT;
           return { action: 'none', sound: 'switch' };
 
         case 'Enter':
         case 'Space':
           if (this.selectedIndex === 0) {
             return { action: 'start', sound: 'confirm' };
+          }
+          if (this.selectedIndex === 1) {
+            this.view = 'leaderboard';
+            this.hoveredButtonId = null;
+            return { action: 'open_leaderboard', sound: 'switch' };
           }
           this.view = 'settings';
           this.hoveredButtonId = null;
@@ -245,11 +337,13 @@ export class TitleMenuController {
       case 'Escape':
       case 'Backspace':
       case 'Enter':
-      case 'Space':
+      case 'Space': {
+        const restoreIdx = this.view === 'leaderboard' ? 1 : 2;
         this.view = 'main';
-        this.selectedIndex = 1;
+        this.selectedIndex = restoreIdx;
         this.hoveredButtonId = null;
         return { action: 'back', sound: 'switch' };
+      }
 
       default:
         return { action: 'none' };
@@ -261,9 +355,23 @@ export class TitleMenuController {
     viewW: number,
     viewH: number,
     worldTime: number,
+    userStatus?: TitleUserStatus,
+    leaderboardState?: TitleLeaderboardState,
   ): void {
     this.lastViewW = viewW;
     this.lastViewH = viewH;
+
+    const safeUser: TitleUserStatus = userStatus ?? {
+      authenticated: false,
+      username: null,
+      bestScore: 0,
+    };
+    this.userAuthenticated = safeUser.authenticated;
+
+    const safeBoard: TitleLeaderboardState = leaderboardState ?? {
+      status: 'idle',
+      entries: [],
+    };
 
     const rects = getTitleHitRects(this.view, viewW, viewH);
 
@@ -271,7 +379,9 @@ export class TitleMenuController {
     this.renderAtmosphere(ctx, viewW, viewH, worldTime);
 
     if (this.view === 'main') {
-      this.renderMainView(ctx, viewW, viewH, worldTime, rects);
+      this.renderMainView(ctx, viewW, viewH, worldTime, rects, safeUser);
+    } else if (this.view === 'leaderboard') {
+      this.renderLeaderboardView(ctx, viewW, viewH, rects, safeUser, safeBoard);
     } else {
       this.renderSettingsView(ctx, viewW, viewH, worldTime, rects);
     }
@@ -285,7 +395,6 @@ export class TitleMenuController {
     viewH: number,
     worldTime: number,
   ): void {
-    // Translucent dark slate veil over the live animated arena
     const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
     bgGrad.addColorStop(0, 'rgba(6, 10, 22, 0.78)');
     bgGrad.addColorStop(0.48, 'rgba(9, 14, 28, 0.62)');
@@ -293,7 +402,6 @@ export class TitleMenuController {
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
-    // Subtle warm amber radial glow behind the logo/center
     const pulse = 0.92 + Math.sin(worldTime * 1.4) * 0.08;
     const glowRadius = Math.max(viewW, viewH) * 0.44 * pulse;
     const centerGlow = ctx.createRadialGradient(
@@ -310,7 +418,6 @@ export class TitleMenuController {
     ctx.fillStyle = centerGlow;
     ctx.fillRect(0, 0, viewW, viewH);
 
-    // Faint drifting amber and cyan particles
     for (let i = 0; i < PARTICLES.length; i += 1) {
       const p = PARTICLES[i];
       const yNorm = (p.baseY - worldTime * p.speedY) % 1;
@@ -344,7 +451,6 @@ export class TitleMenuController {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // Warm outer halo behind GOOP wordmark
     ctx.font = `900 ${fontSize}px ${FONT_FAMILY}`;
     ctx.shadowColor = 'rgba(245, 158, 11, 0.52)';
     ctx.shadowBlur = 26;
@@ -387,43 +493,51 @@ export class TitleMenuController {
     viewH: number,
     worldTime: number,
     rects: TitleHitRect[],
+    userStatus: TitleUserStatus,
   ): void {
     const startRect = rects[0];
-    const settingsRect = rects[1];
-    const logoSize = viewH < 420 ? 52 : Math.min(78, Math.max(56, Math.round(viewH * 0.145)));
-    const logoY = Math.max(54, startRect.y - (viewH < 420 ? 64 : 112));
+    const leaderboardRect = rects[1];
+    const settingsRect = rects[2];
+    const authRect = rects[3];
+    const logoSize = viewH < 420 ? 48 : Math.min(72, Math.max(54, Math.round(viewH * 0.135)));
+    const logoY = Math.max(50, startRect.y - (viewH < 420 ? 58 : 102));
 
     this.renderLogo(ctx, viewW, logoY, logoSize, worldTime, true);
 
+    // Top-right user badge + auth pill
+    this.renderUserBadge(ctx, authRect, userStatus);
+
     const isStartFocused = this.selectedIndex === 0 || this.hoveredButtonId === 'start';
-    const isSettingsFocused = this.selectedIndex === 1 || this.hoveredButtonId === 'settings';
+    const isBoardFocused = this.selectedIndex === 1 || this.hoveredButtonId === 'leaderboard';
+    const isSettingsFocused = this.selectedIndex === 2 || this.hoveredButtonId === 'settings';
 
     this.renderPrimaryButton(ctx, startRect, 'Comenzar partida', isStartFocused, worldTime);
+    this.renderSecondaryButton(ctx, leaderboardRect, 'Tabla de puntajes', isBoardFocused);
     this.renderSecondaryButton(ctx, settingsRect, 'Configuraciones', isSettingsFocused);
 
     // Controls reference strip
     const controlsText =
-      'WASD Mover · Click/J Atacar · Click Der/K Látigo · Espacio Dash · I/E Altar · P Pausa';
-    const stripW = Math.min(viewW - 32, Math.max(300, controlsText.length * 6.5 + 36));
-    const stripH = 28;
+      'WASD Mover · Click/J Atacar · Click Der/K Disparo · Espacio Dash · Q/1/2 Arma · I/E Altar';
+    const stripW = Math.min(viewW - 32, Math.max(300, controlsText.length * 6.3 + 36));
+    const stripH = 26;
     const stripX = Math.floor((viewW - stripW) / 2);
-    const stripY = viewH - 64;
+    const stripY = viewH - 58;
 
-    if (stripY > settingsRect.y + settingsRect.h + 10) {
+    if (stripY > settingsRect.y + settingsRect.h + 8) {
       fillRoundedRect(
         ctx,
         stripX,
         stripY,
         stripW,
         stripH,
-        14,
+        13,
         'rgba(15, 23, 42, 0.72)',
         'rgba(148, 163, 184, 0.22)',
         1,
       );
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `500 ${viewW < 640 ? 9.5 : 11}px ${FONT_FAMILY}`;
+      ctx.font = `500 ${viewW < 640 ? 9.5 : 10.5}px ${FONT_FAMILY}`;
       ctx.fillStyle = '#cbd5e1';
       ctx.fillText(controlsText, viewW / 2, stripY + stripH / 2);
     }
@@ -436,8 +550,211 @@ export class TitleMenuController {
     ctx.fillText(
       '[↑/↓ o W/S] Seleccionar · [Enter / Espacio] Confirmar',
       viewW / 2,
-      viewH - 22,
+      viewH - 20,
     );
+  }
+
+  private renderUserBadge(
+    ctx: CanvasRenderingContext2D,
+    authRect: TitleHitRect,
+    userStatus: TitleUserStatus,
+  ): void {
+    const labelText =
+      userStatus.authenticated && userStatus.username
+        ? `${userStatus.username} · Récord ${userStatus.bestScore}`
+        : userStatus.username
+          ? `${userStatus.username} (sin sesión)`
+          : 'Invitado';
+
+    const badgePadX = 12;
+    ctx.font = `600 11.5px ${FONT_FAMILY}`;
+    const infoW = Math.min(240, Math.max(96, labelText.length * 6.8 + badgePadX * 2));
+    const infoX = authRect.x - 8 - infoW;
+    const infoY = authRect.y;
+
+    fillRoundedRect(
+      ctx,
+      infoX,
+      infoY,
+      infoW,
+      authRect.h,
+      15,
+      'rgba(15, 23, 42, 0.84)',
+      userStatus.authenticated ? 'rgba(251, 191, 36, 0.5)' : 'rgba(148, 163, 184, 0.28)',
+      1.2,
+    );
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = userStatus.authenticated ? '#fde68a' : '#cbd5e1';
+    ctx.fillText(labelText, infoX + infoW / 2, infoY + authRect.h / 2);
+
+    const authHovered = this.hoveredButtonId === 'auth';
+    fillRoundedRect(
+      ctx,
+      authRect.x,
+      authRect.y,
+      authRect.w,
+      authRect.h,
+      15,
+      authHovered ? 'rgba(56, 189, 248, 0.22)' : 'rgba(30, 41, 59, 0.9)',
+      authHovered ? 'rgba(125, 211, 252, 0.85)' : 'rgba(148, 163, 184, 0.35)',
+      1.2,
+    );
+    ctx.font = `700 11.5px ${FONT_FAMILY}`;
+    ctx.fillStyle = authHovered ? '#f0f9ff' : '#e2e8f0';
+    ctx.fillText(
+      userStatus.authenticated ? 'Salir' : 'Iniciar sesión',
+      authRect.x + authRect.w / 2,
+      authRect.y + authRect.h / 2,
+    );
+  }
+
+  private renderLeaderboardView(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    rects: TitleHitRect[],
+    userStatus: TitleUserStatus,
+    board: TitleLeaderboardState,
+  ): void {
+    const panel = getLeaderboardPanelLayout(viewW, viewH);
+    const refreshRect = rects[0];
+    const backRect = rects[1];
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
+    ctx.shadowBlur = 28;
+    fillRoundedRect(
+      ctx,
+      panel.x,
+      panel.y,
+      panel.w,
+      panel.h,
+      16,
+      'rgba(12, 18, 34, 0.95)',
+      'rgba(251, 191, 36, 0.38)',
+      1.5,
+    );
+    ctx.restore();
+
+    const centerX = viewW / 2;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 22px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText('Tabla de puntajes', centerX, panel.y + 32);
+
+    ctx.font = `500 11.5px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('Mejor puntaje registrado por jugador', centerX, panel.y + 52);
+
+    const innerX = panel.x + 22;
+    const innerW = panel.w - 44;
+    const headerY = panel.y + 72;
+    const headerH = 26;
+
+    // Table header
+    fillRoundedRect(ctx, innerX, headerY, innerW, headerH, 6, 'rgba(30, 41, 59, 0.85)');
+    ctx.font = `700 11px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.textAlign = 'left';
+    ctx.fillText('#', innerX + 12, headerY + headerH / 2);
+    ctx.fillText('Jugador', innerX + 54, headerY + headerH / 2);
+    ctx.textAlign = 'right';
+    ctx.fillText('Arena', innerX + innerW - 106, headerY + headerH / 2);
+    ctx.fillText('Puntaje', innerX + innerW - 14, headerY + headerH / 2);
+
+    const rowsTop = headerY + headerH + 6;
+    const rowsAreaBottom = refreshRect.y - 12;
+    const rowsAreaH = Math.max(80, rowsAreaBottom - rowsTop);
+
+    ctx.textAlign = 'center';
+    if (board.status === 'loading' || board.status === 'idle') {
+      ctx.font = `600 14px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('Cargando puntajes...', centerX, rowsTop + rowsAreaH / 2);
+    } else if (board.status === 'error') {
+      ctx.font = `600 13.5px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#fda4af';
+      ctx.fillText(
+        board.errorMessage ?? 'No se pudo cargar la tabla de puntajes.',
+        centerX,
+        rowsTop + rowsAreaH / 2,
+      );
+    } else if (board.entries.length === 0) {
+      ctx.font = `600 13.5px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(
+        'Aún no hay puntajes registrados. ¡Sé el primero!',
+        centerX,
+        rowsTop + rowsAreaH / 2,
+      );
+    } else {
+      const maxRows = Math.min(board.entries.length, Math.max(1, Math.floor(rowsAreaH / 28)));
+      const rowH = 25;
+      const rowGap = 3;
+      const currentKey = userStatus.username ? userStatus.username.trim().toLowerCase() : '';
+
+      for (let i = 0; i < maxRows; i += 1) {
+        const entry = board.entries[i];
+        const ry = rowsTop + i * (rowH + rowGap);
+        const isCurrent = Boolean(currentKey && entry.username.trim().toLowerCase() === currentKey);
+
+        fillRoundedRect(
+          ctx,
+          innerX,
+          ry,
+          innerW,
+          rowH,
+          5,
+          isCurrent
+            ? 'rgba(251, 191, 36, 0.2)'
+            : i % 2 === 0
+              ? 'rgba(15, 23, 42, 0.72)'
+              : 'rgba(22, 31, 50, 0.62)',
+          isCurrent ? 'rgba(251, 191, 36, 0.65)' : undefined,
+          1,
+        );
+
+        const midY = ry + rowH / 2;
+        ctx.textAlign = 'left';
+        ctx.font = `800 11.5px ${FONT_FAMILY}`;
+        ctx.fillStyle = entry.rank === 1 ? '#facc15' : entry.rank === 2 ? '#e2e8f0' : entry.rank === 3 ? '#fb923c' : '#94a3b8';
+        ctx.fillText(`${entry.rank}`, innerX + 12, midY);
+
+        ctx.font = `${isCurrent ? 800 : 600} 12px ${FONT_FAMILY}`;
+        ctx.fillStyle = isCurrent ? '#fef3c7' : '#f1f5f9';
+        ctx.fillText(entry.username, innerX + 54, midY);
+
+        ctx.textAlign = 'right';
+        ctx.font = `600 11px ${FONT_FAMILY}`;
+        ctx.fillStyle = entry.bestOutcome === 'victory' ? '#86efac' : '#94a3b8';
+        const arenaLabel = entry.bestOutcome === 'victory' ? 'VICTORIA' : `Arena ${entry.bestArena}`;
+        ctx.fillText(arenaLabel, innerX + innerW - 106, midY);
+
+        ctx.font = `800 12px ${FONT_FAMILY}`;
+        ctx.fillStyle = '#fde047';
+        ctx.fillText(`${entry.bestScore}`, innerX + innerW - 14, midY);
+      }
+    }
+
+    this.renderSecondaryButton(
+      ctx,
+      refreshRect,
+      'Actualizar',
+      this.hoveredButtonId === 'refresh',
+    );
+    this.renderSecondaryButton(
+      ctx,
+      backRect,
+      'Volver',
+      this.hoveredButtonId === 'back',
+    );
+
+    ctx.textAlign = 'center';
+    ctx.font = `500 11px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('[ESC / Enter] Volver', centerX, panel.y + panel.h - 15);
   }
 
   private renderSettingsView(
@@ -454,7 +771,6 @@ export class TitleMenuController {
       this.renderLogo(ctx, viewW, Math.max(46, panel.y * 0.5), 42, worldTime, false);
     }
 
-    // Panel glow & frame
     ctx.save();
     ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
     ctx.shadowBlur = 28;
@@ -474,14 +790,12 @@ export class TitleMenuController {
     const centerX = viewW / 2;
     const headerY = panel.y + 34;
 
-    // Panel title
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `700 22px ${FONT_FAMILY}`;
     ctx.fillStyle = '#f8fafc';
     ctx.fillText('Configuraciones', centerX, headerY);
 
-    // Subtle divider under title
     const divPad = 28;
     const divY = panel.y + 58;
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
@@ -491,7 +805,6 @@ export class TitleMenuController {
     ctx.lineTo(panel.x + panel.w - divPad, divY);
     ctx.stroke();
 
-    // Centered "Próximamente" badge
     const badgeW = Math.min(220, panel.w - 48);
     const badgeH = 42;
     const badgeX = Math.floor(centerX - badgeW / 2);
@@ -515,7 +828,6 @@ export class TitleMenuController {
     ctx.fillStyle = '#fde68a';
     ctx.fillText('Próximamente', centerX, badgeY + badgeH / 2);
 
-    // Brief neutral note
     ctx.font = `500 ${panel.w < 340 ? 11.5 : 13}px ${FONT_FAMILY}`;
     ctx.fillStyle = '#94a3b8';
     ctx.fillText(
@@ -524,11 +836,9 @@ export class TitleMenuController {
       Math.min(spaceBottom - 10, badgeY + badgeH + 26),
     );
 
-    // "Volver" button
     const isBackFocused = this.hoveredButtonId === 'back';
     this.renderSecondaryButton(ctx, backRect, 'Volver', isBackFocused);
 
-    // Footer hint
     ctx.font = `500 11px ${FONT_FAMILY}`;
     ctx.fillStyle = '#94a3b8';
     ctx.fillText('[ESC / Enter] Volver', centerX, panel.y + panel.h - 18);
@@ -581,12 +891,11 @@ export class TitleMenuController {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
 
-    // Play glyph slightly left of label
     ctx.font = `700 16px ${FONT_FAMILY}`;
     ctx.fillStyle = '#0f172a';
     ctx.fillText('▶', rect.x + 34, midY + 0.5);
 
-    ctx.font = `800 18px ${FONT_FAMILY}`;
+    ctx.font = `800 17.5px ${FONT_FAMILY}`;
     ctx.fillStyle = '#0b1120';
     ctx.fillText(label, rect.x + rect.w / 2 + 8, midY);
 
@@ -619,7 +928,7 @@ export class TitleMenuController {
 
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
-    ctx.font = `700 17px ${FONT_FAMILY}`;
+    ctx.font = `700 16.5px ${FONT_FAMILY}`;
     ctx.fillStyle = focused ? '#f0f9ff' : '#e2e8f0';
     ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
 

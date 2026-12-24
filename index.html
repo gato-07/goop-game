@@ -10,6 +10,59 @@
     <div id="app">
       <div class="game-shell">
         <canvas id="game-canvas" width="960" height="540" aria-label="GOOP Action Platformer"></canvas>
+
+        <div id="auth-modal" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+          <form id="auth-form" class="auth-card" autocomplete="on" novalidate>
+            <h2 id="auth-title" class="auth-title">Acceso de Jugador</h2>
+            <p class="auth-subtitle">Guarda tu mejor puntaje en la tabla global de GOOP.</p>
+
+            <div class="auth-tabs" role="tablist">
+              <button type="button" id="auth-tab-login" class="auth-tab active" role="tab" aria-selected="true">
+                Iniciar sesión
+              </button>
+              <button type="button" id="auth-tab-register" class="auth-tab" role="tab" aria-selected="false">
+                Crear cuenta
+              </button>
+            </div>
+
+            <div class="auth-field">
+              <label for="auth-username">Nick</label>
+              <input
+                id="auth-username"
+                name="username"
+                type="text"
+                minlength="3"
+                maxlength="16"
+                placeholder="Ej: Caski"
+                autocomplete="username"
+                spellcheck="false"
+                required
+              />
+            </div>
+
+            <div class="auth-field">
+              <label for="auth-password">Contraseña</label>
+              <input
+                id="auth-password"
+                name="password"
+                type="password"
+                minlength="4"
+                maxlength="64"
+                placeholder="Mínimo 4 caracteres"
+                autocomplete="current-password"
+                required
+              />
+            </div>
+
+            <p id="auth-error" class="auth-error" aria-live="polite"></p>
+
+            <button type="submit" id="auth-submit" class="auth-submit">Entrar</button>
+
+            <button type="button" id="auth-guest" class="auth-guest">
+              Jugar como invitado (sin guardar récord)
+            </button>
+          </form>
+        </div>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

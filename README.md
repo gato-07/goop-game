@@ -1,5 +1,9 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
+## JUEGO HECHO CON IA
+### Planeo hacer todo el arte conceptual y diseños por mi mismo, en estas primeras versiones todos los modelos son de la ia también.
+### Agentes usados: Gemini Neon.
+
 # GOOP — Acción Cenital
 
 Juego de acción **top-down (cenital / estilo Vampire Survivors)** con arenas por oleadas, combate 360°, jefe final y el sistema de evolución **Altar A+B** (Ramas de stats, Reliquias y Elementales), construido con **TypeScript + HTML5 Canvas + Vite + Web Audio API**.

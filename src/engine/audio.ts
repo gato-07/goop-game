@@ -891,72 +891,77 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
+    // 1. Wet resonant "glorp" formant sweep: downward pitch + downward-then-squishy bandpass bend
     this.playFormantSweep(ctx, {
-      freqStart: 260,
-      freqEnd: 72,
-      filterStart: 1600,
-      filterMid: 520,
-      filterEnd: 240,
-      midRatio: 0.45,
-      filterType: 'lowpass',
-      q: 10,
-      oscType: 'sawtooth',
-      duration: 0.22,
-      gainPeak: 0.17,
-      wobbleRate: 24,
-      wobbleDepth: 34,
-    });
-    this.playWetNoise(ctx, {
-      filterStart: 2200,
-      filterEnd: 340,
+      freqStart: 290,
+      freqEnd: 78,
+      filterStart: 1450,
+      filterMid: 340,
+      filterEnd: 920,
+      midRatio: 0.42,
       filterType: 'bandpass',
-      q: 7,
-      duration: 0.15,
-      gainPeak: 0.22,
+      q: 11.5,
+      oscType: 'sawtooth',
+      duration: 0.26,
+      gainPeak: 0.21,
+      attack: 0.006,
+      wobbleRate: 34,
+      wobbleDepth: 44,
+    });
+
+    // 2. Wet viscous slime splat burst + secondary goop squelch tail
+    this.playWetNoise(ctx, {
+      filterStart: 2350,
+      filterMid: 620,
+      filterEnd: 1150,
+      midRatio: 0.52,
+      filterType: 'bandpass',
+      q: 8.5,
+      duration: 0.22,
+      gainPeak: 0.26,
       attack: 0.004,
+      delay: 0.005,
     });
     this.playWetNoise(ctx, {
-      filterStart: 1550,
+      filterStart: 1750,
       filterEnd: 460,
       filterType: 'bandpass',
-      q: 9.5,
-      duration: 0.13,
-      gainPeak: 0.18,
+      q: 10,
+      duration: 0.16,
+      gainPeak: 0.16,
       attack: 0.004,
-      delay: 0.055,
+      delay: 0.08,
     });
-    this.playWetNoise(ctx, {
-      filterStart: 2700,
-      filterEnd: 680,
-      filterType: 'bandpass',
-      q: 11,
-      duration: 0.11,
-      gainPeak: 0.14,
-      attack: 0.003,
-      delay: 0.11,
-    });
-    this.playBubbleCascade(ctx, {
-      count: 6,
-      baseFreq: 280,
-      freqStep: 120,
-      chirpRatio: 2.05,
-      popDuration: 0.044,
-      spacing: 0.03,
-      spacingScale: 0.9,
+
+    // 3. Gelatinous elastic wobble-pop with quick upward curve and strong LFO wobble
+    this.playWobbleBubble(ctx, {
+      freqStart: 195,
+      freqEnd: 490,
+      duration: 0.21,
+      lfoRate: 46,
+      lfoRateEnd: 31,
+      lfoDepth: 72,
       oscType: 'sine',
-      gainPeak: 0.115,
+      filterFreq: 1350,
+      filterQ: 7.5,
+      gainPeak: 0.18,
+      attack: 0.005,
       delay: 0.02,
     });
+
+    // 4. Lively rapid cascade of 5 juicy slime bubble pops with upward chirp and natural jitter
     this.playBubbleCascade(ctx, {
-      count: 3,
-      baseFreq: 165,
-      freqStep: 85,
-      chirpRatio: 1.75,
-      popDuration: 0.055,
-      spacing: 0.052,
-      oscType: 'triangle',
-      gainPeak: 0.105,
-      delay: 0.035,
+      count: 5,
+      baseFreq: 310,
+      freqStep: 135,
+      chirpRatio: 2.15,
+      popDuration: 0.048,
+      spacing: 0.062,
+      spacingScale: 0.92,
+      oscType: 'sine',
+      gainPeak: 0.135,
+      delay: 0.055,
+      jitter: 0.12,
     });
   }
 

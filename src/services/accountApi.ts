@@ -219,8 +219,8 @@ export async function logoutAccount(): Promise<boolean> {
   }
 }
 
-export async function fetchLeaderboard(limit = 20): Promise<LeaderboardResult> {
-  const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+export async function fetchLeaderboard(limit = 50): Promise<LeaderboardResult> {
+  const safeLimit = Math.max(1, Math.min(50, Number.isFinite(limit) ? Math.floor(limit) : 50));
   try {
     const { status, data } = await fetchJson(`/api/scores?limit=${safeLimit}`, { method: 'GET' });
     if (status >= 200 && status < 300 && data && data.ok === true && Array.isArray(data.entries)) {

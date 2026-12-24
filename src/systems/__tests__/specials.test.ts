@@ -514,4 +514,59 @@ describe('Weapon Specials (Hold-to-Charge)', () => {
     expect(boss.staggered).toBe(true);
     expect(boss.staggerTimer).toBeCloseTo(0.7);
   });
+
+  it('uses expanded Sword (Blade) 3-hit combo melee ranges (76, 84, 96) and BLADE_SPECIAL.meleeArcRange (98)', () => {
+    const level = createOpenTestLevel();
+    const stats = { ...createDefaultStats(), energyRegen: 0 };
+    const player = new Player(256, 256);
+    player.activeWeapon = 'blade';
+    player.energy = 100;
+    player.aimAngle = 0;
+
+    expect(BLADE_SPECIAL.meleeArcRange).toBe(98);
+
+    // Step 1
+    const step1 = player.update(0.016, createMockInput(['melee'], []), level, stats);
+    expect(step1.attack).not.toBeNull();
+    expect(step1.attack?.weapon).toBe('blade');
+    expect(step1.attack?.comboStep).toBe(1);
+    expect(step1.attack?.range).toBe(76);
+    expect(step1.attack?.halfArc).toBe(0.9);
+    expect(step1.attack?.baseDamage).toBe(55);
+    expect(step1.attack?.knockback).toBe(210);
+
+    // Advance past meleeCooldown (0.2s) within comboResetTimer (0.56s)
+    player.update(0.22, createMockInput([], []), level, stats);
+
+    // Step 2
+    const step2 = player.update(0.016, createMockInput(['melee'], []), level, stats);
+    expect(step2.attack).not.toBeNull();
+    expect(step2.attack?.weapon).toBe('blade');
+    expect(step2.attack?.comboStep).toBe(2);
+    expect(step2.attack?.range).toBe(84);
+    expect(step2.attack?.halfArc).toBe(1.0);
+    expect(step2.attack?.baseDamage).toBe(95);
+    expect(step2.attack?.knockback).toBe(210);
+
+    // Advance past meleeCooldown (0.2s) within comboResetTimer (0.56s)
+    player.update(0.22, createMockInput([], []), level, stats);
+
+    // Step 3 (finisher)
+    const step3 = player.update(0.016, createMockInput(['melee'], []), level, stats);
+    expect(step3.attack).not.toBeNull();
+    expect(step3.attack?.weapon).toBe('blade');
+    expect(step3.attack?.comboStep).toBe(3);
+    expect(step3.attack?.isComboFinisher).toBe(true);
+    expect(step3.attack?.range).toBe(96);
+    expect(step3.attack?.halfArc).toBe(1.15);
+    expect(step3.attack?.baseDamage).toBe(150);
+    expect(step3.attack?.knockback).toBe(320);
+
+    // Charged Blade Fan uses expanded meleeArcRange (98)
+    const fanOut = chargeWeaponSpecial(player, level, stats);
+    expect(fanOut.special?.kind).toBe('blade_fan');
+    if (fanOut.special?.kind === 'blade_fan') {
+      expect(fanOut.special.meleeRange).toBe(98);
+    }
+  });
 });

@@ -263,7 +263,10 @@ function doPost(e) {
 
     if (action === 'list') {
       const rawLimit = Number(body.limit);
-      const limit = isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 20;
+      const limit =
+        body.limit !== undefined && body.limit !== null && body.limit !== '' && isFinite(rawLimit)
+          ? Math.max(1, Math.min(50, Math.floor(rawLimit)))
+          : 50;
       const rows = readAllRows(sheet);
       const ranked = sortRanked(rows).slice(0, limit);
       const entries = ranked.map(function (r, idx) {

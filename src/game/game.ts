@@ -2588,7 +2588,7 @@ export class Game {
       status: 'loading',
       entries: this.leaderboardState.entries,
     };
-    const res = await fetchLeaderboard(20);
+    const res = await fetchLeaderboard(50);
     if (res.ok) {
       this.leaderboardState = {
         status: 'ready',

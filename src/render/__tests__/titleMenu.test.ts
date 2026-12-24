@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TitleMenuController, getTitleHitRects } from '../titleMenu';
+import {
+  TitleMenuController,
+  getLeaderboardPageSize,
+  getLeaderboardTotalPages,
+  getTitleHitRects,
+} from '../titleMenu';
 
 function createSpyContext(): { ctx: CanvasRenderingContext2D; texts: string[] } {
   const texts: string[] = [];
@@ -382,5 +387,138 @@ describe('TitleMenuController', () => {
     expect(menu.handleKey('Enter')).toEqual({ action: 'back', sound: 'switch' });
     expect(menu.view).toBe('main');
     expect(menu.selectedIndex).toBe(3);
+  });
+
+  it('paginates Top 50 leaderboard entries cleanly via clicks and keyboard with clamping', () => {
+    expect(getLeaderboardPageSize(540)).toBe(10);
+    expect(getLeaderboardPageSize(360)).toBe(6);
+    expect(getLeaderboardTotalPages(50, 10)).toBe(5);
+    expect(getLeaderboardTotalPages(25, 10)).toBe(3);
+    expect(getLeaderboardTotalPages(0, 10)).toBe(1);
+
+    // Verify hit rects for leaderboard on desktop and compact viewports (no overlap, height >= 34)
+    for (const [viewW, viewH] of [
+      [960, 540],
+      [480, 320],
+    ]) {
+      const rects = getTitleHitRects('leaderboard', viewW, viewH);
+      const ids = rects.map((r) => r.id);
+      expect(ids).toContain('lb_prev');
+      expect(ids).toContain('lb_next');
+      expect(ids).toContain('refresh');
+      expect(ids).toContain('back');
+      for (const r of rects) {
+        expect(r.h).toBeGreaterThanOrEqual(34);
+        expect(r.x).toBeGreaterThanOrEqual(0);
+        expect(r.x + r.w).toBeLessThanOrEqual(viewW);
+        expect(r.y + r.h).toBeLessThanOrEqual(viewH);
+      }
+      const sortedByX = [...rects].sort((a, b) => a.x - b.x);
+      for (let i = 1; i < sortedByX.length; i += 1) {
+        expect(sortedByX[i].x).toBeGreaterThan(sortedByX[i - 1].x + sortedByX[i - 1].w);
+      }
+    }
+
+    // Create 55 entries to verify Top 50 capping
+    const entries = Array.from({ length: 55 }, (_, i) => ({
+      rank: i + 1,
+      username: `Player${i + 1}`,
+      bestScore: 5000 - i * 50,
+      bestArena: 3,
+      bestOutcome: i === 0 ? 'victory' : 'gameover',
+    }));
+
+    const menu = new TitleMenuController();
+    menu.view = 'leaderboard';
+    const user = { authenticated: true, username: 'Player1', bestScore: 5000 };
+    const board = { status: 'ready' as const, entries };
+
+    // Page 1 (index 0): #1..#10
+    const page1Spy = createSpyContext();
+    menu.render(page1Spy.ctx, 960, 540, 1.0, user, board);
+    expect(menu.leaderboardPage).toBe(0);
+    expect(page1Spy.texts).toContain('Top 50 · Pág. 1/5');
+    expect(page1Spy.texts).toContain('Player1');
+    expect(page1Spy.texts).toContain('Player10');
+    expect(page1Spy.texts).not.toContain('Player11');
+
+    // Clamping at page 0 via click & key
+    const lbRects = getTitleHitRects('leaderboard', 960, 540);
+    const prevRect = lbRects.find((r) => r.id === 'lb_prev')!;
+    const nextRect = lbRects.find((r) => r.id === 'lb_next')!;
+    const refreshRect = lbRects.find((r) => r.id === 'refresh')!;
+
+    expect(menu.handleClick(centerOf(prevRect).x, centerOf(prevRect).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+    });
+    expect(menu.leaderboardPage).toBe(0);
+    expect(menu.handleKey('ArrowLeft')).toEqual({ action: 'none' });
+    expect(menu.leaderboardPage).toBe(0);
+
+    // Click next -> Page 2 (#11..#20)
+    expect(menu.handleClick(centerOf(nextRect).x, centerOf(nextRect).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+    });
+    expect(menu.leaderboardPage).toBe(1);
+
+    const page2Spy = createSpyContext();
+    menu.render(page2Spy.ctx, 960, 540, 1.1, user, board);
+    expect(page2Spy.texts).toContain('Top 50 · Pág. 2/5');
+    expect(page2Spy.texts).toContain('Player11');
+    expect(page2Spy.texts).toContain('Player20');
+    expect(page2Spy.texts).not.toContain('Player10');
+    expect(page2Spy.texts).not.toContain('Player21');
+
+    // Keyboard ArrowRight / KeyD to last page (page index 4) and clamp
+    expect(menu.handleKey('ArrowRight')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.leaderboardPage).toBe(2);
+    expect(menu.handleKey('KeyD')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.leaderboardPage).toBe(3);
+    expect(menu.handleKey('ArrowRight')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.leaderboardPage).toBe(4);
+    expect(menu.handleKey('ArrowRight')).toEqual({ action: 'none' });
+    expect(menu.leaderboardPage).toBe(4);
+
+    // Page 5 (#41..#50), #51 is capped out
+    const page5Spy = createSpyContext();
+    menu.render(page5Spy.ctx, 960, 540, 1.2, user, board);
+    expect(page5Spy.texts).toContain('Top 50 · Pág. 5/5');
+    expect(page5Spy.texts).toContain('Player41');
+    expect(page5Spy.texts).toContain('Player50');
+    expect(page5Spy.texts).not.toContain('Player51');
+
+    // Click next at last page stays clamped at 4
+    expect(menu.handleClick(centerOf(nextRect).x, centerOf(nextRect).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+    });
+    expect(menu.leaderboardPage).toBe(4);
+
+    // Go back with ArrowLeft / KeyA
+    expect(menu.handleKey('ArrowLeft')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.leaderboardPage).toBe(3);
+    expect(menu.handleKey('KeyA')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.leaderboardPage).toBe(2);
+
+    // Refresh resets page to 0 (click and KeyR)
+    expect(menu.handleClick(centerOf(refreshRect).x, centerOf(refreshRect).y)).toEqual({
+      action: 'refresh_leaderboard',
+      sound: 'switch',
+    });
+    expect(menu.leaderboardPage).toBe(0);
+
+    menu.leaderboardPage = 2;
+    expect(menu.handleKey('KeyR')).toEqual({
+      action: 'refresh_leaderboard',
+      sound: 'switch',
+    });
+    expect(menu.leaderboardPage).toBe(0);
+
+    // Reset clears leaderboardPage
+    menu.leaderboardPage = 3;
+    menu.reset();
+    expect(menu.leaderboardPage).toBe(0);
   });
 });

@@ -22,7 +22,7 @@ export const BLADE_SPECIAL = {
   waveLife: 0.62,
   waveRadius: 24,
   waveBaseDamage: 135,
-  meleeArcRange: 74,
+  meleeArcRange: 98,
   meleeHalfArc: 1.15,
   knockback: 240,
   lockoutTime: 0.24,

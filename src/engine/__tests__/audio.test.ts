@@ -527,4 +527,60 @@ describe('SoundEngine sword & whip synthesis', () => {
     expect(ctx.bufferSources.length).toBe(0);
     expect(ctx.gains.length).toBe(0);
   });
+
+  it('plays glorpy layered slime enemy defeat SFX safely within punchy duration, disconnects nodes, and respects mute', () => {
+    const engine = new SoundEngine();
+
+    expect(() => engine.playEnemyDefeat()).not.toThrow();
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+
+    // 4-layer synthesis: formant + LFO (2), wobbleBubble + LFO (2), 5 bubble pops (5) = 9 oscillators
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(9);
+    // Wet viscous slime splat noise bursts
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(2);
+    // Bandpass filters for resonant glorp formant + wet noise splats, plus wobbleBubble lowpass
+    const bandpassFilters = ctx.filters.filter((f) => f.type === 'bandpass');
+    expect(bandpassFilters.length).toBeGreaterThanOrEqual(3);
+    expect(ctx.filters.length).toBeGreaterThanOrEqual(4);
+
+    // 5 delayed upward-chirping slime bubble pops
+    const bubblePops = ctx.oscillators.filter((osc) => {
+      const first = osc.frequency.events[0];
+      const last = osc.frequency.events[osc.frequency.events.length - 1];
+      return (
+        (osc.startTime ?? 0) >= ctx.currentTime + 0.05 &&
+        first !== undefined &&
+        last !== undefined &&
+        last.value > first.value
+      );
+    });
+    expect(bubblePops.length).toBeGreaterThanOrEqual(5);
+
+    // Punchy total duration (~0.32–0.42s)
+    const maxStop = Math.max(
+      ...ctx.oscillators.map((o) => o.stopTime ?? 0),
+      ...ctx.bufferSources.map((s) => s.stopTime ?? 0),
+    );
+    const totalDuration = maxStop - ctx.currentTime;
+    expect(totalDuration).toBeGreaterThanOrEqual(0.32);
+    expect(totalDuration).toBeLessThanOrEqual(0.42);
+
+    assertAudioSafetyInvariants(ctx);
+
+    // Clean disconnection on end
+    for (const osc of ctx.oscillators) osc.triggerEnded();
+    for (const src of ctx.bufferSources) src.triggerEnded();
+    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+    for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+    // Mute respected: zero nodes created while muted
+    ctx.resetRecordedNodes();
+    expect(engine.toggleMute()).toBe(true);
+    engine.playEnemyDefeat();
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
 });

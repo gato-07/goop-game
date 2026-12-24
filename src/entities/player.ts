@@ -693,7 +693,7 @@ export class Player {
           this.vy += sinA * lunge;
         }
 
-        const range = nextStep === 3 ? 72 : nextStep === 2 ? 62 : 56;
+        const range = nextStep === 3 ? 96 : nextStep === 2 ? 84 : 76;
         const halfArc = nextStep === 3 ? 1.15 : nextStep === 2 ? 1.0 : 0.9;
         const baseDamage = nextStep === 3 ? 150 : nextStep === 2 ? 95 : 55;
 

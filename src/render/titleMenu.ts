@@ -37,6 +37,8 @@ export type TitleButtonId =
   | 'auth'
   | 'refresh'
   | 'back'
+  | 'lb_prev'
+  | 'lb_next'
   | SettingsControlId;
 
 export interface TitleHitRect {
@@ -92,6 +94,7 @@ const FONT_FAMILY = '"Inter", "Segoe UI", system-ui, sans-serif';
 const MAIN_MENU_COUNT = 4;
 const SETTINGS_ROW_COUNT = 3;
 const SETTINGS_Y_OFFSET = 16;
+const LEADERBOARD_MAX_ENTRIES = 50;
 
 const PARTICLES: readonly DecorativeParticle[] = Array.from({ length: 22 }, (_, i) => {
   const s = (i * 0.61803398875) % 1;
@@ -167,11 +170,19 @@ function isSettingsControlId(id: TitleButtonId | null): id is SettingsControlId 
   );
 }
 
+export function getLeaderboardPageSize(viewH: number): number {
+  return viewH < 400 ? 6 : 10;
+}
+
+export function getLeaderboardTotalPages(totalEntries: number, pageSize: number): number {
+  return Math.max(1, Math.ceil(Math.max(0, totalEntries) / Math.max(1, pageSize)));
+}
+
 function getLeaderboardPanelLayout(viewW: number, viewH: number): PanelLayout {
   const w = Math.min(620, Math.max(300, viewW - 48));
-  const h = Math.min(410, Math.max(280, viewH - 96));
+  const h = Math.min(460, Math.max(280, viewH - 64));
   const x = Math.floor((viewW - w) / 2);
-  const y = Math.floor(Math.max(26, (viewH - h) / 2 + 10));
+  const y = Math.floor(Math.max(18, (viewH - h) / 2));
   return { x, y, w, h };
 }
 
@@ -186,15 +197,23 @@ export function getTitleHitRects(
 
   if (view === 'leaderboard') {
     const panel = getLeaderboardPanelLayout(viewW, viewH);
-    const gap = 14;
-    const btnH = viewH < 400 ? 38 : 44;
-    const btnW = Math.min(180, Math.floor((panel.w - 56 - gap) / 2));
-    const totalW = btnW * 2 + gap;
-    const startX = Math.floor((viewW - totalW) / 2);
-    const btnY = Math.floor(panel.y + panel.h - btnH - 34);
+    const innerW = panel.w - 44;
+    const gap = panel.w < 380 ? 8 : 10;
+    const btnH = viewH < 400 ? 34 : 38;
+    const navW = panel.w < 420 ? 44 : 58;
+    const actionW = Math.min(160, Math.floor((innerW - navW * 2 - gap * 3) / 2));
+    const totalW = navW * 2 + actionW * 2 + gap * 3;
+    const startX = Math.floor(panel.x + (panel.w - totalW) / 2);
+    const btnY = Math.floor(panel.y + panel.h - btnH - (viewH < 400 ? 24 : 28));
+    const prevX = startX;
+    const refreshX = prevX + navW + gap;
+    const backX = refreshX + actionW + gap;
+    const nextX = backX + actionW + gap;
     return [
-      { id: 'refresh', x: startX, y: btnY, w: btnW, h: btnH },
-      { id: 'back', x: startX + btnW + gap, y: btnY, w: btnW, h: btnH },
+      { id: 'refresh', x: refreshX, y: btnY, w: actionW, h: btnH },
+      { id: 'back', x: backX, y: btnY, w: actionW, h: btnH },
+      { id: 'lb_prev', x: prevX, y: btnY, w: navW, h: btnH },
+      { id: 'lb_next', x: nextX, y: btnY, w: navW, h: btnH },
     ];
   }
 
@@ -229,9 +248,11 @@ export class TitleMenuController {
   public settingsRowIndex = 0;
   public hoveredButtonId: TitleButtonId | null = null;
   public userAuthenticated = false;
+  public leaderboardPage = 0;
 
   private lastViewW = DEFAULT_VIEW_W;
   private lastViewH = DEFAULT_VIEW_H;
+  private lastLeaderboardTotal = 0;
   private lastSettings: SettingsMenuState = { volume: 1, touchControlsMode: 'auto' };
 
   public setSettingsState(settings: SettingsMenuState): void {
@@ -246,6 +267,7 @@ export class TitleMenuController {
     this.selectedIndex = 0;
     this.settingsRowIndex = 0;
     this.hoveredButtonId = null;
+    this.leaderboardPage = 0;
   }
 
   public updateHover(x: number, y: number, viewW?: number, viewH?: number): boolean {
@@ -312,6 +334,7 @@ export class TitleMenuController {
         }
         if (rect.id === 'leaderboard') {
           this.selectedIndex = 2;
+          this.leaderboardPage = 0;
           this.view = 'leaderboard';
           this.hoveredButtonId = null;
           return { action: 'open_leaderboard', sound: 'switch' };
@@ -331,7 +354,20 @@ export class TitleMenuController {
           };
         }
       } else if (this.view === 'leaderboard') {
+        const totalPages = getLeaderboardTotalPages(
+          Math.min(LEADERBOARD_MAX_ENTRIES, this.lastLeaderboardTotal),
+          getLeaderboardPageSize(h),
+        );
+        if (rect.id === 'lb_prev') {
+          this.leaderboardPage = Math.max(0, this.leaderboardPage - 1);
+          return { action: 'none', sound: 'switch' };
+        }
+        if (rect.id === 'lb_next') {
+          this.leaderboardPage = Math.min(totalPages - 1, this.leaderboardPage + 1);
+          return { action: 'none', sound: 'switch' };
+        }
         if (rect.id === 'refresh') {
+          this.leaderboardPage = 0;
           return { action: 'refresh_leaderboard', sound: 'switch' };
         }
         if (rect.id === 'back') {
@@ -405,6 +441,7 @@ export class TitleMenuController {
             return { action: 'open_coop', sound: 'confirm' };
           }
           if (this.selectedIndex === 2) {
+            this.leaderboardPage = 0;
             this.view = 'leaderboard';
             this.hoveredButtonId = null;
             return { action: 'open_leaderboard', sound: 'switch' };
@@ -420,7 +457,31 @@ export class TitleMenuController {
     }
 
     if (this.view === 'leaderboard') {
+      const totalPages = getLeaderboardTotalPages(
+        Math.min(LEADERBOARD_MAX_ENTRIES, this.lastLeaderboardTotal),
+        getLeaderboardPageSize(this.lastViewH),
+      );
       switch (code) {
+        case 'ArrowLeft':
+        case 'KeyA':
+          if (this.leaderboardPage > 0) {
+            this.leaderboardPage -= 1;
+            return { action: 'none', sound: 'switch' };
+          }
+          return { action: 'none' };
+
+        case 'ArrowRight':
+        case 'KeyD':
+          if (this.leaderboardPage < totalPages - 1) {
+            this.leaderboardPage += 1;
+            return { action: 'none', sound: 'switch' };
+          }
+          return { action: 'none' };
+
+        case 'KeyR':
+          this.leaderboardPage = 0;
+          return { action: 'refresh_leaderboard', sound: 'switch' };
+
         case 'Escape':
         case 'Backspace':
         case 'Enter':
@@ -792,8 +853,18 @@ export class TitleMenuController {
     board: TitleLeaderboardState,
   ): void {
     const panel = getLeaderboardPanelLayout(viewW, viewH);
-    const refreshRect = rects[0];
-    const backRect = rects[1];
+    const refreshRect = rects.find((r) => r.id === 'refresh') ?? rects[0];
+    const backRect = rects.find((r) => r.id === 'back') ?? rects[1];
+    const prevRect = rects.find((r) => r.id === 'lb_prev') ?? rects[2];
+    const nextRect = rects.find((r) => r.id === 'lb_next') ?? rects[3];
+
+    const cappedEntries = board.entries.slice(0, LEADERBOARD_MAX_ENTRIES);
+    this.lastLeaderboardTotal = cappedEntries.length;
+    const pageSize = getLeaderboardPageSize(viewH);
+    const totalPages = getLeaderboardTotalPages(cappedEntries.length, pageSize);
+    this.leaderboardPage = Math.max(0, Math.min(totalPages - 1, this.leaderboardPage));
+    const startIdx = this.leaderboardPage * pageSize;
+    const pageEntries = cappedEntries.slice(startIdx, startIdx + pageSize);
 
     ctx.save();
     ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
@@ -811,21 +882,26 @@ export class TitleMenuController {
     );
     ctx.restore();
 
+    const compact = viewH < 400;
     const centerX = viewW / 2;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `800 22px ${FONT_FAMILY}`;
+    ctx.font = `800 ${compact ? 19 : 22}px ${FONT_FAMILY}`;
     ctx.fillStyle = '#fde68a';
-    ctx.fillText('Tabla de puntajes', centerX, panel.y + 32);
+    ctx.fillText('Tabla de puntajes', centerX, panel.y + (compact ? 22 : 28));
 
     ctx.font = `500 11.5px ${FONT_FAMILY}`;
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText('Mejor puntaje registrado por jugador', centerX, panel.y + 52);
+    ctx.fillText(
+      `Top 50 · Pág. ${this.leaderboardPage + 1}/${totalPages}`,
+      centerX,
+      panel.y + (compact ? 40 : 46),
+    );
 
     const innerX = panel.x + 22;
     const innerW = panel.w - 44;
-    const headerY = panel.y + 72;
-    const headerH = 26;
+    const headerY = panel.y + (compact ? 54 : 62);
+    const headerH = compact ? 22 : 24;
 
     // Table header
     fillRoundedRect(ctx, innerX, headerY, innerW, headerH, 6, 'rgba(30, 41, 59, 0.85)');
@@ -838,9 +914,9 @@ export class TitleMenuController {
     ctx.fillText('Arena', innerX + innerW - 106, headerY + headerH / 2);
     ctx.fillText('Puntaje', innerX + innerW - 14, headerY + headerH / 2);
 
-    const rowsTop = headerY + headerH + 6;
-    const rowsAreaBottom = refreshRect.y - 12;
-    const rowsAreaH = Math.max(80, rowsAreaBottom - rowsTop);
+    const rowsTop = headerY + headerH + (compact ? 4 : 6);
+    const rowsAreaBottom = refreshRect.y - (compact ? 8 : 10);
+    const rowsAreaH = Math.max(60, rowsAreaBottom - rowsTop);
 
     ctx.textAlign = 'center';
     if (board.status === 'loading' || board.status === 'idle') {
@@ -855,7 +931,7 @@ export class TitleMenuController {
         centerX,
         rowsTop + rowsAreaH / 2,
       );
-    } else if (board.entries.length === 0) {
+    } else if (cappedEntries.length === 0) {
       ctx.font = `600 13.5px ${FONT_FAMILY}`;
       ctx.fillStyle = '#94a3b8';
       ctx.fillText(
@@ -864,13 +940,15 @@ export class TitleMenuController {
         rowsTop + rowsAreaH / 2,
       );
     } else {
-      const maxRows = Math.min(board.entries.length, Math.max(1, Math.floor(rowsAreaH / 28)));
-      const rowH = 25;
-      const rowGap = 3;
+      const rowGap = rowsAreaH >= pageSize * 27 ? 3 : 2;
+      const rowH = Math.max(
+        16,
+        Math.min(25, Math.floor((rowsAreaH - rowGap * Math.max(0, pageSize - 1)) / pageSize)),
+      );
       const currentKey = userStatus.username ? userStatus.username.trim().toLowerCase() : '';
 
-      for (let i = 0; i < maxRows; i += 1) {
-        const entry = board.entries[i];
+      for (let i = 0; i < pageEntries.length; i += 1) {
+        const entry = pageEntries[i];
         const ry = rowsTop + i * (rowH + rowGap);
         const isCurrent = Boolean(currentKey && entry.username.trim().toLowerCase() === currentKey);
 
@@ -893,7 +971,14 @@ export class TitleMenuController {
         const midY = ry + rowH / 2;
         ctx.textAlign = 'left';
         ctx.font = `800 11.5px ${FONT_FAMILY}`;
-        ctx.fillStyle = entry.rank === 1 ? '#facc15' : entry.rank === 2 ? '#e2e8f0' : entry.rank === 3 ? '#fb923c' : '#94a3b8';
+        ctx.fillStyle =
+          entry.rank === 1
+            ? '#facc15'
+            : entry.rank === 2
+              ? '#e2e8f0'
+              : entry.rank === 3
+                ? '#fb923c'
+                : '#94a3b8';
         ctx.fillText(`${entry.rank}`, innerX + 12, midY);
 
         ctx.font = `${isCurrent ? 800 : 600} 12px ${FONT_FAMILY}`;
@@ -903,7 +988,8 @@ export class TitleMenuController {
         ctx.textAlign = 'right';
         ctx.font = `600 11px ${FONT_FAMILY}`;
         ctx.fillStyle = entry.bestOutcome === 'victory' ? '#86efac' : '#94a3b8';
-        const arenaLabel = entry.bestOutcome === 'victory' ? 'VICTORIA' : `Arena ${entry.bestArena}`;
+        const arenaLabel =
+          entry.bestOutcome === 'victory' ? 'VICTORIA' : `Arena ${entry.bestArena}`;
         ctx.fillText(arenaLabel, innerX + innerW - 106, midY);
 
         ctx.font = `800 12px ${FONT_FAMILY}`;
@@ -912,6 +998,16 @@ export class TitleMenuController {
       }
     }
 
+    const prevDisabled = this.leaderboardPage <= 0;
+    const nextDisabled = this.leaderboardPage >= totalPages - 1;
+
+    this.renderSecondaryButton(
+      ctx,
+      prevRect,
+      '◀',
+      !prevDisabled && this.hoveredButtonId === 'lb_prev',
+      prevDisabled,
+    );
     this.renderSecondaryButton(
       ctx,
       refreshRect,
@@ -924,11 +1020,22 @@ export class TitleMenuController {
       'Volver',
       this.hoveredButtonId === 'back',
     );
+    this.renderSecondaryButton(
+      ctx,
+      nextRect,
+      '▶',
+      !nextDisabled && this.hoveredButtonId === 'lb_next',
+      nextDisabled,
+    );
 
     ctx.textAlign = 'center';
     ctx.font = `500 11px ${FONT_FAMILY}`;
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText('[ESC / Enter] Volver', centerX, panel.y + panel.h - 15);
+    ctx.fillText(
+      '[←/→] Página · [R] Actualizar · [ESC / Enter] Volver',
+      centerX,
+      panel.y + panel.h - (compact ? 12 : 14),
+    );
   }
 
   private renderSettingsView(
@@ -1067,10 +1174,15 @@ export class TitleMenuController {
     rect: TitleHitRect,
     label: string,
     focused: boolean,
+    disabled = false,
   ): void {
     ctx.save();
 
-    if (focused) {
+    if (disabled) {
+      ctx.globalAlpha = 0.42;
+    }
+
+    if (focused && !disabled) {
       ctx.shadowColor = 'rgba(56, 189, 248, 0.35)';
       ctx.shadowBlur = 16;
     } else {
@@ -1078,18 +1190,28 @@ export class TitleMenuController {
       ctx.shadowBlur = 8;
     }
 
-    const fill = focused ? 'rgba(30, 48, 78, 0.94)' : 'rgba(15, 23, 42, 0.88)';
-    const stroke = focused ? 'rgba(125, 211, 252, 0.9)' : 'rgba(148, 163, 184, 0.34)';
+    const fill = focused && !disabled ? 'rgba(30, 48, 78, 0.94)' : 'rgba(15, 23, 42, 0.88)';
+    const stroke = focused && !disabled ? 'rgba(125, 211, 252, 0.9)' : 'rgba(148, 163, 184, 0.34)';
 
-    fillRoundedRect(ctx, rect.x, rect.y, rect.w, rect.h, 12, fill, stroke, focused ? 2 : 1.2);
+    fillRoundedRect(
+      ctx,
+      rect.x,
+      rect.y,
+      rect.w,
+      rect.h,
+      12,
+      fill,
+      stroke,
+      focused && !disabled ? 2 : 1.2,
+    );
 
     ctx.shadowBlur = 0;
     ctx.shadowColor = 'transparent';
 
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
-    ctx.font = `700 16.5px ${FONT_FAMILY}`;
-    ctx.fillStyle = focused ? '#f0f9ff' : '#e2e8f0';
+    ctx.font = `700 ${rect.h <= 36 ? 14 : 16.5}px ${FONT_FAMILY}`;
+    ctx.fillStyle = focused && !disabled ? '#f0f9ff' : '#e2e8f0';
     ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
 
     ctx.restore();

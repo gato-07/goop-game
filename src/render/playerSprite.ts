@@ -1,6 +1,6 @@
 import type { CoopPlayerPalette, ElementType, Facing } from '../engine/types';
 
-export type WeaponKind = 'blade' | 'whip';
+export type WeaponKind = 'blade' | 'whip' | 'hammer' | 'boomerang';
 
 export const COOP_PLAYER_PALETTES: readonly CoopPlayerPalette[] = [
   {
@@ -64,6 +64,7 @@ export interface PlayerRenderState {
   slotIndex?: number;
   downed?: boolean;
   reviveProgress?: number;
+  weaponChargeRatio?: number;
 }
 
 const ELEMENT_COLORS: Record<Exclude<ElementType, 'none'>, { core: string; bright: string; aura: string; edge: string }> = {
@@ -915,6 +916,252 @@ function drawWhip(
   ctx.restore();
 }
 
+function drawHammer(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  handX: number,
+  handY: number,
+  attacking: boolean,
+  swingT: number,
+  combo: ComboPalette,
+): void {
+  let angle = -0.68;
+  let reachX = -1;
+  let reachY = -1;
+
+  if (attacking) {
+    const slam = Math.min(1, Math.pow(swingT, 0.72));
+    if (p.comboStep === 2) {
+      angle = 1.25 - slam * 2.55;
+      reachX = 4 + Math.sin(swingT * Math.PI) * 5;
+      reachY = -2;
+    } else if (p.comboStep === 3) {
+      angle = -1.95 + slam * 3.15;
+      reachX = 6 + Math.sin(swingT * Math.PI) * 7;
+      reachY = -2;
+    } else {
+      angle = -1.7 + slam * 2.85;
+      reachX = 4 + Math.sin(swingT * Math.PI) * 5.5;
+      reachY = -1.5;
+    }
+
+    // Heavy slam arc trail
+    ctx.save();
+    ctx.globalAlpha = (1 - swingT * 0.75) * 0.92;
+    const arcRadius = p.comboStep === 3 ? 29 : 24;
+    ctx.strokeStyle = combo.aura;
+    ctx.lineWidth = p.comboStep === 3 ? 13 : 10;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (p.comboStep === 2) {
+      ctx.arc(handX + 2, handY, arcRadius, 1.1, -1.15, true);
+    } else {
+      ctx.arc(handX + 2, handY, arcRadius, -1.45, 1.05);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = combo.bright;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    if (p.comboStep === 2) {
+      ctx.arc(handX + 2, handY, arcRadius + 1.8, 0.95, -1.0, true);
+    } else {
+      ctx.arc(handX + 2, handY, arcRadius + 1.8, -1.3, 0.95);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.translate(handX + reachX, handY + reachY);
+  ctx.rotate(angle);
+
+  // Heavy wooden/iron haft
+  ctx.fillStyle = '#78350f';
+  ctx.fillRect(-6, -1.8, 19, 3.6);
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 0.85;
+  ctx.strokeRect(-6, -1.8, 19, 3.6);
+
+  // Iron grip ring & pommel
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(3.5, -2.2, 2.4, 4.4);
+  ctx.fillStyle = '#d97706';
+  ctx.beginPath();
+  ctx.arc(-6.4, 0, 2.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+
+  const headX = 12;
+  const headW = p.comboStep === 3 && attacking ? 10.5 : 9;
+  const headH = p.comboStep === 3 && attacking ? 18 : 15.5;
+  const halfH = headH * 0.5;
+
+  // Heavy beveled warhammer head
+  ctx.beginPath();
+  ctx.moveTo(headX, -halfH + 1.8);
+  ctx.lineTo(headX + 2, -halfH);
+  ctx.lineTo(headX + headW - 2, -halfH);
+  ctx.lineTo(headX + headW, -halfH + 2);
+  ctx.lineTo(headX + headW, halfH - 2);
+  ctx.lineTo(headX + headW - 2, halfH);
+  ctx.lineTo(headX + 2, halfH);
+  ctx.lineTo(headX, halfH - 1.8);
+  ctx.closePath();
+  ctx.fillStyle = '#475569';
+  ctx.fill();
+
+  // Bright upper steel bevel
+  ctx.beginPath();
+  ctx.moveTo(headX + 0.6, -halfH + 2);
+  ctx.lineTo(headX + 2.2, -halfH + 0.6);
+  ctx.lineTo(headX + headW - 2.2, -halfH + 0.6);
+  ctx.lineTo(headX + headW - 0.6, -halfH + 2.2);
+  ctx.lineTo(headX + headW - 0.6, -2.2);
+  ctx.lineTo(headX + 0.6, -2.2);
+  ctx.closePath();
+  ctx.fillStyle = attacking ? combo.bright : '#cbd5e1';
+  ctx.fill();
+
+  // Amber / elemental power core band
+  ctx.fillStyle = attacking ? combo.core : '#f59e0b';
+  ctx.fillRect(headX + 0.5, -2.2, headW - 1, 4.4);
+  ctx.fillStyle = attacking ? '#ffffff' : '#fde047';
+  ctx.fillRect(headX + 1.2, -1.4, headW - 2.4, 1.5);
+
+  // Crown spike
+  ctx.beginPath();
+  ctx.moveTo(headX + headW, -2.1);
+  ctx.lineTo(headX + headW + 2.6, 0);
+  ctx.lineTo(headX + headW, 2.1);
+  ctx.closePath();
+  ctx.fillStyle = attacking ? combo.bright : '#fbbf24';
+  ctx.fill();
+
+  // Crisp dark outline
+  ctx.beginPath();
+  ctx.moveTo(headX, -halfH + 1.8);
+  ctx.lineTo(headX + 2, -halfH);
+  ctx.lineTo(headX + headW - 2, -halfH);
+  ctx.lineTo(headX + headW, -halfH + 2);
+  ctx.lineTo(headX + headW, halfH - 2);
+  ctx.lineTo(headX + headW - 2, halfH);
+  ctx.lineTo(headX + 2, halfH);
+  ctx.lineTo(headX, halfH - 1.8);
+  ctx.closePath();
+  ctx.strokeStyle = attacking ? combo.edge : '#0f172a';
+  ctx.lineWidth = 1.05;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawBoomerang(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  handX: number,
+  handY: number,
+  attacking: boolean,
+  swingT: number,
+  combo: ComboPalette,
+): void {
+  if (attacking) {
+    // Snappy throwing wind arc as the boomerang leaves Goop's hand
+    ctx.save();
+    ctx.globalAlpha = (1 - swingT * 0.78) * 0.85;
+    ctx.strokeStyle =
+      p.activeElement && p.activeElement !== 'none' ? combo.aura : 'rgba(52, 211, 153, 0.45)';
+    ctx.lineWidth = 6.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(handX + 4, handY - 1, 18, -0.95, 0.75);
+    ctx.stroke();
+
+    ctx.strokeStyle =
+      p.activeElement && p.activeElement !== 'none' ? combo.bright : '#a7f3d0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(handX + 4, handY - 1, 19.5, -0.8, 0.6);
+    ctx.stroke();
+    ctx.restore();
+
+    // Briefly hidden once launched past the initial throw snap
+    if (swingT > 0.36) {
+      return;
+    }
+  }
+
+  const idleBob = Math.sin(p.animTime * 4.2) * 0.06;
+  const angle = attacking ? -0.9 + swingT * 3.8 : -0.22 + idleBob;
+  const throwOffset = attacking ? swingT * 10 : 0;
+  const alpha = attacking ? Math.max(0, 1 - swingT * 2.6) : 1;
+
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.translate(handX + 2 + throwOffset, handY - 1);
+  ctx.rotate(angle);
+
+  // Curved V-shaped emerald/gold boomerang silhouette
+  ctx.beginPath();
+  ctx.moveTo(-4, -10.5);
+  ctx.quadraticCurveTo(11, -11.5, 11.5, -3);
+  ctx.quadraticCurveTo(11, 6, 1.5, 11.5);
+  ctx.quadraticCurveTo(-1, 12, -2, 9.5);
+  ctx.quadraticCurveTo(5.5, 4.5, 5.2, -2);
+  ctx.quadraticCurveTo(5, -6.5, -4.5, -7);
+  ctx.quadraticCurveTo(-6.2, -8.5, -4, -10.5);
+  ctx.closePath();
+  ctx.fillStyle = '#10b981';
+  ctx.fill();
+
+  // Leading-edge bright highlight
+  ctx.strokeStyle =
+    p.activeElement && p.activeElement !== 'none' ? combo.bright : '#6ee7b7';
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-3.2, -9.8);
+  ctx.quadraticCurveTo(10, -10.4, 10.4, -2.8);
+  ctx.quadraticCurveTo(9.8, 5.2, 1.4, 10.2);
+  ctx.stroke();
+
+  // Gold elbow chevron & tip studs
+  ctx.fillStyle = '#f59e0b';
+  ctx.beginPath();
+  ctx.moveTo(5.8, -5.8);
+  ctx.lineTo(10.2, -5.2);
+  ctx.lineTo(9.8, -0.4);
+  ctx.lineTo(5.4, -1.6);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#fde047';
+  ctx.beginPath();
+  ctx.arc(-2.6, -8.6, 1.4, 0, Math.PI * 2);
+  ctx.arc(0.4, 9.8, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp dark outline
+  ctx.beginPath();
+  ctx.moveTo(-4, -10.5);
+  ctx.quadraticCurveTo(11, -11.5, 11.5, -3);
+  ctx.quadraticCurveTo(11, 6, 1.5, 11.5);
+  ctx.quadraticCurveTo(-1, 12, -2, 9.5);
+  ctx.quadraticCurveTo(5.5, 4.5, 5.2, -2);
+  ctx.quadraticCurveTo(5, -6.5, -4.5, -7);
+  ctx.quadraticCurveTo(-6.2, -8.5, -4, -10.5);
+  ctx.closePath();
+  ctx.strokeStyle = '#064e3b';
+  ctx.lineWidth = 1;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 function drawWeapon(ctx: CanvasRenderingContext2D, p: PlayerRenderState, runBob: number): void {
   const attacking = p.attackVisualTimer > 0;
   const swingT = attacking ? Math.max(0, Math.min(1, 1 - p.attackVisualTimer / 0.18)) : 0;
@@ -935,9 +1182,13 @@ function drawWeapon(ctx: CanvasRenderingContext2D, p: PlayerRenderState, runBob:
     ctx.restore();
   }
 
-  // Draw blade/whip first or under hand nub for clean grip layering
+  // Draw active weapon first or under hand nub for clean grip layering
   if (p.activeWeapon === 'whip') {
     drawWhip(ctx, p, handX, handY, attacking, swingT, combo);
+  } else if (p.activeWeapon === 'hammer') {
+    drawHammer(ctx, p, handX, handY, attacking, swingT, combo);
+  } else if (p.activeWeapon === 'boomerang') {
+    drawBoomerang(ctx, p, handX, handY, attacking, swingT, combo);
   } else {
     drawBlade(ctx, p, handX, handY, attacking, swingT, combo);
   }
@@ -999,6 +1250,64 @@ function drawCoopGroundRing(
   ctx.beginPath();
   ctx.ellipse(cx, bottomY - 3, 18.5, 10.5, 0, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.restore();
+}
+
+function drawWeaponChargeAura(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  cx: number,
+  bottomY: number,
+): void {
+  const ratio = Math.max(0, Math.min(1, p.weaponChargeRatio ?? 0));
+  if (ratio <= 0.05 || p.downed) return;
+
+  const palette =
+    p.activeElement && p.activeElement !== 'none'
+      ? ELEMENT_COLORS[p.activeElement]
+      : { core: '#fde047', bright: '#fef9c3', aura: 'rgba(253, 224, 71, 0.45)', edge: '#d97706' };
+
+  const arcY = bottomY - 12;
+  const radius = 22;
+  const nearFull = ratio >= 0.92;
+  const pulse = nearFull ? 0.5 + 0.5 * Math.sin(p.animTime * 18) : 0;
+  const startAngle = -Math.PI * 0.5;
+  const endAngle = startAngle + Math.PI * 2 * ratio;
+
+  ctx.save();
+
+  // Subtle dark base track
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.52)';
+  ctx.lineWidth = 4.2;
+  ctx.beginPath();
+  ctx.arc(cx, arcY, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Outer glowing charge aura
+  ctx.strokeStyle = palette.core;
+  ctx.globalAlpha = nearFull ? 0.42 + pulse * 0.36 : 0.32 + ratio * 0.25;
+  ctx.lineWidth = nearFull ? 7.5 + pulse * 2.5 : 6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(cx, arcY, radius, startAngle, endAngle);
+  ctx.stroke();
+
+  // Crisp main charge arc
+  ctx.strokeStyle = nearFull ? palette.bright : palette.core;
+  ctx.globalAlpha = 0.96;
+  ctx.lineWidth = nearFull ? 3.2 : 2.6;
+  ctx.beginPath();
+  ctx.arc(cx, arcY, radius, startAngle, endAngle);
+  ctx.stroke();
+
+  // Bright leading tip spark
+  const tipX = cx + Math.cos(endAngle) * radius;
+  const tipY = arcY + Math.sin(endAngle) * radius;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(tipX, tipY, nearFull ? 2.8 + pulse * 0.9 : 2.1, 0, Math.PI * 2);
+  ctx.fill();
+
   ctx.restore();
 }
 
@@ -1132,6 +1441,9 @@ export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRende
 
   drawAimIndicator(ctx, p, cx, bottomY);
   drawContactShadow(ctx, p, cx, bottomY);
+  if ((p.weaponChargeRatio ?? 0) > 0.05 && !p.downed) {
+    drawWeaponChargeAura(ctx, p, cx, bottomY);
+  }
 
   ctx.save();
   if (p.downed) {

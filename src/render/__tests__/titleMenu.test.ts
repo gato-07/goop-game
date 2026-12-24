@@ -114,7 +114,7 @@ describe('TitleMenuController', () => {
     });
     expect(menu.view).toBe('settings');
     expect(menu.handleClick(5, 5)).toEqual({ action: 'none' });
-    const backRect = getTitleHitRects('settings', 960, 540)[0];
+    const backRect = getTitleHitRects('settings', 960, 540).find((r) => r.id === 'back')!;
     expect(menu.handleClick(centerOf(backRect).x, centerOf(backRect).y)).toEqual({
       action: 'back',
       sound: 'switch',
@@ -259,9 +259,128 @@ describe('TitleMenuController', () => {
 
     menu.view = 'settings';
     const settingsSpy = createSpyContext();
-    menu.render(settingsSpy.ctx, 960, 540, 2.5);
-    expect(settingsSpy.texts).toContain('Configuraciones');
-    expect(settingsSpy.texts).toContain('Próximamente');
+    menu.render(settingsSpy.ctx, 960, 540, 2.5, undefined, undefined, {
+      volume: 0.75,
+      touchControlsMode: 'auto',
+    });
+    expect(settingsSpy.texts).toContain('CONFIGURACIONES');
+    expect(settingsSpy.texts).toContain('Volumen');
+    expect(settingsSpy.texts).toContain('75%');
+    expect(settingsSpy.texts).toContain('Controles táctiles');
+    expect(settingsSpy.texts).toContain('Auto (Solo táctil)');
+    expect(settingsSpy.texts).toContain('Ocultos en PC · Visibles en pantallas táctiles');
     expect(settingsSpy.texts).toContain('Volver');
+    expect(settingsSpy.texts).toContain('[↑/↓] Elegir · [←/→] Ajustar · [Esc] Volver');
+
+    const mutedSpy = createSpyContext();
+    menu.render(mutedSpy.ctx, 960, 540, 2.6, undefined, undefined, {
+      volume: 0,
+      touchControlsMode: 'on',
+    });
+    expect(mutedSpy.texts).toContain('MUTE');
+    expect(mutedSpy.texts).toContain('Activados (PC y móvil)');
+    expect(mutedSpy.texts).toContain('Muestra controles táctiles también en PC');
+
+    const offSpy = createSpyContext();
+    menu.render(offSpy.ctx, 480, 320, 2.7, undefined, undefined, {
+      volume: 0.5,
+      touchControlsMode: 'off',
+    });
+    expect(offSpy.texts).toContain('50%');
+    expect(offSpy.texts).toContain('Desactivados');
+    expect(offSpy.texts).toContain('Ocultos en todos los dispositivos');
+  });
+
+  it('supports interactive settings clicks (volume buttons, bar, touch mode toggle)', () => {
+    const menu = new TitleMenuController();
+    menu.view = 'settings';
+    menu.setSettingsState({ volume: 0.5, touchControlsMode: 'auto' });
+
+    const rects = getTitleHitRects('settings', 960, 540);
+    const volDown = rects.find((r) => r.id === 'vol_down')!;
+    const volBar = rects.find((r) => r.id === 'vol_bar')!;
+    const volUp = rects.find((r) => r.id === 'vol_up')!;
+    const touchToggle = rects.find((r) => r.id === 'touch_toggle')!;
+
+    expect(menu.handleClick(centerOf(volDown).x, centerOf(volDown).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { volume: 0.4 },
+    });
+    expect(menu.handleClick(centerOf(volUp).x, centerOf(volUp).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { volume: 0.5 },
+    });
+
+    // Bar click at ~25% snaps to 0.25
+    expect(menu.handleClick(volBar.x + volBar.w * 0.25, centerOf(volBar).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { volume: 0.25 },
+    });
+
+    // Touch mode toggle cycles auto -> on -> off -> auto
+    expect(menu.handleClick(centerOf(touchToggle).x, centerOf(touchToggle).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { touchControlsMode: 'on' },
+    });
+    expect(menu.handleClick(centerOf(touchToggle).x, centerOf(touchToggle).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { touchControlsMode: 'off' },
+    });
+    expect(menu.handleClick(centerOf(touchToggle).x, centerOf(touchToggle).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { touchControlsMode: 'auto' },
+    });
+  });
+
+  it('supports keyboard navigation and adjustment inside settings view', () => {
+    const menu = new TitleMenuController();
+    menu.view = 'settings';
+    menu.settingsRowIndex = 0;
+    menu.setSettingsState({ volume: 0.5, touchControlsMode: 'auto' });
+
+    // Row 0: Volume
+    expect(menu.handleKey('ArrowLeft')).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { volume: 0.4 },
+    });
+    expect(menu.handleKey('ArrowRight')).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { volume: 0.5 },
+    });
+    expect(menu.handleKey('Enter')).toEqual({ action: 'none' });
+
+    // Row 1: Touch mode
+    expect(menu.handleKey('ArrowDown')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.settingsRowIndex).toBe(1);
+    expect(menu.handleKey('ArrowRight')).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { touchControlsMode: 'on' },
+    });
+    expect(menu.handleKey('ArrowLeft')).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { touchControlsMode: 'auto' },
+    });
+    expect(menu.handleKey('Space')).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { touchControlsMode: 'on' },
+    });
+
+    // Row 2: Back
+    expect(menu.handleKey('ArrowDown')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.settingsRowIndex).toBe(2);
+    expect(menu.handleKey('Enter')).toEqual({ action: 'back', sound: 'switch' });
+    expect(menu.view).toBe('main');
+    expect(menu.selectedIndex).toBe(3);
   });
 });

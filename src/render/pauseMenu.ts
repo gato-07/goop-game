@@ -1,12 +1,25 @@
+import {
+  type SettingsChange,
+  type SettingsControlId,
+  type SettingsHitRect,
+  type SettingsMenuState,
+  computeVolumeFromBarClick,
+  cycleSettingsTouchMode,
+  getSettingsControlRects,
+  renderSettingsPanel,
+  stepVolume,
+} from './settingsPanel';
+
 export type PauseScreenView = 'main' | 'settings';
 export type PauseMenuAction = 'none' | 'resume' | 'open_settings' | 'return_to_menu' | 'back';
 
 export interface PauseMenuActionResult {
   action: PauseMenuAction;
   sound?: 'confirm' | 'switch';
+  settingsChange?: SettingsChange;
 }
 
-export type PauseButtonId = 'resume' | 'settings' | 'menu' | 'back';
+export type PauseButtonId = 'resume' | 'settings' | 'menu' | 'back' | SettingsControlId;
 
 export interface PauseHitRect {
   id: PauseButtonId;
@@ -27,6 +40,7 @@ const DEFAULT_VIEW_W = 960;
 const DEFAULT_VIEW_H = 540;
 const FONT_FAMILY = '"Inter", "Segoe UI", system-ui, sans-serif';
 const MAIN_MENU_COUNT = 3;
+const SETTINGS_ROW_COUNT = 3;
 
 function roundedRectPath(
   ctx: CanvasRenderingContext2D,
@@ -89,12 +103,14 @@ function getMainPanelLayout(viewW: number, viewH: number): PanelLayout {
   return { x, y, w, h };
 }
 
-function getSettingsPanelLayout(viewW: number, viewH: number): PanelLayout {
-  const w = Math.min(460, Math.max(260, viewW - 40));
-  const h = Math.min(288, Math.max(210, viewH - 120));
-  const x = Math.floor((viewW - w) / 2);
-  const y = Math.floor(Math.max(24, (viewH - h) / 2));
-  return { x, y, w, h };
+function isSettingsControlId(id: PauseButtonId | null): id is SettingsControlId {
+  return (
+    id === 'vol_down' ||
+    id === 'vol_bar' ||
+    id === 'vol_up' ||
+    id === 'touch_toggle' ||
+    id === 'back'
+  );
 }
 
 export function getPauseHitRects(
@@ -103,12 +119,7 @@ export function getPauseHitRects(
   viewH: number,
 ): PauseHitRect[] {
   if (view === 'settings') {
-    const panel = getSettingsPanelLayout(viewW, viewH);
-    const btnW = Math.min(240, Math.max(160, panel.w - 56));
-    const btnH = viewH < 400 ? 42 : 48;
-    const btnX = Math.floor((viewW - btnW) / 2);
-    const btnY = Math.floor(panel.y + panel.h - btnH - 40);
-    return [{ id: 'back', x: btnX, y: btnY, w: btnW, h: btnH }];
+    return getSettingsControlRects(viewW, viewH, 0);
   }
 
   const compact = viewH < 400;
@@ -130,14 +141,24 @@ export function getPauseHitRects(
 export class PauseMenuController {
   public view: PauseScreenView = 'main';
   public selectedIndex = 0;
+  public settingsRowIndex = 0;
   public hoveredButtonId: PauseButtonId | null = null;
 
   private lastViewW = DEFAULT_VIEW_W;
   private lastViewH = DEFAULT_VIEW_H;
+  private lastSettings: SettingsMenuState = { volume: 1, touchControlsMode: 'auto' };
+
+  public setSettingsState(settings: SettingsMenuState): void {
+    this.lastSettings = {
+      volume: stepVolume(settings.volume, 0),
+      touchControlsMode: settings.touchControlsMode,
+    };
+  }
 
   public reset(): void {
     this.view = 'main';
     this.selectedIndex = 0;
+    this.settingsRowIndex = 0;
     this.hoveredButtonId = null;
   }
 
@@ -157,6 +178,14 @@ export class PauseMenuController {
             this.selectedIndex = 1;
           } else if (rect.id === 'menu') {
             this.selectedIndex = 2;
+          }
+        } else if (this.view === 'settings') {
+          if (rect.id === 'vol_down' || rect.id === 'vol_bar' || rect.id === 'vol_up') {
+            this.settingsRowIndex = 0;
+          } else if (rect.id === 'touch_toggle') {
+            this.settingsRowIndex = 1;
+          } else if (rect.id === 'back') {
+            this.settingsRowIndex = 2;
           }
         }
         return true;
@@ -190,6 +219,7 @@ export class PauseMenuController {
         }
         if (rect.id === 'settings') {
           this.selectedIndex = 1;
+          this.settingsRowIndex = 0;
           this.view = 'settings';
           this.hoveredButtonId = null;
           return { action: 'open_settings', sound: 'switch' };
@@ -198,11 +228,41 @@ export class PauseMenuController {
           this.selectedIndex = 2;
           return { action: 'return_to_menu', sound: 'switch' };
         }
-      } else if (rect.id === 'back') {
-        this.view = 'main';
-        this.selectedIndex = 1;
-        this.hoveredButtonId = null;
-        return { action: 'back', sound: 'switch' };
+      } else {
+        if (rect.id === 'vol_down') {
+          const nextVol = stepVolume(this.lastSettings.volume, -0.1);
+          this.lastSettings = { ...this.lastSettings, volume: nextVol };
+          this.settingsRowIndex = 0;
+          return { action: 'none', sound: 'switch', settingsChange: { volume: nextVol } };
+        }
+        if (rect.id === 'vol_up') {
+          const nextVol = stepVolume(this.lastSettings.volume, 0.1);
+          this.lastSettings = { ...this.lastSettings, volume: nextVol };
+          this.settingsRowIndex = 0;
+          return { action: 'none', sound: 'switch', settingsChange: { volume: nextVol } };
+        }
+        if (rect.id === 'vol_bar') {
+          const nextVol = computeVolumeFromBarClick(x, rect as SettingsHitRect);
+          this.lastSettings = { ...this.lastSettings, volume: nextVol };
+          this.settingsRowIndex = 0;
+          return { action: 'none', sound: 'switch', settingsChange: { volume: nextVol } };
+        }
+        if (rect.id === 'touch_toggle') {
+          const nextMode = cycleSettingsTouchMode(this.lastSettings.touchControlsMode, 1);
+          this.lastSettings = { ...this.lastSettings, touchControlsMode: nextMode };
+          this.settingsRowIndex = 1;
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { touchControlsMode: nextMode },
+          };
+        }
+        if (rect.id === 'back') {
+          this.view = 'main';
+          this.selectedIndex = 1;
+          this.hoveredButtonId = null;
+          return { action: 'back', sound: 'switch' };
+        }
       }
     }
 
@@ -233,6 +293,7 @@ export class PauseMenuController {
             return { action: 'resume', sound: 'confirm' };
           }
           if (this.selectedIndex === 1) {
+            this.settingsRowIndex = 0;
             this.view = 'settings';
             this.hoveredButtonId = null;
             return { action: 'open_settings', sound: 'switch' };
@@ -247,12 +308,77 @@ export class PauseMenuController {
     switch (code) {
       case 'Escape':
       case 'Backspace':
-      case 'Enter':
-      case 'Space':
         this.view = 'main';
         this.selectedIndex = 1;
         this.hoveredButtonId = null;
         return { action: 'back', sound: 'switch' };
+
+      case 'ArrowUp':
+      case 'KeyW':
+        this.settingsRowIndex =
+          (this.settingsRowIndex + SETTINGS_ROW_COUNT - 1) % SETTINGS_ROW_COUNT;
+        return { action: 'none', sound: 'switch' };
+
+      case 'ArrowDown':
+      case 'KeyS':
+      case 'Tab':
+        this.settingsRowIndex = (this.settingsRowIndex + 1) % SETTINGS_ROW_COUNT;
+        return { action: 'none', sound: 'switch' };
+
+      case 'ArrowLeft':
+      case 'KeyA':
+        if (this.settingsRowIndex === 0) {
+          const nextVol = stepVolume(this.lastSettings.volume, -0.1);
+          this.lastSettings = { ...this.lastSettings, volume: nextVol };
+          return { action: 'none', sound: 'switch', settingsChange: { volume: nextVol } };
+        }
+        if (this.settingsRowIndex === 1) {
+          const nextMode = cycleSettingsTouchMode(this.lastSettings.touchControlsMode, -1);
+          this.lastSettings = { ...this.lastSettings, touchControlsMode: nextMode };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { touchControlsMode: nextMode },
+          };
+        }
+        return { action: 'none' };
+
+      case 'ArrowRight':
+      case 'KeyD':
+        if (this.settingsRowIndex === 0) {
+          const nextVol = stepVolume(this.lastSettings.volume, 0.1);
+          this.lastSettings = { ...this.lastSettings, volume: nextVol };
+          return { action: 'none', sound: 'switch', settingsChange: { volume: nextVol } };
+        }
+        if (this.settingsRowIndex === 1) {
+          const nextMode = cycleSettingsTouchMode(this.lastSettings.touchControlsMode, 1);
+          this.lastSettings = { ...this.lastSettings, touchControlsMode: nextMode };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { touchControlsMode: nextMode },
+          };
+        }
+        return { action: 'none' };
+
+      case 'Enter':
+      case 'Space':
+        if (this.settingsRowIndex === 1) {
+          const nextMode = cycleSettingsTouchMode(this.lastSettings.touchControlsMode, 1);
+          this.lastSettings = { ...this.lastSettings, touchControlsMode: nextMode };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { touchControlsMode: nextMode },
+          };
+        }
+        if (this.settingsRowIndex === 2) {
+          this.view = 'main';
+          this.selectedIndex = 1;
+          this.hoveredButtonId = null;
+          return { action: 'back', sound: 'switch' };
+        }
+        return { action: 'none' };
 
       default:
         return { action: 'none' };
@@ -264,9 +390,14 @@ export class PauseMenuController {
     viewW: number,
     viewH: number,
     worldTime: number,
+    settings?: SettingsMenuState,
   ): void {
     this.lastViewW = viewW;
     this.lastViewH = viewH;
+
+    if (settings) {
+      this.setSettingsState(settings);
+    }
 
     const rects = getPauseHitRects(this.view, viewW, viewH);
 
@@ -276,7 +407,7 @@ export class PauseMenuController {
     if (this.view === 'main') {
       this.renderMainView(ctx, viewW, viewH, worldTime, rects);
     } else {
-      this.renderSettingsView(ctx, viewW, viewH, rects);
+      this.renderSettingsView(ctx, viewW, viewH);
     }
 
     ctx.restore();
@@ -379,81 +510,17 @@ export class PauseMenuController {
     ctx: CanvasRenderingContext2D,
     viewW: number,
     viewH: number,
-    rects: PauseHitRect[],
   ): void {
-    const panel = getSettingsPanelLayout(viewW, viewH);
-    const backRect = rects[0];
-    const centerX = viewW / 2;
-
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
-    ctx.shadowBlur = 28;
-    fillRoundedRect(
+    const hoveredControl = isSettingsControlId(this.hoveredButtonId) ? this.hoveredButtonId : null;
+    renderSettingsPanel(
       ctx,
-      panel.x,
-      panel.y,
-      panel.w,
-      panel.h,
-      16,
-      'rgba(12, 18, 34, 0.94)',
-      'rgba(148, 163, 184, 0.34)',
-      1.5,
+      viewW,
+      viewH,
+      this.lastSettings,
+      this.settingsRowIndex,
+      hoveredControl,
+      0,
     );
-    ctx.restore();
-
-    const headerY = panel.y + 34;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `700 22px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText('Configuraciones', centerX, headerY);
-
-    const divPad = 28;
-    const divY = panel.y + 58;
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(panel.x + divPad, divY);
-    ctx.lineTo(panel.x + panel.w - divPad, divY);
-    ctx.stroke();
-
-    const badgeW = Math.min(220, panel.w - 48);
-    const badgeH = 42;
-    const badgeX = Math.floor(centerX - badgeW / 2);
-    const spaceTop = divY + 14;
-    const spaceBottom = backRect.y - 14;
-    const availableH = Math.max(76, spaceBottom - spaceTop);
-    const badgeY = Math.floor(spaceTop + availableH * 0.14);
-
-    fillRoundedRect(
-      ctx,
-      badgeX,
-      badgeY,
-      badgeW,
-      badgeH,
-      21,
-      'rgba(251, 191, 36, 0.14)',
-      'rgba(251, 191, 36, 0.58)',
-      1.5,
-    );
-    ctx.font = `700 17px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#fde68a';
-    ctx.fillText('Próximamente', centerX, badgeY + badgeH / 2);
-
-    ctx.font = `500 ${panel.w < 340 ? 11.5 : 13}px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText(
-      'Esta sección estará disponible en una futura actualización.',
-      centerX,
-      Math.min(spaceBottom - 10, badgeY + badgeH + 26),
-    );
-
-    const isBackFocused = this.hoveredButtonId === 'back';
-    this.renderSecondaryButton(ctx, backRect, 'Volver', isBackFocused);
-
-    ctx.font = `500 11px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText('[ESC / Enter] Volver', centerX, panel.y + panel.h - 18);
   }
 
   private renderPrimaryButton(

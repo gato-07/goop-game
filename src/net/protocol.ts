@@ -94,8 +94,11 @@ export interface NetBuildSnapshot {
   ranks: Record<string, number>;
   equippedRelics: string[];
   ownedRelics: string[];
+  unlockedWeapons?: MeleeWeapon[];
   bladeElement: ElementType;
   whipElement: ElementType;
+  hammerElement?: ElementType;
+  boomerangElement?: ElementType;
   unlockedElements: ElementType[];
 }
 
@@ -157,7 +160,7 @@ export interface NetProjectileSnapshot {
   radius: number;
   color: string;
   fromPlayer: boolean;
-  shape?: 'orb' | 'slash_wave';
+  shape?: 'orb' | 'slash_wave' | 'acid_glob' | 'cryo_shard' | 'boomerang';
   angle?: number;
   arcWidth?: number;
   life: number;
@@ -201,6 +204,7 @@ export type NetEventPayload =
 
 export type ShopCommandPayload =
   | { command: 'upgrade_branch'; branchId: string }
+  | { command: 'buy_weapon'; weapon: MeleeWeapon }
   | { command: 'toggle_relic'; relicId: string }
   | { command: 'equip_element'; weapon: MeleeWeapon; element: ElementType }
   | { command: 'set_ready'; ready: boolean };

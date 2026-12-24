@@ -14,9 +14,11 @@ import {
   ELEMENT_ORDER,
   PlayerBuild,
   RELIC_ORDER,
+  WEAPON_ORDER,
   type BranchId,
   type RelicId,
 } from '../systems/stats';
+import type { MeleeWeapon } from '../engine/types';
 
 export interface CoopPlayerSlot {
   id: string;
@@ -92,8 +94,11 @@ export function serializeBuild(build: PlayerBuild): NetBuildSnapshot {
     },
     equippedRelics: [...build.equippedRelics],
     ownedRelics: Array.from(build.unlockedRelics),
-    bladeElement: build.bladeElement,
-    whipElement: build.whipElement,
+    unlockedWeapons: build.getUnlockedWeapons(),
+    bladeElement: build.weaponElements.blade,
+    whipElement: build.weaponElements.whip,
+    hammerElement: build.weaponElements.hammer,
+    boomerangElement: build.weaponElements.boomerang,
     unlockedElements: Array.from(build.unlockedElements),
   };
 }
@@ -113,13 +118,25 @@ export function applyBuildSnapshot(build: PlayerBuild, snap: NetBuildSnapshot): 
     validRelics.has(r as RelicId),
   );
 
+  const validWeapons = new Set<MeleeWeapon>(WEAPON_ORDER);
+  const unlockedW = (snap.unlockedWeapons ?? ['blade']).filter((w): w is MeleeWeapon =>
+    validWeapons.has(w),
+  );
+  build.unlockedWeapons = new Set<MeleeWeapon>(['blade', ...unlockedW]);
+
   const validElements = new Set<ElementType>(ELEMENT_ORDER);
   build.unlockedElements = new Set<ElementType>(
     snap.unlockedElements.filter((e): e is ElementType => validElements.has(e)),
   );
   build.unlockedElements.add('none');
-  build.bladeElement = validElements.has(snap.bladeElement) ? snap.bladeElement : 'none';
-  build.whipElement = validElements.has(snap.whipElement) ? snap.whipElement : 'none';
+  build.weaponElements.blade = validElements.has(snap.bladeElement) ? snap.bladeElement : 'none';
+  build.weaponElements.whip = validElements.has(snap.whipElement) ? snap.whipElement : 'none';
+  build.weaponElements.hammer =
+    snap.hammerElement && validElements.has(snap.hammerElement) ? snap.hammerElement : 'none';
+  build.weaponElements.boomerang =
+    snap.boomerangElement && validElements.has(snap.boomerangElement)
+      ? snap.boomerangElement
+      : 'none';
 }
 
 export function applyPlayerSnapshotToEntity(player: Player, snap: NetPlayerSnapshot): void {
@@ -199,6 +216,12 @@ export function detectShopCommand(
       return { command: 'upgrade_branch', branchId };
     }
   }
+  const beforeWeapons = new Set(before.unlockedWeapons ?? ['blade']);
+  for (const weapon of after.unlockedWeapons ?? ['blade']) {
+    if (!beforeWeapons.has(weapon)) {
+      return { command: 'buy_weapon', weapon };
+    }
+  }
   const beforeOwned = new Set(before.ownedRelics);
   for (const relicId of after.ownedRelics) {
     if (!beforeOwned.has(relicId)) {
@@ -218,6 +241,16 @@ export function detectShopCommand(
   if (after.whipElement !== before.whipElement) {
     return { command: 'equip_element', weapon: 'whip', element: after.whipElement };
   }
+  if ((after.hammerElement ?? 'none') !== (before.hammerElement ?? 'none')) {
+    return { command: 'equip_element', weapon: 'hammer', element: after.hammerElement ?? 'none' };
+  }
+  if ((after.boomerangElement ?? 'none') !== (before.boomerangElement ?? 'none')) {
+    return {
+      command: 'equip_element',
+      weapon: 'boomerang',
+      element: after.boomerangElement ?? 'none',
+    };
+  }
   return null;
 }
 
@@ -230,6 +263,10 @@ export function applyShopCommandOnBuild(
       if (!isValidBranchId(payload.branchId)) return { changed: false, hpDelta: 0 };
       const res = build.upgradeBranch(payload.branchId);
       return { changed: res.ok, hpDelta: res.hpDelta };
+    }
+    case 'buy_weapon': {
+      const res = build.buyWeapon(payload.weapon);
+      return { changed: res.ok, hpDelta: 0 };
     }
     case 'toggle_relic': {
       if (!isValidRelicId(payload.relicId)) return { changed: false, hpDelta: 0 };

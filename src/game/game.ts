@@ -18,7 +18,11 @@ import {
 import type {
   CoopRole,
   ElementType,
+  FlameStreamEffect,
   GameMode,
+  GroundHazardZone,
+  LightningBeamEffect,
+  MagicElement,
   MeleeWeapon,
   ParsedLevel,
   Projectile,
@@ -29,6 +33,7 @@ import { Pickup } from '../entities/pickup';
 import {
   Player,
   type AttackEvent,
+  type MagicCastEvent,
   type PlayerUpdateOutput,
   type SpecialEvent,
 } from '../entities/player';
@@ -42,6 +47,7 @@ import { BuildMenuController } from '../render/buildMenu';
 import { EndScreenController } from '../render/endScreen';
 import { renderLevelMap } from '../render/mapRenderer';
 import { PauseMenuController } from '../render/pauseMenu';
+import type { SettingsChange } from '../render/settingsPanel';
 import {
   TitleMenuController,
   type TitleLeaderboardState,
@@ -75,7 +81,20 @@ import {
   rollEnemyOrbDropCount,
 } from '../systems/economy';
 import { getArenaEnemyLevelRange, rollEnemyLevelForArena } from '../systems/scaling';
-import { getWeaponSpecialConfig } from '../systems/specials';
+import {
+  clampVolume,
+  loadGameSettings,
+  saveGameSettings,
+  type GameSettings,
+} from '../systems/settings';
+import {
+  ACID_MAGIC,
+  CRYO_MAGIC,
+  MAGMA_MAGIC,
+  VOLTAIC_MAGIC,
+  getElementalMagicConfig,
+  resolveActiveMagicElement,
+} from '../systems/magic';
 import { ELEMENT_CATALOG, PlayerBuild, type ComputedStats } from '../systems/stats';
 import { SnapshotInterpolator } from '../net/interpolation';
 import { CoopPeerTransport } from '../net/peerTransport';
@@ -91,6 +110,14 @@ import {
   type NetProjectileSnapshot,
 } from '../net/protocol';
 import { getCoopPlayerPalette } from '../render/playerSprite';
+import {
+  drawElementIcon,
+  drawGoopPortrait,
+  drawHeartIcon,
+  drawManaDropIcon,
+  drawOrbCoinIcon,
+  drawWeaponIcon,
+} from '../render/rpgIcons';
 import type { AuthModalController } from '../ui/authModal';
 import { readRoomCodeFromUrl, type CoopLobbyModalController } from '../ui/coopLobbyModal';
 import type { TouchAction, TouchControlsController } from '../ui/touchControls';
@@ -121,6 +148,7 @@ interface HitEnemyOptions {
   knockX: number;
   knockY: number;
   isHeavy?: boolean;
+  elementOverride?: ElementType;
 }
 
 export class Game {
@@ -142,6 +170,7 @@ export class Game {
   private readonly coopModal: CoopLobbyModalController | null;
   private readonly coopTransport = new CoopPeerTransport();
   private readonly interpolator = new SnapshotInterpolator();
+  private settings: GameSettings = loadGameSettings();
 
   private coopRole: CoopRole = 'solo';
   private coopRoomCode: string | null = null;
@@ -196,6 +225,9 @@ export class Game {
   private enemies: Enemy[] = [];
   private pickups: Pickup[] = [];
   private projectiles: Projectile[] = [];
+  private groundZones: GroundHazardZone[] = [];
+  private lightningBeams: LightningBeamEffect[] = [];
+  private flameStreams: FlameStreamEffect[] = [];
   private parriedProjectileIds = new Set<number>();
 
   private nextEntityId = 1;
@@ -287,6 +319,10 @@ export class Game {
     this.touchControls = touchControls ?? null;
     this.coopModal = coopModal ?? null;
     this.pendingUrlRoomCode = readRoomCodeFromUrl();
+    this.sound.setVolume(this.settings.volume);
+    this.touchControls?.setDisplayMode(this.settings.touchControlsMode);
+    this.titleMenu.setSettingsState(this.settings);
+    this.pauseMenu.setSettingsState(this.settings);
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       throw new Error('Could not initialize 2D canvas context');
@@ -359,6 +395,9 @@ export class Game {
       setVirtualMove: (x, y) => this.input.setVirtualMove(x, y),
       pressVirtualAction: (action: TouchAction) => {
         this.input.pressVirtualAction(action === 'swapWeapon' ? 'switchWeapon' : action);
+      },
+      setVirtualActionHeld: (action: TouchAction, held: boolean) => {
+        this.input.setVirtualActionHeld(action === 'swapWeapon' ? 'switchWeapon' : action, held);
       },
       onFirstGesture: () => this.sound.unlock(),
     });
@@ -876,6 +915,9 @@ export class Game {
     this.clientWaveTotal = waves.length;
     this.clientEnemyCache.clear();
     this.clientPlayerCache.clear();
+    this.groundZones = [];
+    this.lightningBeams = [];
+    this.flameStreams = [];
     this.particles.clear();
     this.player = new Player(this.level.playerSpawn.x, this.level.playerSpawn.y);
     this.waveBannerText = `ARENA ${safeArena} · ${this.level.name.toUpperCase()} (NV. ${range.min}–${range.max})`;
@@ -902,6 +944,13 @@ export class Game {
         else if (ev.sound === 'player_hurt') this.sound.playPlayerHurt();
         else if (ev.sound === 'level_clear') this.sound.playLevelClear();
         else if (ev.sound === 'checkpoint') this.sound.playCheckpoint();
+        else if (ev.sound === 'magic_acid') this.sound.playMagicAcid();
+        else if (ev.sound === 'magic_magma') this.sound.playMagicMagma();
+        else if (ev.sound === 'magic_cryo') this.sound.playMagicCryo();
+        else if (ev.sound === 'magic_voltaic') this.sound.playMagicVoltaic();
+        else if (ev.sound === 'hammer_hit') this.sound.playHammerHit();
+        else if (ev.sound === 'hammer_slam') this.sound.playHammerSlam();
+        else if (ev.sound === 'boomerang_throw') this.sound.playBoomerangThrow();
         else if (ev.sound === 'pickup' && ev.pickupKind) this.sound.playPickup(ev.pickupKind);
         break;
       case 'slash':
@@ -1074,6 +1123,9 @@ export class Game {
     );
     this.pickups = this.level.pickups.map((p) => new Pickup(p.kind, p.x, p.y));
     this.projectiles = [];
+    this.groundZones = [];
+    this.lightningBeams = [];
+    this.flameStreams = [];
     this.parriedProjectileIds.clear();
     this.particles.clear();
     this.upgradeKeyQueue = [];
@@ -1160,6 +1212,21 @@ export class Game {
     this.syncTouchControls();
   }
 
+  private getActiveMagicElement(
+    actor: Player = this.player,
+    actorBuild: PlayerBuild = this.build,
+  ): MagicElement {
+    const primary = actorBuild.getWeaponElement(actor.activeWeapon);
+    if (primary !== 'none') return primary;
+    for (const w of actorBuild.getUnlockedWeapons()) {
+      const el = actorBuild.getWeaponElement(w);
+      if (el !== 'none') {
+        return resolveActiveMagicElement(el, 'none');
+      }
+    }
+    return 'acid';
+  }
+
   private syncTouchControls(): void {
     if (!this.touchControls) return;
     const visible =
@@ -1167,6 +1234,7 @@ export class Game {
       !this.coopLocalPaused &&
       !(this.authModal?.isOpen() ?? false) &&
       !(this.coopModal?.isOpen() ?? false);
+    const magicEl = this.getActiveMagicElement();
     this.touchControls.syncHudState({
       visible,
       weapon: this.player.activeWeapon,
@@ -1175,6 +1243,11 @@ export class Game {
       specialCooldownSec: this.player.getSpecialCooldown(),
       dashReady: this.player.getDashCooldown() <= 0,
       canShoot: this.player.energy >= 22,
+      magicElement: magicEl,
+      magicReady: this.player.isMagicReady(magicEl),
+      magicCooldownSec: this.player.getMagicCooldown(),
+      weaponChargeRatio: this.player.getWeaponChargeRatio(),
+      unlockedWeaponCount: this.build.getUnlockedWeapons().length,
     });
   }
 
@@ -1226,6 +1299,12 @@ export class Game {
 
     if (this.input.isPressed('mute')) {
       this.sound.toggleMute();
+      const effectiveSettings: GameSettings = {
+        ...this.settings,
+        volume: this.sound.getVolume(),
+      };
+      this.titleMenu.setSettingsState(effectiveSettings);
+      this.pauseMenu.setSettingsState(effectiveSettings);
     }
 
     if (this.mode === 'title') {
@@ -1426,6 +1505,8 @@ export class Game {
         stats,
         this.camera.x,
         this.camera.y,
+        this.getActiveMagicElement(this.player, this.build),
+        this.build.getUnlockedWeapons(),
       );
       this.applySlotPlayerOutput(this.player, this.build, stats, playerOut, hostSlot ?? undefined);
     } else if (hostSlot) {
@@ -1451,7 +1532,16 @@ export class Game {
           continue;
         }
         slot.input.update();
-        const remoteOut = slot.player.update(dt, slot.input, this.level, slotStats, 0, 0);
+        const remoteOut = slot.player.update(
+          dt,
+          slot.input,
+          this.level,
+          slotStats,
+          0,
+          0,
+          this.getActiveMagicElement(slot.player, slot.build),
+          slot.build.getUnlockedWeapons(),
+        );
         slot.input.consumeQueued();
         this.applySlotPlayerOutput(slot.player, slot.build, slotStats, remoteOut, slot);
       }
@@ -1557,20 +1647,79 @@ export class Game {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const proj = this.projectiles[i];
       proj.life -= dt;
-      proj.vy += proj.gravity * dt;
-      proj.x += proj.vx * dt;
-      proj.y += proj.vy * dt;
 
-      if (Math.random() < 0.6) {
-        this.particles.trail(proj.x, proj.y, proj.color, proj.radius * 0.55);
+      if (proj.boomerang) {
+        const bm = proj.boomerang;
+        bm.spinAngle += dt * 18;
+
+        // Resolve owner center for return steering
+        let ownerX = this.player.centerX;
+        let ownerY = this.player.centerY;
+        if (bm.ownerId && this.coopRole === 'host') {
+          const ownerSlot = this.coopSlots.find((s) => s.id === bm.ownerId);
+          if (ownerSlot) {
+            ownerX = ownerSlot.player.centerX;
+            ownerY = ownerSlot.player.centerY;
+          }
+        }
+
+        if (!bm.returning) {
+          proj.x += proj.vx * dt;
+          proj.y += proj.vy * dt;
+          const traveled = Math.hypot(proj.x - bm.originX, proj.y - bm.originY);
+          const col = Math.floor(proj.x / ts);
+          const row = Math.floor(proj.y / ts);
+          const hitWall = isWallTile(getTileAt(this.level, col, row));
+          if (traveled >= bm.maxDist || hitWall) {
+            bm.returning = true;
+            proj.hitIds.clear();
+            if (hitWall) {
+              this.particles.burst(proj.x, proj.y, 6, proj.color, 30, 120);
+            }
+          }
+        } else {
+          const toX = ownerX - proj.x;
+          const toY = ownerY - proj.y;
+          const distToOwner = Math.hypot(toX, toY);
+          if (distToOwner <= 24) {
+            proj.life = 0;
+          } else {
+            const retSpeed = bm.speed * 1.15;
+            proj.vx = (toX / distToOwner) * retSpeed;
+            proj.vy = (toY / distToOwner) * retSpeed;
+            proj.x += proj.vx * dt;
+            proj.y += proj.vy * dt;
+          }
+        }
+
+        if (bm.sparkle) {
+          if (Math.random() < 0.85) {
+            const ox = (Math.random() - 0.5) * 14;
+            const oy = (Math.random() - 0.5) * 14;
+            const sparkColor = Math.random() < 0.45 ? '#ffffff' : Math.random() < 0.75 ? '#fef08a' : proj.color;
+            this.particles.trail(proj.x + ox, proj.y + oy, sparkColor, 2.4 + Math.random() * 2.2);
+          }
+        } else if (Math.random() < 0.45) {
+          this.particles.trail(proj.x, proj.y, proj.color, 2.8);
+        }
+      } else {
+        proj.vy += proj.gravity * dt;
+        proj.x += proj.vx * dt;
+        proj.y += proj.vy * dt;
+
+        if (Math.random() < 0.6) {
+          this.particles.trail(proj.x, proj.y, proj.color, proj.radius * 0.55);
+        }
       }
 
       let remove = proj.life <= 0;
-      const col = Math.floor(proj.x / ts);
-      const row = Math.floor(proj.y / ts);
-      if (isWallTile(getTileAt(this.level, col, row))) {
-        this.particles.burst(proj.x, proj.y, 7, proj.color, 30, 140, 2, 4, 0, 0.12, 0.25);
-        remove = true;
+      if (!proj.boomerang) {
+        const col = Math.floor(proj.x / ts);
+        const row = Math.floor(proj.y / ts);
+        if (isWallTile(getTileAt(this.level, col, row))) {
+          this.particles.burst(proj.x, proj.y, 7, proj.color, 30, 140, 2, 4, 0, 0.12, 0.25);
+          remove = true;
+        }
       }
 
       if (!remove && proj.fromPlayer) {
@@ -1621,6 +1770,7 @@ export class Game {
               knockX: kbDir.x * 190,
               knockY: kbDir.y * 190,
               isHeavy: isParry || isSlashWave,
+              elementOverride: proj.element,
             });
             if (proj.pierce <= 0) {
               remove = true;
@@ -1646,10 +1796,15 @@ export class Game {
       }
 
       if (remove) {
+        if (proj.spawnAcidPool) {
+          this.spawnAcidPool(proj.x, proj.y, stats);
+        }
         this.parriedProjectileIds.delete(proj.id);
         this.projectiles.splice(i, 1);
       }
     }
+
+    this.updateGroundZonesAndBeams(dt, stats);
 
     // Prune defeated enemies
     if (this.enemies.some((e) => e.dead)) {
@@ -1867,13 +2022,15 @@ export class Game {
     if (playerOut.switchedWeapon) {
       this.sound.playWeaponSwitch();
       this.broadcastNetEvent({ kind: 'sfx', sound: 'switch' });
-      const isWhip = playerOut.switchedWeapon === 'whip';
       const elem = actorBuild.getWeaponElement(playerOut.switchedWeapon);
-      const label = isWhip ? 'LÁTIGO GOOP' : 'HOJA GOOP';
-      const color = this.getElementAccent(elem) ?? (isWhip ? '#fde047' : '#38bdf8');
-      this.particles.addText(actor.centerX, actor.y - 14, label, color, 0.95);
+      const defaultColors: Record<MeleeWeapon, string> = {
+        blade: '#38bdf8',
+        whip: '#fde047',
+        hammer: '#fb923c',
+        boomerang: '#34d399',
+      };
+      const color = this.getElementAccent(elem) ?? defaultColors[playerOut.switchedWeapon];
       this.particles.burst(actor.centerX, actor.centerY, 8, color, 40, 140, 2, 4, 0, 0.14, 0.28);
-      this.broadcastNetEvent({ kind: 'text', x: actor.centerX, y: actor.y - 14, text: label, color, scale: 0.95 });
     }
 
     if (playerOut.dashed) {
@@ -1932,6 +2089,10 @@ export class Game {
 
     if (playerOut.special) {
       this.resolveSpecialEvent(playerOut.special, stats, actor, actorBuild);
+    }
+
+    if (playerOut.magic) {
+      this.resolveMagicCast(playerOut.magic, stats);
     }
 
     if (playerOut.shoot) {
@@ -2517,6 +2678,9 @@ export class Game {
     }
 
     const applyTitleResult = (res: ReturnType<TitleMenuController['handleKey']>): void => {
+      if (res.settingsChange) {
+        this.applySettingsChange(res.settingsChange);
+      }
       if (res.sound === 'confirm') {
         this.sound.playCheckpoint();
       } else if (res.sound === 'switch') {
@@ -2571,6 +2735,9 @@ export class Game {
     }
 
     const applyPauseResult = (res: ReturnType<PauseMenuController['handleKey']>): void => {
+      if (res.settingsChange) {
+        this.applySettingsChange(res.settingsChange);
+      }
       if (res.sound === 'confirm') {
         this.sound.playCheckpoint();
       } else if (res.sound === 'switch') {
@@ -2623,12 +2790,498 @@ export class Game {
     }
   }
 
+  private applySettingsChange(change: SettingsChange): void {
+    let changed = false;
+    if (change.volume !== undefined) {
+      const nextVol = clampVolume(change.volume);
+      if (nextVol !== this.settings.volume) {
+        this.settings = { ...this.settings, volume: nextVol };
+        changed = true;
+      }
+      this.sound.setVolume(nextVol);
+    }
+    if (change.touchControlsMode !== undefined) {
+      if (change.touchControlsMode !== this.settings.touchControlsMode) {
+        this.settings = { ...this.settings, touchControlsMode: change.touchControlsMode };
+        changed = true;
+      }
+      this.touchControls?.setDisplayMode(change.touchControlsMode);
+    }
+    if (changed) {
+      saveGameSettings(this.settings);
+    }
+    const effectiveSettings: GameSettings = {
+      ...this.settings,
+      volume: this.sound.getVolume(),
+    };
+    this.titleMenu.setSettingsState(effectiveSettings);
+    this.pauseMenu.setSettingsState(effectiveSettings);
+  }
+
+  private spawnAcidPool(x: number, y: number, stats: ComputedStats): void {
+    const tickDamage = Math.max(
+      1,
+      Math.round(ACID_MAGIC.poolTickDamage * stats.elementalDamageMult),
+    );
+    this.groundZones.push({
+      id: this.nextEntityId++,
+      kind: 'acid_pool',
+      x,
+      y,
+      radius: ACID_MAGIC.poolRadius,
+      life: ACID_MAGIC.poolDuration,
+      maxLife: ACID_MAGIC.poolDuration,
+      tickTimer: 0.05,
+      tickInterval: ACID_MAGIC.poolTickInterval,
+      damagePerTick: tickDamage,
+      ownerIsPlayer: true,
+      color: ACID_MAGIC.color,
+    });
+    this.particles.addRing({
+      x,
+      y,
+      maxRadius: ACID_MAGIC.poolRadius,
+      color: ACID_MAGIC.color,
+      life: 0.42,
+      maxLife: 0.42,
+    });
+    this.particles.burst(x, y, 14, ACID_MAGIC.color, 35, 160);
+    this.broadcastNetEvent({
+      kind: 'ring',
+      x,
+      y,
+      maxRadius: ACID_MAGIC.poolRadius,
+      color: ACID_MAGIC.color,
+      life: 0.42,
+    });
+  }
+
+  private updateGroundZonesAndBeams(dt: number, stats: ComputedStats): void {
+    for (let i = this.groundZones.length - 1; i >= 0; i--) {
+      const zone = this.groundZones[i];
+      zone.life -= dt;
+      if (zone.life <= 0) {
+        this.groundZones.splice(i, 1);
+        continue;
+      }
+
+      if (Math.random() < 0.35) {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.random() * (zone.radius * 0.82);
+        this.particles.trail(
+          zone.x + Math.cos(a) * r,
+          zone.y + Math.sin(a) * r,
+          zone.color,
+          3.2,
+        );
+      }
+
+      zone.tickTimer -= dt;
+      if (zone.tickTimer <= 0) {
+        zone.tickTimer += zone.tickInterval;
+        for (const enemy of this.enemies) {
+          if (enemy.dead) continue;
+          const dist = Math.hypot(enemy.centerX - zone.x, enemy.centerY - zone.y);
+          if (dist <= zone.radius + (enemy.w + enemy.h) * 0.24) {
+            enemy.applyElement('acid', stats.elementalDamageMult);
+            this.applyBonusDamage(enemy, zone.damagePerTick, zone.color, 0, 0);
+          }
+        }
+      }
+    }
+
+    for (let i = this.lightningBeams.length - 1; i >= 0; i--) {
+      this.lightningBeams[i].life -= dt;
+      if (this.lightningBeams[i].life <= 0) {
+        this.lightningBeams.splice(i, 1);
+      }
+    }
+
+    // Continuous Magma Flame Streams
+    for (let i = this.flameStreams.length - 1; i >= 0; i--) {
+      const stream = this.flameStreams[i];
+      stream.life -= dt;
+      if (stream.life <= 0 || (stream.followLocalPlayer && this.player.hp <= 0)) {
+        this.flameStreams.splice(i, 1);
+        continue;
+      }
+
+      if (stream.followLocalPlayer) {
+        stream.x = this.player.centerX;
+        stream.y = this.player.centerY;
+        stream.angle = this.player.aimAngle;
+      }
+
+      // Continuous roaring flame particles along the cone
+      for (let p = 0; p < 2; p++) {
+        const dist = 20 + Math.random() * (stream.range - 20);
+        const spread = (Math.random() * 2 - 1) * stream.halfArc * 0.92;
+        const a = stream.angle + spread;
+        const px = stream.x + Math.cos(a) * dist;
+        const py = stream.y + Math.sin(a) * dist;
+        const emberColor = dist < stream.range * 0.4 ? '#fef08a' : dist < stream.range * 0.75 ? '#fb923c' : '#ef4444';
+        this.particles.trail(px, py, emberColor, 3.2 + Math.random() * 3.5);
+      }
+
+      stream.tickTimer -= dt;
+      if (stream.tickTimer <= 0) {
+        stream.tickTimer += stream.tickInterval;
+        const dirX = Math.cos(stream.angle);
+        const dirY = Math.sin(stream.angle);
+        for (const enemy of this.enemies) {
+          if (enemy.dead) continue;
+          const radius = (enemy.w + enemy.h) * 0.28;
+          if (
+            circleIntersectsArc(
+              enemy.centerX,
+              enemy.centerY,
+              radius,
+              stream.x,
+              stream.y,
+              stream.range,
+              stream.angle,
+              stream.halfArc,
+            )
+          ) {
+            this.hitEnemy(enemy, stats, {
+              baseDamage: stream.damagePerTick,
+              kind: 'ranged',
+              knockX: dirX * stream.knockback,
+              knockY: dirY * stream.knockback,
+              isHeavy: false,
+              elementOverride: 'magma',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  private resolveMagicCast(ev: MagicCastEvent, stats: ComputedStats): void {
+    const dirX = Math.cos(ev.angle);
+    const dirY = Math.sin(ev.angle);
+
+    if (ev.element === 'acid') {
+      this.sound.playMagicAcid();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_acid' });
+      this.particles.addText(ev.originX, ev.originY - 22, '¡ORBE TÓXICO!', ACID_MAGIC.color, 1.08);
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 22,
+        text: '¡ORBE TÓXICO!',
+        color: ACID_MAGIC.color,
+        scale: 1.08,
+      });
+      this.projectiles.push({
+        id: this.nextEntityId++,
+        x: ev.originX + dirX * 18,
+        y: ev.originY + dirY * 18,
+        vx: dirX * ACID_MAGIC.speed,
+        vy: dirY * ACID_MAGIC.speed,
+        radius: ACID_MAGIC.radius,
+        damage: Math.max(1, Math.round(ACID_MAGIC.impactDamage * stats.elementalDamageMult)),
+        fromPlayer: true,
+        life: ACID_MAGIC.life,
+        maxLife: ACID_MAGIC.life,
+        color: ACID_MAGIC.color,
+        gravity: 0,
+        pierce: 0,
+        element: 'acid',
+        hitIds: new Set(),
+        shape: 'acid_glob',
+        spawnAcidPool: true,
+      });
+      this.particles.burst(ev.originX + dirX * 14, ev.originY + dirY * 14, 10, ACID_MAGIC.color, 40, 150);
+      return;
+    }
+
+    if (ev.element === 'magma') {
+      this.sound.playMagicMagma();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_magma' });
+      this.camera.shake(4.5, 0.22);
+      this.particles.addText(ev.originX, ev.originY - 22, '¡LLAMARADA!', MAGMA_MAGIC.color, 1.12);
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 22,
+        text: '¡LLAMARADA!',
+        color: MAGMA_MAGIC.color,
+        scale: 1.12,
+      });
+
+      const tickDmg = Math.max(1, Math.round(MAGMA_MAGIC.tickDamage * stats.elementalDamageMult));
+      const isLocalOrigin =
+        Math.hypot(ev.originX - this.player.centerX, ev.originY - this.player.centerY) < 4;
+      this.flameStreams.push({
+        id: this.nextEntityId++,
+        x: ev.originX,
+        y: ev.originY,
+        angle: ev.angle,
+        range: MAGMA_MAGIC.range,
+        halfArc: MAGMA_MAGIC.halfArc,
+        life: MAGMA_MAGIC.duration,
+        maxLife: MAGMA_MAGIC.duration,
+        tickTimer: 0.02,
+        tickInterval: MAGMA_MAGIC.tickInterval,
+        damagePerTick: tickDmg,
+        knockback: MAGMA_MAGIC.knockback,
+        followLocalPlayer: isLocalOrigin,
+      });
+      return;
+    }
+
+    if (ev.element === 'cryo') {
+      this.sound.playMagicCryo();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_cryo' });
+      this.particles.addText(ev.originX, ev.originY - 22, '¡ABANICO CRIO!', CRYO_MAGIC.color, 1.1);
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 22,
+        text: '¡ABANICO CRIO!',
+        color: CRYO_MAGIC.color,
+        scale: 1.1,
+      });
+      const half = Math.floor(CRYO_MAGIC.shardCount / 2);
+      const dmg = Math.max(1, Math.round(CRYO_MAGIC.baseDamage * stats.elementalDamageMult));
+      for (let i = -half; i <= half; i++) {
+        const a = ev.angle + i * CRYO_MAGIC.spreadStepRad;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          x: ev.originX + ca * 18,
+          y: ev.originY + sa * 18,
+          vx: ca * CRYO_MAGIC.speed,
+          vy: sa * CRYO_MAGIC.speed,
+          radius: CRYO_MAGIC.radius,
+          damage: dmg,
+          fromPlayer: true,
+          life: CRYO_MAGIC.life,
+          maxLife: CRYO_MAGIC.life,
+          color: CRYO_MAGIC.color,
+          gravity: 0,
+          pierce: CRYO_MAGIC.pierce,
+          element: 'cryo',
+          hitIds: new Set(),
+          shape: 'cryo_shard',
+          angle: a,
+        });
+      }
+      this.particles.burst(ev.originX + dirX * 14, ev.originY + dirY * 14, 12, '#bae6fd', 40, 170);
+      return;
+    }
+
+    // Voltaic: short-duration electrifying lightning beam
+    this.sound.playMagicVoltaic();
+    this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_voltaic' });
+    this.camera.shake(7, 0.16);
+    this.particles.addText(ev.originX, ev.originY - 22, '¡RELÁMPAGO!', VOLTAIC_MAGIC.color, 1.15);
+    this.broadcastNetEvent({
+      kind: 'text',
+      x: ev.originX,
+      y: ev.originY - 22,
+      text: '¡RELÁMPAGO!',
+      color: VOLTAIC_MAGIC.color,
+      scale: 1.15,
+    });
+
+    const ts = this.level.tileSize;
+    let endX = ev.originX + dirX * VOLTAIC_MAGIC.range;
+    let endY = ev.originY + dirY * VOLTAIC_MAGIC.range;
+    const steps = 18;
+    for (let s = 1; s <= steps; s++) {
+      const dist = (VOLTAIC_MAGIC.range * s) / steps;
+      const sx = ev.originX + dirX * dist;
+      const sy = ev.originY + dirY * dist;
+      if (isWallTile(getTileAt(this.level, Math.floor(sx / ts), Math.floor(sy / ts)))) {
+        endX = sx;
+        endY = sy;
+        break;
+      }
+    }
+
+    this.lightningBeams.push({
+      x1: ev.originX + dirX * 12,
+      y1: ev.originY + dirY * 12,
+      x2: endX,
+      y2: endY,
+      color: VOLTAIC_MAGIC.color,
+      life: VOLTAIC_MAGIC.duration,
+      maxLife: VOLTAIC_MAGIC.duration,
+      width: VOLTAIC_MAGIC.beamWidth,
+    });
+    this.broadcastNetEvent({
+      kind: 'lightning',
+      x1: ev.originX + dirX * 12,
+      y1: ev.originY + dirY * 12,
+      x2: endX,
+      y2: endY,
+      color: VOLTAIC_MAGIC.color,
+    });
+
+    const dmg = Math.max(1, Math.round(VOLTAIC_MAGIC.baseDamage * stats.elementalDamageMult));
+    const hitRadiusBonus = VOLTAIC_MAGIC.beamWidth * 0.45;
+    for (const enemy of this.enemies) {
+      if (enemy.dead) continue;
+      const radius = (enemy.w + enemy.h) * 0.28 + hitRadiusBonus;
+      if (
+        segmentIntersectsCircle(
+          ev.originX,
+          ev.originY,
+          endX,
+          endY,
+          enemy.centerX,
+          enemy.centerY,
+          radius,
+        )
+      ) {
+        enemy.chillTimer = Math.max(enemy.chillTimer, 0.75);
+        this.hitEnemy(enemy, stats, {
+          baseDamage: dmg,
+          kind: 'ranged',
+          knockX: dirX * VOLTAIC_MAGIC.knockback,
+          knockY: dirY * VOLTAIC_MAGIC.knockback,
+          isHeavy: true,
+          elementOverride: 'voltaic',
+        });
+      }
+    }
+    this.particles.burst(endX, endY, 12, '#e9d5ff', 40, 180);
+  }
+
   private resolveSpecialEvent(
     ev: SpecialEvent,
     stats: ComputedStats,
     actor: Player = this.player,
     actorBuild: PlayerBuild = this.build,
   ): void {
+    if (ev.kind === 'hammer_slam') {
+      this.sound.playHammerSlam();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'hammer_slam' });
+      this.camera.shake(11, 0.28);
+      const elem = actorBuild.getWeaponElement('hammer');
+      const slamColor = this.getElementAccent(elem) ?? '#fb923c';
+
+      this.particles.addRing({
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: ev.radius,
+        color: slamColor,
+        life: 0.45,
+        maxLife: 0.45,
+      });
+      this.particles.addRing({
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: ev.radius * 0.62,
+        color: '#fde047',
+        life: 0.34,
+        maxLife: 0.34,
+      });
+      this.particles.burst(ev.originX, ev.originY, 24, slamColor, 70, 260);
+      this.particles.addText(ev.originX, ev.originY - 24, '¡IMPACTO SÍSMICO!', slamColor, 1.2);
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: ev.radius,
+        color: slamColor,
+        life: 0.45,
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 24,
+        text: '¡IMPACTO SÍSMICO!',
+        color: slamColor,
+        scale: 1.2,
+      });
+
+      let hitAny = false;
+      for (const enemy of this.enemies) {
+        if (enemy.dead) continue;
+        const dx = enemy.centerX - ev.originX;
+        const dy = enemy.centerY - ev.originY;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= ev.radius + (enemy.w + enemy.h) * 0.25) {
+          hitAny = true;
+          const push = normalize(dx, dy);
+          enemy.applyStagger(ev.staggerDuration);
+          this.particles.addText(enemy.centerX, enemy.y - 26, '¡ATURDIDO!', '#fde047', 0.95);
+          this.hitEnemy(enemy, stats, {
+            baseDamage: ev.baseDamage,
+            kind: 'melee',
+            weapon: 'hammer',
+            isComboFinisher: true,
+            knockX: push.x * ev.knockback,
+            knockY: push.y * ev.knockback,
+            isHeavy: true,
+            elementOverride: elem,
+          });
+        }
+      }
+      if (hitAny) {
+        this.hitstopTimer = 0.06;
+      }
+      return;
+    }
+
+    if (ev.kind === 'boomerang_cone') {
+      this.sound.playBoomerangThrow();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'boomerang_throw' });
+      const elem = actorBuild.getWeaponElement('boomerang');
+      const bmColor = this.getElementAccent(elem) ?? '#34d399';
+      const ownerSlot = this.coopSlots.find((s) => s.player === actor);
+
+      this.particles.burst(ev.originX, ev.originY, 14, '#fef08a', 50, 180);
+      this.particles.addText(ev.originX, ev.originY - 22, '¡TRÍO BRILLANTE!', '#fef08a', 1.12);
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 22,
+        text: '¡TRÍO BRILLANTE!',
+        color: '#fef08a',
+        scale: 1.12,
+      });
+
+      for (const a of ev.angles) {
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          x: ev.originX + ca * 18,
+          y: ev.originY + sa * 18,
+          vx: ca * ev.speed,
+          vy: sa * ev.speed,
+          radius: ev.radius,
+          damage: ev.baseDamage,
+          fromPlayer: true,
+          life: 2.2,
+          maxLife: 2.2,
+          color: bmColor,
+          gravity: 0,
+          pierce: 99,
+          element: elem,
+          hitIds: new Set(),
+          shape: 'boomerang',
+          angle: a,
+          boomerang: {
+            returning: false,
+            originX: ev.originX,
+            originY: ev.originY,
+            maxDist: ev.maxDist,
+            speed: ev.speed,
+            spinAngle: a,
+            sparkle: true,
+            ownerId: ownerSlot?.id,
+          },
+        });
+      }
+      return;
+    }
+
     if (ev.kind === 'blade_fan') {
       this.sound.playSlash(3);
       this.broadcastNetEvent({ kind: 'sfx', sound: 'slash' });
@@ -2927,6 +3580,117 @@ export class Game {
     const elem = actorBuild.getWeaponElement(atk.weapon);
     const elemColor = this.getElementAccent(elem);
 
+    if (atk.kind === 'boomerang') {
+      this.sound.playBoomerangThrow();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'boomerang_throw' });
+      const bmColor = elemColor ?? '#34d399';
+      const speed = atk.boomerangSpeed ?? 490;
+      const maxDist = atk.boomerangMaxDist ?? 250;
+      const radius = atk.boomerangRadius ?? 13;
+      const ca = Math.cos(atk.angle);
+      const sa = Math.sin(atk.angle);
+      const ownerSlot = this.coopSlots.find((s) => s.player === actor);
+
+      this.projectiles.push({
+        id: this.nextEntityId++,
+        x: atk.originX + ca * 16,
+        y: atk.originY + sa * 16,
+        vx: ca * speed,
+        vy: sa * speed,
+        radius,
+        damage: atk.baseDamage,
+        fromPlayer: true,
+        life: 2.0,
+        maxLife: 2.0,
+        color: bmColor,
+        gravity: 0,
+        pierce: 99,
+        element: elem,
+        hitIds: new Set(),
+        shape: 'boomerang',
+        angle: atk.angle,
+        boomerang: {
+          returning: false,
+          originX: atk.originX,
+          originY: atk.originY,
+          maxDist,
+          speed,
+          spinAngle: atk.angle,
+          sparkle: false,
+          ownerId: ownerSlot?.id,
+        },
+      });
+      this.particles.burst(atk.originX + ca * 12, atk.originY + sa * 12, 6, bmColor, 30, 120);
+      return;
+    }
+
+    if (atk.kind === 'hammer') {
+      this.sound.playHammerHit();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'hammer_hit' });
+      const halfArc = atk.halfArc ?? 1.25;
+      const slamColor = elemColor ?? '#fb923c';
+      this.particles.addSlash({
+        x: atk.originX,
+        y: atk.originY,
+        radius: atk.range,
+        angle: atk.angle,
+        arc: halfArc * 2,
+        comboStep: 3,
+        color: slamColor,
+        life: 0.2,
+        maxLife: 0.2,
+      });
+      this.broadcastNetEvent({
+        kind: 'slash',
+        x: atk.originX,
+        y: atk.originY,
+        radius: atk.range,
+        angle: atk.angle,
+        arc: halfArc * 2,
+        comboStep: 3,
+        color: slamColor,
+      });
+
+      const dirX = Math.cos(atk.angle);
+      const dirY = Math.sin(atk.angle);
+      let hitAny = false;
+      for (const enemy of this.enemies) {
+        if (enemy.dead) continue;
+        const radius = (enemy.w + enemy.h) * 0.28;
+        if (
+          circleIntersectsArc(
+            enemy.centerX,
+            enemy.centerY,
+            radius,
+            atk.originX,
+            atk.originY,
+            atk.range,
+            atk.angle,
+            halfArc,
+          )
+        ) {
+          hitAny = true;
+          this.hitEnemy(enemy, stats, {
+            baseDamage: atk.baseDamage,
+            kind: 'melee',
+            weapon: 'hammer',
+            isComboFinisher: true,
+            knockX: dirX * atk.knockback,
+            knockY: dirY * atk.knockback,
+            isHeavy: true,
+            elementOverride: elem,
+          });
+        }
+      }
+      this.deflectProjectiles(atk, stats);
+      if (hitAny) {
+        actor.gainEnergy(16);
+        this.hitstopTimer = 0.055;
+        this.camera.shake(7, 0.16);
+      }
+      return;
+    }
+
     if (atk.kind === 'whip') {
       this.sound.playWhip();
       this.broadcastNetEvent({ kind: 'sfx', sound: 'whip' });
@@ -3142,7 +3906,11 @@ export class Game {
     this.comboCount += 1;
     this.comboTimer = 2.6;
 
-    const hitColor = this.getElementAccent(roll.element) ?? (isHeavy ? '#f97316' : '#fef08a');
+    const appliedElement: ElementType =
+      opts.elementOverride && opts.elementOverride !== 'none'
+        ? opts.elementOverride
+        : roll.element;
+    const hitColor = this.getElementAccent(appliedElement) ?? (isHeavy ? '#f97316' : '#fef08a');
     this.particles.burst(
       enemy.centerX,
       enemy.centerY,
@@ -3170,8 +3938,8 @@ export class Game {
     }
 
     // Elemental application & reactions
-    if (roll.element !== 'none') {
-      const elemRes = enemy.applyElement(roll.element, stats.elementalDamageMult);
+    if (appliedElement !== 'none') {
+      const elemRes = enemy.applyElement(appliedElement, stats.elementalDamageMult);
       if (elemRes.reaction === 'vapor') {
         const vaporDmg = Math.max(1, Math.round(VAPOR_BASE_DAMAGE * stats.elementalDamageMult));
         this.particles.addRing({
@@ -3190,7 +3958,7 @@ export class Game {
       }
 
       // Magma crit detonation
-      if (roll.isCrit && roll.element === 'magma' && enemy.consumeBurn()) {
+      if (roll.isCrit && appliedElement === 'magma' && enemy.consumeBurn()) {
         const detDmg = Math.max(1, Math.round(DETONATION_BASE_DAMAGE * stats.elementalDamageMult));
         this.particles.addRing({
           x: enemy.centerX,
@@ -3211,7 +3979,7 @@ export class Game {
       }
 
       // Voltaic chain lightning
-      if (roll.element === 'voltaic') {
+      if (appliedElement === 'voltaic') {
         let nearest: Enemy | null = null;
         let nearestDist = 175;
         for (const other of this.enemies) {
@@ -3365,6 +4133,47 @@ export class Game {
       this.arenaCleared,
     );
 
+    // Elemental ground hazard zones (e.g. Acid Poison Pools)
+    for (const zone of this.groundZones) {
+      const lifeRatio = Math.max(0, Math.min(1, zone.life / Math.max(0.01, zone.maxLife)));
+      const fade = Math.min(1, lifeRatio * 4);
+      const pulse = 0.94 + Math.sin(this.worldTime * 7 + zone.id) * 0.06;
+      ctx.save();
+      ctx.globalAlpha = 0.34 * fade;
+      ctx.fillStyle = '#15803d';
+      ctx.beginPath();
+      ctx.arc(zone.x, zone.y, zone.radius * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.48 * fade;
+      ctx.fillStyle = zone.color;
+      ctx.beginPath();
+      ctx.arc(zone.x, zone.y, zone.radius * 0.72 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.72 * fade;
+      ctx.strokeStyle = '#bbf7d0';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(zone.x, zone.y, zone.radius * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Animated toxic bubbles inside pool
+      for (let b = 0; b < 4; b++) {
+        const phase = (this.worldTime * 2.2 + zone.id * 0.7 + b * 1.57) % 1;
+        const ba = b * 1.57 + zone.id;
+        const br = zone.radius * (0.25 + (b % 2) * 0.32);
+        const bx = zone.x + Math.cos(ba) * br;
+        const by = zone.y + Math.sin(ba) * br - phase * 6;
+        ctx.globalAlpha = (1 - phase) * 0.75 * fade;
+        ctx.fillStyle = '#dcfce7';
+        ctx.beginPath();
+        ctx.arc(bx, by, 2 + (1 - phase) * 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // Y-sorted pass for pickups, enemies, and player(s)
     const drawables: Array<{ sortY: number; draw: () => void }> = [];
     const clientSnap = this.coopRole === 'client' ? this.interpolator.sample() : null;
@@ -3498,6 +4307,90 @@ export class Game {
         ctx.beginPath();
         ctx.arc(0, 0, proj.radius * 0.9, -halfArc * 0.88, halfArc * 0.88);
         ctx.stroke();
+      } else if (proj.shape === 'cryo_shard') {
+        const angle = proj.angle ?? Math.atan2(proj.vy, proj.vx);
+        ctx.translate(proj.x, proj.y);
+        ctx.rotate(angle);
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(proj.radius * 1.45, 0);
+        ctx.lineTo(-proj.radius * 0.35, -proj.radius * 0.65);
+        ctx.lineTo(-proj.radius * 1.15, 0);
+        ctx.lineTo(-proj.radius * 0.35, proj.radius * 0.65);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath();
+        ctx.moveTo(proj.radius * 0.95, 0);
+        ctx.lineTo(-proj.radius * 0.25, -proj.radius * 0.3);
+        ctx.lineTo(-proj.radius * 0.55, 0);
+        ctx.lineTo(-proj.radius * 0.25, proj.radius * 0.3);
+        ctx.closePath();
+        ctx.fill();
+      } else if (proj.shape === 'boomerang') {
+        const bm = (proj as Projectile).boomerang;
+        const spin = bm ? bm.spinAngle : this.worldTime * 18 + proj.id;
+        const hasSparkle = Boolean(bm?.sparkle);
+        ctx.translate(proj.x, proj.y);
+        ctx.rotate(spin);
+
+        // Curved spinning V-boomerang
+        const r = proj.radius;
+        ctx.shadowColor = hasSparkle ? '#fde047' : proj.color;
+        ctx.shadowBlur = hasSparkle ? 14 : 9;
+        ctx.strokeStyle = '#090d16';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.82, -r * 0.48);
+        ctx.quadraticCurveTo(r * 0.25, -r * 0.15, r * 0.85, -r * 0.05);
+        ctx.quadraticCurveTo(r * 0.25, r * 0.15, -r * 0.62, r * 0.72);
+        ctx.stroke();
+
+        ctx.strokeStyle = proj.color;
+        ctx.lineWidth = 3.6;
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = hasSparkle ? '#fefce8' : '#e2e8f0';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Shimmering sparkles ("brillitos") on charged 3-boomerang cone
+        if (hasSparkle) {
+          for (let s = 0; s < 3; s++) {
+            const sa = this.worldTime * 10 + s * 2.1 + proj.id;
+            const sx = Math.cos(sa) * (r * 0.95);
+            const sy = Math.sin(sa) * (r * 0.95);
+            const sp = 2.6 + Math.sin(this.worldTime * 22 + s * 1.9) * 1.4;
+            ctx.fillStyle = s % 2 === 0 ? '#ffffff' : '#fde047';
+            ctx.beginPath();
+            ctx.moveTo(sx, sy - sp);
+            ctx.lineTo(sx + sp * 0.35, sy - sp * 0.35);
+            ctx.lineTo(sx + sp, sy);
+            ctx.lineTo(sx + sp * 0.35, sy + sp * 0.35);
+            ctx.lineTo(sx, sy + sp);
+            ctx.lineTo(sx - sp * 0.35, sy + sp * 0.35);
+            ctx.lineTo(sx - sp, sy);
+            ctx.lineTo(sx - sp * 0.35, sy - sp * 0.35);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+      } else if (proj.shape === 'acid_glob') {
+        ctx.fillStyle = '#22c55e';
+        ctx.shadowColor = '#4ade80';
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(proj.x, proj.y, proj.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#bbf7d0';
+        ctx.beginPath();
+        ctx.arc(proj.x - 2.2, proj.y - 2.2, proj.radius * 0.42, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.fillStyle = proj.color;
         ctx.shadowColor = proj.color;
@@ -3510,6 +4403,120 @@ export class Game {
         ctx.arc(proj.x - 1.5, proj.y - 1.5, proj.radius * 0.4, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
+    }
+
+    // Continuous Magma Flame Streams (layered roaring fire plume)
+    for (const stream of this.flameStreams) {
+      const lifeRatio = Math.max(0, Math.min(1, stream.life / Math.max(0.01, stream.maxLife)));
+      const rampIn = Math.min(1, (stream.maxLife - stream.life) / 0.12);
+      const rampOut = Math.min(1, lifeRatio * 4);
+      const envelope = rampIn * rampOut;
+      const reach = stream.range * (0.35 + 0.65 * rampIn);
+      const t = this.worldTime * 18 + stream.id * 1.7;
+
+      ctx.save();
+      ctx.translate(stream.x, stream.y);
+      ctx.rotate(stream.angle);
+
+      const drawFlameLayer = (
+        lenScale: number,
+        widthScale: number,
+        color: string,
+        alpha: number,
+        phaseOffset: number,
+      ): void => {
+        const len = reach * lenScale;
+        const halfSpread = Math.tan(stream.halfArc) * len * widthScale;
+        const startX = 14;
+        const midX = startX + (len - startX) * 0.55;
+        const wave1 = Math.sin(t + phaseOffset) * 8 * widthScale;
+        const wave2 = Math.cos(t * 1.3 + phaseOffset) * 10 * widthScale;
+
+        ctx.globalAlpha = alpha * envelope;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(startX, -4 * widthScale);
+        ctx.quadraticCurveTo(midX, -halfSpread * 0.68 + wave1, len, -halfSpread * 0.42 + wave2);
+        ctx.quadraticCurveTo(len + 14 * lenScale, wave1 * 0.5, len, halfSpread * 0.42 - wave2);
+        ctx.quadraticCurveTo(midX, halfSpread * 0.68 - wave1, startX, 4 * widthScale);
+        ctx.closePath();
+        ctx.fill();
+      };
+
+      // Outer crimson-orange plume, mid bright amber flame, inner white-yellow jet
+      ctx.shadowColor = '#f97316';
+      ctx.shadowBlur = 16;
+      drawFlameLayer(1.0, 1.0, '#ea580c', 0.52, 0);
+      drawFlameLayer(0.86, 0.78, '#fb923c', 0.72, 1.8);
+      ctx.shadowBlur = 8;
+      drawFlameLayer(0.64, 0.52, '#fde047', 0.85, 3.4);
+      ctx.shadowBlur = 0;
+      drawFlameLayer(0.38, 0.28, '#fffbeb', 0.92, 5.1);
+
+      // Flickering flame tongues near the tip
+      for (let f = 0; f < 5; f++) {
+        const progress = ((this.worldTime * 3.8 + f * 0.2 + stream.id * 0.3) % 1);
+        const fx = 22 + progress * (reach - 18);
+        const maxY = Math.tan(stream.halfArc) * fx * 0.75;
+        const fy = Math.sin(f * 2.4 + t * 0.7) * maxY;
+        const fr = (1 - progress * 0.55) * 9.5;
+        ctx.globalAlpha = (1 - progress * 0.7) * 0.75 * envelope;
+        ctx.fillStyle = progress < 0.45 ? '#fde047' : '#f97316';
+        ctx.beginPath();
+        ctx.arc(fx, fy, fr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Short-duration Voltaic Lightning Beams
+    for (const beam of this.lightningBeams) {
+      const ratio = Math.max(0, Math.min(1, beam.life / Math.max(0.01, beam.maxLife)));
+      const dx = beam.x2 - beam.x1;
+      const dy = beam.y2 - beam.y1;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const nx = -dy / len;
+      const ny = dx / len;
+      const segments = 9;
+
+      const pts: Array<{ x: number; y: number }> = [];
+      for (let s = 0; s <= segments; s++) {
+        const t = s / segments;
+        const jitter =
+          s === 0 || s === segments
+            ? 0
+            : Math.sin(this.worldTime * 90 + s * 4.7) * (beam.width * 0.36);
+        pts.push({
+          x: beam.x1 + dx * t + nx * jitter,
+          y: beam.y1 + dy * t + ny * jitter,
+        });
+      }
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.globalAlpha = Math.min(1, ratio * 1.4);
+      ctx.strokeStyle = beam.color;
+      ctx.shadowColor = beam.color;
+      ctx.shadowBlur = 18;
+      ctx.lineWidth = Math.max(4, beam.width * 0.42 * ratio);
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let s = 1; s < pts.length; s++) {
+        ctx.lineTo(pts[s].x, pts[s].y);
+      }
+      ctx.stroke();
+
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1.8, 4 * ratio);
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let s = 1; s < pts.length; s++) {
+        ctx.lineTo(pts[s].x, pts[s].y);
+      }
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -3644,9 +4651,13 @@ export class Game {
         this.worldTime,
         this.userStatus,
         this.leaderboardState,
+        { ...this.settings, volume: this.sound.getVolume() },
       );
     } else if (this.mode === 'paused' || this.coopLocalPaused) {
-      this.pauseMenu.render(ctx, this.width, this.height, this.worldTime);
+      this.pauseMenu.render(ctx, this.width, this.height, this.worldTime, {
+        ...this.settings,
+        volume: this.sound.getVolume(),
+      });
     } else if (this.mode === 'level_clear') {
       this.renderCenterBanner(
         ctx,
@@ -3672,170 +4683,177 @@ export class Game {
   }
 
   private renderHUD(ctx: CanvasRenderingContext2D): void {
-    // Top-left card: HP, Energy, Orbs, Weapon pills, Relic/Altar badge
+    // Simplified, borderless top-left RPG HUD (no enclosing card box, icon-only weapons & magic)
+    const hpRatio = this.player.maxHp > 0 ? Math.max(0, Math.min(1, this.player.hp / this.player.maxHp)) : 0;
+    const activeWeaponElement = this.build.getWeaponElement(this.player.activeWeapon);
+    const activeMagicEl = this.getActiveMagicElement();
+    const magicCfg = getElementalMagicConfig(activeMagicEl);
+
     ctx.save();
-    ctx.fillStyle = 'rgba(10, 14, 26, 0.76)';
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(14, 14, 290, 146, 10);
-    ctx.fill();
-    ctx.stroke();
 
-    // Numeric HP bar
-    const hpRatio = this.player.maxHp > 0 ? this.player.hp / this.player.maxHp : 0;
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.roundRect(24, 24, 178, 18, 6);
-    ctx.fill();
-    const hpGrad = ctx.createLinearGradient(24, 0, 202, 0);
-    hpGrad.addColorStop(0, '#e11d48');
-    hpGrad.addColorStop(1, '#fb7185');
-    ctx.fillStyle = hpGrad;
-    ctx.beginPath();
-    ctx.roundRect(24, 24, Math.max(0, 178 * hpRatio), 18, 6);
-    ctx.fill();
-    ctx.fillStyle = '#fff1f2';
-    ctx.font = '800 11px ui-sans-serif, system-ui, sans-serif';
-    ctx.textAlign = 'center';
+    // Framed Goop Portrait medallion + ARENA ribbon
+    drawGoopPortrait(ctx, 44, 44, 24, {
+      activeElement: activeWeaponElement !== 'none' ? activeWeaponElement : activeMagicEl,
+      hpRatio,
+      arenaNumber: this.arenaNumber,
+      animTime: this.worldTime,
+    });
+
+    // Segmented Hearts row (6 glossy hearts) + crisp outlined HP number
+    const heartCount = 6;
+    const scaledHearts = hpRatio * heartCount;
+    for (let i = 0; i < heartCount; i++) {
+      const fillState: 'full' | 'half' | 'empty' =
+        scaledHearts >= i + 0.75 ? 'full' : scaledHearts >= i + 0.25 ? 'half' : 'empty';
+      drawHeartIcon(ctx, 84 + i * 19, 26, 15, fillState);
+    }
+
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`HP ${Math.round(this.player.hp)}/${this.player.maxHp}`, 113, 33.5);
+    ctx.font = '800 11px ui-sans-serif, system-ui, sans-serif';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(9, 13, 24, 0.9)';
+    const hpLabel = `${Math.round(this.player.hp)}/${this.player.maxHp}`;
+    ctx.strokeText(hpLabel, 198, 26.5);
+    ctx.fillStyle = '#ffe4e6';
+    ctx.fillText(hpLabel, 198, 26.5);
 
-    // Orbs badge
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
-    ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+    // Goop/Energy bar with Mana Drop icon + Orbs counter (borderless)
+    const energyRatio = this.player.maxEnergy > 0 ? this.player.energy / this.player.maxEnergy : 0;
+    drawManaDropIcon(ctx, 83, 50, 15);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.roundRect(210, 24, 84, 18, 6);
+    ctx.roundRect(94, 43, 136, 14, 7);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#fde68a';
-    ctx.font = '800 10.5px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(`✦ ${this.build.orbs} ORB`, 252, 33.5);
-
-    // Energy bar
-    const energyRatio = this.player.maxEnergy > 0 ? this.player.energy / this.player.maxEnergy : 0;
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.roundRect(24, 48, 270, 14, 6);
-    ctx.fill();
-    const eGrad = ctx.createLinearGradient(24, 0, 294, 0);
+    const eGrad = ctx.createLinearGradient(94, 0, 230, 0);
     eGrad.addColorStop(0, '#0284c7');
     eGrad.addColorStop(1, '#38bdf8');
     ctx.fillStyle = eGrad;
     ctx.beginPath();
-    ctx.roundRect(24, 48, Math.max(0, 270 * energyRatio), 14, 6);
+    ctx.roundRect(95, 44, Math.max(0, 134 * energyRatio), 12, 6);
     ctx.fill();
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '700 9.5px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(`ENERGÍA ${Math.round(this.player.energy)}/${this.player.maxEnergy} (K / Clic der)`, 32, 55.5);
-
-    // Weapon pills tinted by equipped elemental infusion
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const bladeActive = this.player.activeWeapon === 'blade';
-    const whipActive = this.player.activeWeapon === 'whip';
-    const bladeColor = this.getElementAccent(this.build.bladeElement) ?? '#38bdf8';
-    const whipColor = this.getElementAccent(this.build.whipElement) ?? '#facc15';
+    ctx.fillStyle = '#f0f9ff';
+    ctx.font = '800 9.5px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillText(`${Math.round(this.player.energy)}/${this.player.maxEnergy}`, 162, 50.5);
 
-    // [1] HOJA
-    ctx.fillStyle = bladeActive ? 'rgba(30, 41, 59, 0.96)' : 'rgba(15, 23, 42, 0.72)';
-    ctx.strokeStyle = bladeActive ? bladeColor : 'rgba(100, 116, 139, 0.45)';
-    ctx.lineWidth = bladeActive ? 2 : 1;
-    ctx.beginPath();
-    ctx.roundRect(24, 70, 114, 24, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = bladeActive ? bladeColor : '#94a3b8';
-    ctx.font = '800 10.5px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(
-      `[1] HOJA${this.build.bladeElement !== 'none' ? ` · ${ELEMENT_CATALOG[this.build.bladeElement].name}` : ''}`,
-      81,
-      82,
-    );
-
-    // [2] LÁTIGO
-    ctx.fillStyle = whipActive ? 'rgba(30, 41, 59, 0.96)' : 'rgba(15, 23, 42, 0.72)';
-    ctx.strokeStyle = whipActive ? whipColor : 'rgba(100, 116, 139, 0.45)';
-    ctx.lineWidth = whipActive ? 2 : 1;
-    ctx.beginPath();
-    ctx.roundRect(144, 70, 122, 24, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = whipActive ? whipColor : '#94a3b8';
-    ctx.fillText(
-      `[2] LÁTIGO${this.build.whipElement !== 'none' ? ` · ${ELEMENT_CATALOG[this.build.whipElement].name}` : ''}`,
-      205,
-      82,
-    );
-
-    // Q hint pill
-    ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(271, 70, 23, 24, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = '800 10px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText('Q', 282.5, 82);
-
-    // Relics / Altar line
+    // Compact Orbs count
+    drawOrbCoinIcon(ctx, 244, 50, 13);
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = '700 10.5px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(
-      `Reliquias ${this.build.equippedRelics.length}/${this.build.maxRelicSlots}  ·  Tienda al cruzar portal`,
-      26,
-      111,
-    );
+    ctx.font = '800 11.5px ui-sans-serif, system-ui, sans-serif';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(9, 13, 24, 0.9)';
+    const orbLabel = `${this.build.orbs}`;
+    ctx.strokeText(orbLabel, 255, 50.5);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText(orbLabel, 255, 50.5);
 
-    // [F] Weapon Special cooldown & energy row
-    const specCfg = getWeaponSpecialConfig(this.player.activeWeapon);
-    const specCd = this.player.getSpecialCooldown();
-    const specMaxCd = this.player.getSpecialMaxCooldown();
-    const specReady = this.player.isSpecialReady();
-    const specHasEnergy = this.player.energy >= specCfg.energyCost;
-    const specRatio = specMaxCd > 0 ? Math.max(0, Math.min(1, 1 - specCd / specMaxCd)) : 1;
-    const specColor = this.player.activeWeapon === 'blade' ? bladeColor : whipColor;
+    // Compact icon-only unlocked weapon slots (NO weapon names!) + [F] Magic icon slot
+    const unlockedWeapons = this.build.getUnlockedWeapons();
+    const weaponDefaultColors: Record<MeleeWeapon, string> = {
+      blade: '#38bdf8',
+      whip: '#facc15',
+      hammer: '#fb923c',
+      boomerang: '#34d399',
+    };
+    const weaponKeyMap: Record<MeleeWeapon, string> = {
+      blade: '1',
+      whip: '2',
+      hammer: '3',
+      boomerang: '4',
+    };
+    const chargeRatio = this.player.getWeaponChargeRatio();
+    const slotSize = 34;
+    const slotGap = 6;
+    const slotsY = 74;
+    let slotX = 80;
 
-    ctx.fillStyle = '#1e293b';
-    ctx.strokeStyle = specReady ? specColor : 'rgba(100, 116, 139, 0.45)';
-    ctx.lineWidth = specReady ? 1.5 : 1;
+    for (const weapon of unlockedWeapons) {
+      const isActive = this.player.activeWeapon === weapon;
+      const wElem = this.build.getWeaponElement(weapon);
+      const accent = this.getElementAccent(wElem) ?? weaponDefaultColors[weapon];
+
+      ctx.fillStyle = isActive ? 'rgba(15, 23, 42, 0.92)' : 'rgba(10, 14, 26, 0.65)';
+      ctx.strokeStyle = isActive ? accent : 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = isActive ? 2 : 1;
+      ctx.beginPath();
+      ctx.roundRect(slotX, slotsY, slotSize, slotSize, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      if (isActive && chargeRatio > 0.04) {
+        ctx.save();
+        ctx.globalAlpha = 0.42;
+        ctx.fillStyle = '#fde047';
+        const fillH = slotSize * chargeRatio;
+        ctx.beginPath();
+        ctx.roundRect(slotX, slotsY + (slotSize - fillH), slotSize, fillH, 8);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      drawWeaponIcon(ctx, slotX + slotSize * 0.5, slotsY + slotSize * 0.5, 18, weapon);
+
+      // Tiny slot key badge
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = '800 8.5px ui-sans-serif, system-ui, sans-serif';
+      ctx.fillStyle = isActive ? accent : '#94a3b8';
+      ctx.fillText(weaponKeyMap[weapon], slotX + 4, slotsY + 3);
+
+      slotX += slotSize + slotGap;
+    }
+
+    // Compact [F] Elemental Magic icon slot right beside weapon icons
+    const magicCd = this.player.getMagicCooldown();
+    const magicMaxCd = this.player.getMagicMaxCooldown(activeMagicEl);
+    const magicReady = this.player.isMagicReady(activeMagicEl);
+    const magicHasEnergy = this.player.energy >= magicCfg.energyCost;
+    const magicRatio = magicMaxCd > 0 ? Math.max(0, Math.min(1, 1 - magicCd / magicMaxCd)) : 1;
+    const magicX = slotX + 4;
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.strokeStyle = magicReady ? magicCfg.color : 'rgba(100, 116, 139, 0.45)';
+    ctx.lineWidth = magicReady ? 2 : 1;
     ctx.beginPath();
-    ctx.roundRect(24, 122, 270, 24, 6);
+    ctx.roundRect(magicX, slotsY, slotSize, slotSize, 8);
     ctx.fill();
     ctx.stroke();
 
-    if (specRatio > 0) {
+    if (magicRatio > 0) {
       ctx.save();
-      ctx.globalAlpha = specReady ? 0.38 : 0.22;
-      ctx.fillStyle = specHasEnergy ? specColor : '#64748b';
+      ctx.globalAlpha = magicReady ? 0.28 : 0.16;
+      ctx.fillStyle = magicHasEnergy ? magicCfg.color : '#64748b';
+      const fillH = slotSize * magicRatio;
       ctx.beginPath();
-      ctx.roundRect(24, 122, Math.max(0, 270 * specRatio), 24, 6);
+      ctx.roundRect(magicX, slotsY + (slotSize - fillH), slotSize, fillH, 8);
       ctx.fill();
       ctx.restore();
     }
 
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = specReady ? '#f8fafc' : '#94a3b8';
-    ctx.font = '800 10.5px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(`[F] ${specCfg.shortName} · ${specCfg.energyCost} EN`, 32, 134);
+    drawElementIcon(ctx, magicX + slotSize * 0.5, slotsY + slotSize * 0.5, 18, activeMagicEl);
 
-    ctx.textAlign = 'right';
-    ctx.font = '800 10.5px ui-sans-serif, system-ui, sans-serif';
-    if (specCd > 0) {
-      ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(`${specCd.toFixed(1)}s`, 286, 134);
-    } else if (!specHasEnergy) {
-      ctx.fillStyle = '#fda4af';
-      ctx.fillText('SIN EN', 286, 134);
-    } else {
-      ctx.fillStyle = specColor;
-      ctx.fillText('LISTA', 286, 134);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = '800 8.5px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillStyle = magicReady ? magicCfg.color : '#94a3b8';
+    ctx.fillText('F', magicX + 4, slotsY + 3);
+
+    if (magicCd > 0) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '800 10px ui-sans-serif, system-ui, sans-serif';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(9, 13, 24, 0.92)';
+      const cdText = `${magicCd.toFixed(1)}`;
+      ctx.strokeText(cdText, magicX + slotSize * 0.5, slotsY + slotSize * 0.5);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(cdText, magicX + slotSize * 0.5, slotsY + slotSize * 0.5);
     }
+
     ctx.restore();
 
     // Top-right card: Arena, Wave, Living Enemies, Score & Combo
@@ -3933,7 +4951,7 @@ export class Game {
       ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
       ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
       ctx.fillText(
-        `WASD/Flechas · Ratón: Apuntar · J/Clic: Atacar · K/Clic der: Disparo · F: Especial · Shift/Esp: Dash · Q/1/2: Arma · P/Esc: Pausa · M: Audio (${this.sound.muted ? 'OFF' : 'ON'})`,
+        `WASD · Ratón: Apuntar · Clic/J: Atacar (Mantener: Hab. Arma) · K/Clic der: Disparo · F: Magia · Shift/Esp: Dash · Q/1/2: Arma · P/Esc: Pausa · M: Audio (${this.sound.muted ? 'OFF' : 'ON'})`,
         14,
         this.height - 10,
       );

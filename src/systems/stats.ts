@@ -1,5 +1,7 @@
+import type { MeleeWeapon } from '../engine/types';
+
 export type ElementType = 'none' | 'acid' | 'magma' | 'cryo' | 'voltaic';
-export type WeaponSlot = 'blade' | 'whip';
+export type WeaponSlot = MeleeWeapon;
 export type BranchId = 'ambar' | 'cobalto' | 'medula';
 export type RelicId =
   | 'espina'
@@ -31,6 +33,17 @@ export interface RelicMeta {
   cost: number;
   summary: string;
   tradeoff?: string;
+}
+
+export interface WeaponCatalogMeta {
+  id: MeleeWeapon;
+  name: string;
+  shortName: string;
+  cost: number;
+  color: string;
+  defaultUnlocked: boolean;
+  summary: string;
+  chargedSummary: string;
 }
 
 export interface ElementMeta {
@@ -145,6 +158,51 @@ export const RELIC_ORDER: readonly RelicId[] = [
   'frenesi_ambar',
   'corazon_espeso',
 ];
+
+export const WEAPON_ORDER: readonly MeleeWeapon[] = ['blade', 'whip', 'hammer', 'boomerang'];
+
+export const WEAPON_CATALOG: Record<MeleeWeapon, WeaponCatalogMeta> = {
+  blade: {
+    id: 'blade',
+    name: 'Hoja Goop',
+    shortName: 'HOJA',
+    cost: 0,
+    color: '#38bdf8',
+    defaultUnlocked: true,
+    summary: 'Combo rápido de 3 cortes en arco.',
+    chargedSummary: 'Cargado: Corte Abanico (3 ondas)',
+  },
+  whip: {
+    id: 'whip',
+    name: 'Látigo Goop',
+    shortName: 'LÁTIGO',
+    cost: 45,
+    color: '#facc15',
+    defaultUnlocked: false,
+    summary: 'Largo alcance con punta crítica (sweetspot).',
+    chargedSummary: 'Cargado: Tormenta de 6 latigazos',
+  },
+  hammer: {
+    id: 'hammer',
+    name: 'Martillo de Guerra',
+    shortName: 'MARTILLO',
+    cost: 65,
+    color: '#fb923c',
+    defaultUnlocked: false,
+    summary: 'Golpe pesado de alto daño y empuje.',
+    chargedSummary: 'Cargado: Slam sísmico en área que aturde (stagger)',
+  },
+  boomerang: {
+    id: 'boomerang',
+    name: 'Búmeran Goop',
+    shortName: 'BÚMERAN',
+    cost: 60,
+    color: '#34d399',
+    defaultUnlocked: false,
+    summary: 'Lanzamiento perforante de ida y vuelta.',
+    chargedSummary: 'Cargado: 3 búmerans en cono con brillitos',
+  },
+};
 
 export const ELEMENT_ORDER: readonly ElementType[] = [
   'none',
@@ -310,13 +368,55 @@ export class PlayerBuild {
   public equippedRelics: RelicId[] = [];
   public readonly maxRelicSlots = MAX_RELIC_SLOTS;
   public unlockedElements = new Set<ElementType>(['none', 'acid', 'magma']);
-  public bladeElement: ElementType = 'none';
-  public whipElement: ElementType = 'none';
+  public unlockedWeapons = new Set<MeleeWeapon>(['blade']);
+  public weaponElements: Record<MeleeWeapon, ElementType> = {
+    blade: 'none',
+    whip: 'none',
+    hammer: 'none',
+    boomerang: 'none',
+  };
   public parryGuaranteedCrit = false;
   public killSprintTimer = 0;
 
+  public get bladeElement(): ElementType {
+    return this.weaponElements.blade;
+  }
+
+  public set bladeElement(value: ElementType) {
+    this.weaponElements.blade = value;
+  }
+
+  public get whipElement(): ElementType {
+    return this.weaponElements.whip;
+  }
+
+  public set whipElement(value: ElementType) {
+    this.weaponElements.whip = value;
+  }
+
   public hasRelic(id: RelicId): boolean {
     return this.equippedRelics.includes(id);
+  }
+
+  public isWeaponUnlocked(weapon: MeleeWeapon): boolean {
+    return this.unlockedWeapons.has(weapon);
+  }
+
+  public getUnlockedWeapons(): MeleeWeapon[] {
+    return WEAPON_ORDER.filter((weapon) => this.unlockedWeapons.has(weapon));
+  }
+
+  public buyWeapon(weapon: MeleeWeapon): { ok: boolean; reason?: string } {
+    if (this.unlockedWeapons.has(weapon)) {
+      return { ok: false, reason: 'Ya desbloqueada' };
+    }
+    const meta = WEAPON_CATALOG[weapon];
+    if (this.orbs < meta.cost) {
+      return { ok: false, reason: 'Orbes insuficientes' };
+    }
+    this.orbs -= meta.cost;
+    this.unlockedWeapons.add(weapon);
+    return { ok: true };
   }
 
   public reset(): void {
@@ -325,8 +425,13 @@ export class PlayerBuild {
     this.unlockedRelics = new Set<RelicId>();
     this.equippedRelics = [];
     this.unlockedElements = new Set<ElementType>(['none', 'acid', 'magma']);
-    this.bladeElement = 'none';
-    this.whipElement = 'none';
+    this.unlockedWeapons = new Set<MeleeWeapon>(['blade']);
+    this.weaponElements = {
+      blade: 'none',
+      whip: 'none',
+      hammer: 'none',
+      boomerang: 'none',
+    };
     this.parryGuaranteedCrit = false;
     this.killSprintTimer = 0;
   }
@@ -407,7 +512,7 @@ export class PlayerBuild {
   }
 
   public getWeaponElement(weapon: WeaponSlot): ElementType {
-    return weapon === 'blade' ? this.bladeElement : this.whipElement;
+    return this.weaponElements[weapon];
   }
 
   public selectWeaponElement(weapon: WeaponSlot, element: ElementType): ElementSelectResult {
@@ -423,11 +528,7 @@ export class PlayerBuild {
       unlockedNow = true;
     }
 
-    if (weapon === 'blade') {
-      this.bladeElement = element;
-    } else {
-      this.whipElement = element;
-    }
+    this.weaponElements[weapon] = element;
 
     return unlockedNow ? { ok: true, unlockedNow: true } : { ok: true };
   }

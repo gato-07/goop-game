@@ -381,4 +381,150 @@ describe('SoundEngine sword & whip synthesis', () => {
     expect(ctx.bufferSources.length).toBe(0);
     expect(ctx.gains.length).toBe(0);
   });
+
+  it('scales masterGain with setVolume, ignores non-finite values, and restores volume on unmute', () => {
+    const engine = new SoundEngine();
+
+    expect(engine.volume).toBe(1);
+    expect(engine.getVolume()).toBe(1);
+
+    // Pre-init setVolume scales initial masterGain created in ensureContext()
+    engine.setVolume(0.5);
+    expect(engine.volume).toBe(0.5);
+    expect(engine.getVolume()).toBe(0.5);
+    expect(engine.muted).toBe(false);
+
+    engine.playSlash(1);
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+    const masterGain = ctx.gains[0];
+    expect(masterGain).toBeDefined();
+    expect(masterGain.gain.value).toBeCloseTo(0.85 * 0.5, 6);
+
+    // Live updates scale masterGain and clamp to [0, 1]
+    engine.setVolume(1.5);
+    expect(engine.volume).toBe(1);
+    expect(engine.getVolume()).toBe(1);
+    expect(masterGain.gain.value).toBeCloseTo(0.85, 6);
+
+    engine.setVolume(0.4);
+    expect(engine.volume).toBe(0.4);
+    expect(masterGain.gain.value).toBeCloseTo(0.85 * 0.4, 6);
+
+    // Non-finite inputs are ignored
+    engine.setVolume(Number.NaN);
+    engine.setVolume(Number.POSITIVE_INFINITY);
+    engine.setVolume(Number.NEGATIVE_INFINITY);
+    expect(engine.volume).toBe(0.4);
+    expect(engine.getVolume()).toBe(0.4);
+    expect(masterGain.gain.value).toBeCloseTo(0.85 * 0.4, 6);
+
+    // Setting volume to <= 0 mutes and zeros masterGain
+    engine.setVolume(0);
+    expect(engine.muted).toBe(true);
+    expect(engine.volume).toBe(0);
+    expect(engine.getVolume()).toBe(0);
+    expect(masterGain.gain.value).toBe(0);
+
+    // Unmuting restores lastNonZeroVolume (0.4) and masterGain
+    expect(engine.toggleMute()).toBe(false);
+    expect(engine.volume).toBe(0.4);
+    expect(engine.getVolume()).toBe(0.4);
+    expect(masterGain.gain.value).toBeCloseTo(0.85 * 0.4, 6);
+
+    // Muting via toggleMute zeros masterGain, unmuting restores it
+    expect(engine.toggleMute()).toBe(true);
+    expect(engine.getVolume()).toBe(0);
+    expect(masterGain.gain.value).toBe(0);
+
+    expect(engine.toggleMute()).toBe(false);
+    expect(engine.volume).toBe(0.4);
+    expect(engine.getVolume()).toBe(0.4);
+    expect(masterGain.gain.value).toBeCloseTo(0.85 * 0.4, 6);
+
+    // Setting a positive volume while muted automatically unmutes
+    expect(engine.toggleMute()).toBe(true);
+    engine.setVolume(0.75);
+    expect(engine.muted).toBe(false);
+    expect(engine.getVolume()).toBe(0.75);
+    expect(masterGain.gain.value).toBeCloseTo(0.85 * 0.75, 6);
+  });
+
+  it('plays all 4 elemental magic SFX safely, disconnects nodes on end, and respects mute', () => {
+    const engine = new SoundEngine();
+
+    const methods: Array<() => void> = [
+      () => engine.playMagicAcid(),
+      () => engine.playMagicMagma(),
+      () => engine.playMagicCryo(),
+      () => engine.playMagicVoltaic(),
+    ];
+
+    methods.forEach((invoke, index) => {
+      expect(() => invoke()).not.toThrow();
+      const ctx = MockAudioContext.instances[0];
+      expect(ctx).toBeDefined();
+      expect(ctx.oscillators.length).toBeGreaterThanOrEqual(2);
+      expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(1);
+      assertAudioSafetyInvariants(ctx);
+
+      for (const osc of ctx.oscillators) osc.triggerEnded();
+      for (const src of ctx.bufferSources) src.triggerEnded();
+      for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+      for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+      ctx.resetRecordedNodes();
+      ctx.currentTime = 2.0 + index;
+    });
+
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+    expect(engine.toggleMute()).toBe(true);
+    engine.playMagicAcid();
+    engine.playMagicMagma();
+    engine.playMagicCryo();
+    engine.playMagicVoltaic();
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
+
+  it('plays warhammer and boomerang weapon SFX safely, disconnects nodes on end, and respects mute', () => {
+    const engine = new SoundEngine();
+
+    const methods: Array<() => void> = [
+      () => engine.playHammerHit(),
+      () => engine.playHammerSlam(),
+      () => engine.playBoomerangThrow(),
+    ];
+
+    methods.forEach((invoke, index) => {
+      expect(() => invoke()).not.toThrow();
+      const ctx = MockAudioContext.instances[0];
+      expect(ctx).toBeDefined();
+      expect(ctx.oscillators.length).toBeGreaterThanOrEqual(2);
+      expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(1);
+      assertAudioSafetyInvariants(ctx);
+
+      for (const osc of ctx.oscillators) osc.triggerEnded();
+      for (const src of ctx.bufferSources) src.triggerEnded();
+      for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+      for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+      ctx.resetRecordedNodes();
+      ctx.currentTime = 2.0 + index;
+    });
+
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+    expect(engine.toggleMute()).toBe(true);
+    engine.playHammerHit();
+    engine.playHammerSlam();
+    engine.playBoomerangThrow();
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
 });

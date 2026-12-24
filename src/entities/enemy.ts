@@ -91,6 +91,7 @@ export class Enemy {
 
   public dead = false;
   public hurtFlashTimer = 0;
+  public staggerTimer = 0;
   public jumpZ = 0;
   public chargeDirX = 1;
   public chargeDirY = 0;
@@ -214,6 +215,21 @@ export class Enemy {
 
   get frozen(): boolean {
     return this.freezeTimer > 0;
+  }
+
+  public get staggered(): boolean {
+    return this.staggerTimer > 0;
+  }
+
+  public applyStagger(duration: number): void {
+    if (this.dead || !Number.isFinite(duration) || duration <= 0) return;
+    const effectiveDuration = this.kind === 'boss' ? duration * 0.5 : duration;
+    this.staggerTimer = Math.max(this.staggerTimer, effectiveDuration);
+    if (this.kind !== 'boss' && (this.actionState === 'windup' || this.actionState === 'charge')) {
+      this.actionState = 'patrol';
+      this.telegraphProgress = 0;
+      this.aiTimer = Math.max(this.aiTimer, 0.5);
+    }
   }
 
   get grounded(): boolean {
@@ -397,9 +413,22 @@ export class Enemy {
 
     // Frozen enemies halt AI & motion cleanly
     if (this.frozen) {
+      if (this.staggerTimer > 0) this.staggerTimer = Math.max(0, this.staggerTimer - dt);
       this.vx = approach(this.vx, 0, 900 * dt);
       this.vy = approach(this.vy, 0, 900 * dt);
       this.jumpZ = approach(this.jumpZ, 0, 220 * dt);
+      return { projectiles, landedShockwave };
+    }
+
+    // Staggered enemies damp velocity and skip AI attacks/movement
+    if (this.staggerTimer > 0) {
+      this.staggerTimer = Math.max(0, this.staggerTimer - dt);
+      this.vx = approach(this.vx, 0, 900 * dt);
+      this.vy = approach(this.vy, 0, 900 * dt);
+      if (this.kind !== 'orbiter') {
+        this.jumpZ = approach(this.jumpZ, 0, 220 * dt);
+      }
+      moveAndCollideTopDown(this, level, dt);
       return { projectiles, landedShockwave };
     }
 
@@ -1108,6 +1137,37 @@ export class Enemy {
       ctx.lineTo(rx + 2, ry + rh - 10);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
+    }
+
+    if (this.staggerTimer > 0) {
+      ctx.save();
+      const orbitCenterY = bodyBottomY - this.h - 10;
+      const orbitRx = Math.max(12, this.w * 0.45);
+      const orbitRy = 4.5;
+      const starCount = 3;
+      for (let i = 0; i < starCount; i++) {
+        const angle = this.animTime * 5.2 + (i * Math.PI * 2) / starCount;
+        const sx = cx + Math.cos(angle) * orbitRx;
+        const sy = orbitCenterY + Math.sin(angle) * orbitRy;
+        const outerR = 4.2;
+        const innerR = 1.7;
+        ctx.fillStyle = '#fde047';
+        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        for (let p = 0; p < 8; p++) {
+          const r = p % 2 === 0 ? outerR : innerR;
+          const a = (p * Math.PI) / 4;
+          const px = sx + Math.cos(a) * r;
+          const py = sy + Math.sin(a) * r;
+          if (p === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }

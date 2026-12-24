@@ -86,7 +86,7 @@ describe('PauseMenuController', () => {
     // Outside click in settings view does nothing
     expect(menu.handleClick(5, 5)).toEqual({ action: 'none' });
 
-    const backRect = getPauseHitRects('settings', 960, 540)[0];
+    const backRect = getPauseHitRects('settings', 960, 540).find((r) => r.id === 'back')!;
     expect(menu.handleClick(centerOf(backRect).x, centerOf(backRect).y)).toEqual({
       action: 'back',
       sound: 'switch',
@@ -131,11 +131,17 @@ describe('PauseMenuController', () => {
     expect(menu.selectedIndex).toBe(1);
 
     expect(menu.handleKey('Enter')).toEqual({ action: 'open_settings', sound: 'switch' });
+    expect(menu.settingsRowIndex).toBe(0);
+    expect(menu.handleKey('ArrowDown')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.handleKey('ArrowDown')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.settingsRowIndex).toBe(2);
     expect(menu.handleKey('Enter')).toEqual({ action: 'back', sound: 'switch' });
     expect(menu.view).toBe('main');
     expect(menu.selectedIndex).toBe(1);
 
     expect(menu.handleKey('Enter')).toEqual({ action: 'open_settings', sound: 'switch' });
+    expect(menu.handleKey('ArrowUp')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.settingsRowIndex).toBe(2);
     expect(menu.handleKey('Space')).toEqual({ action: 'back', sound: 'switch' });
     expect(menu.view).toBe('main');
     expect(menu.selectedIndex).toBe(1);
@@ -181,18 +187,22 @@ describe('PauseMenuController', () => {
     // Hover in settings view detects back button without corrupting selectedIndex
     menu.view = 'settings';
     menu.selectedIndex = 1;
-    const largeBackCenter = centerOf(getPauseHitRects('settings', 1280, 720)[0]);
+    const largeBackCenter = centerOf(
+      getPauseHitRects('settings', 1280, 720).find((r) => r.id === 'back')!,
+    );
     expect(menu.updateHover(largeBackCenter.x, largeBackCenter.y)).toBe(true);
     expect(menu.hoveredButtonId).toBe('back');
     expect(menu.selectedIndex).toBe(1);
+    expect(menu.settingsRowIndex).toBe(2);
 
     menu.reset();
     expect(menu.view).toBe('main');
     expect(menu.selectedIndex).toBe(0);
+    expect(menu.settingsRowIndex).toBe(0);
     expect(menu.hoveredButtonId).toBeNull();
   });
 
-  it('renders expected texts in main and settings views without any settings controls', () => {
+  it('renders expected texts in main and interactive settings views', () => {
     const menu = new PauseMenuController();
 
     const mainSpy = createSpyContext();
@@ -208,13 +218,75 @@ describe('PauseMenuController', () => {
 
     menu.view = 'settings';
     const settingsSpy = createSpyContext();
-    menu.render(settingsSpy.ctx, 960, 540, 2.5);
-    expect(settingsSpy.texts).toContain('Configuraciones');
-    expect(settingsSpy.texts).toContain('Próximamente');
-    expect(settingsSpy.texts).toContain(
-      'Esta sección estará disponible en una futura actualización.',
-    );
+    menu.render(settingsSpy.ctx, 960, 540, 2.5, { volume: 0.8, touchControlsMode: 'auto' });
+    expect(settingsSpy.texts).toContain('CONFIGURACIONES');
+    expect(settingsSpy.texts).toContain('Volumen');
+    expect(settingsSpy.texts).toContain('80%');
+    expect(settingsSpy.texts).toContain('Controles táctiles');
+    expect(settingsSpy.texts).toContain('Auto (Solo táctil)');
     expect(settingsSpy.texts).toContain('Volver');
-    expect(settingsSpy.texts).toContain('[ESC / Enter] Volver');
+    expect(settingsSpy.texts).toContain('[↑/↓] Elegir · [←/→] Ajustar · [Esc] Volver');
+
+    const mutedSpy = createSpyContext();
+    menu.render(mutedSpy.ctx, 960, 540, 2.6, { volume: 0, touchControlsMode: 'off' });
+    expect(mutedSpy.texts).toContain('MUTE');
+    expect(mutedSpy.texts).toContain('Desactivados');
+  });
+
+  it('supports volume clicks, bar clicks, touch toggle, and keyboard adjustments in settings', () => {
+    const menu = new PauseMenuController();
+    menu.view = 'settings';
+    menu.setSettingsState({ volume: 0.6, touchControlsMode: 'auto' });
+
+    const rects = getPauseHitRects('settings', 960, 540);
+    const volDown = rects.find((r) => r.id === 'vol_down')!;
+    const volBar = rects.find((r) => r.id === 'vol_bar')!;
+    const volUp = rects.find((r) => r.id === 'vol_up')!;
+    const touchToggle = rects.find((r) => r.id === 'touch_toggle')!;
+
+    expect(menu.handleClick(centerOf(volDown).x, centerOf(volDown).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { volume: 0.5 },
+    });
+    expect(menu.handleClick(centerOf(volUp).x, centerOf(volUp).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { volume: 0.6 },
+    });
+    expect(menu.handleClick(volBar.x + volBar.w * 0.75, centerOf(volBar).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { volume: 0.75 },
+    });
+    expect(menu.handleClick(centerOf(touchToggle).x, centerOf(touchToggle).y)).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { touchControlsMode: 'on' },
+    });
+
+    // Keyboard: row 1 is currently selected after clicking touch_toggle
+    expect(menu.handleKey('Enter')).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { touchControlsMode: 'off' },
+    });
+    expect(menu.handleKey('ArrowLeft')).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { touchControlsMode: 'on' },
+    });
+    expect(menu.handleKey('ArrowUp')).toEqual({ action: 'none', sound: 'switch' });
+    expect(menu.settingsRowIndex).toBe(0);
+    expect(menu.handleKey('KeyA')).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { volume: 0.65 },
+    });
+    expect(menu.handleKey('KeyD')).toEqual({
+      action: 'none',
+      sound: 'switch',
+      settingsChange: { volume: 0.75 },
+    });
   });
 });

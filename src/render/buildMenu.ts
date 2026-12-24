@@ -6,6 +6,8 @@ import {
   RELIC_CATALOG,
   RELIC_ORDER,
   STAT_CAPS,
+  WEAPON_CATALOG,
+  WEAPON_ORDER,
   PlayerBuild,
 } from '../systems/stats';
 import type {
@@ -15,8 +17,15 @@ import type {
   RelicId,
   WeaponSlot,
 } from '../systems/stats';
+import {
+  drawElementIcon,
+  drawOrbCoinIcon,
+  drawStatIcon,
+  drawWeaponIcon,
+} from './rpgIcons';
+import type { RpgStatIconKind } from './rpgIcons';
 
-export type BuildMenuTab = 'branches' | 'relics' | 'elements';
+export type BuildMenuTab = 'branches' | 'weapons' | 'relics' | 'elements';
 
 export interface BuildMenuShopContext {
   clearedArena: number;
@@ -44,10 +53,11 @@ type HitRect =
 
 type StatusTone = 'neutral' | 'ok' | 'error';
 
-const TAB_ORDER: readonly BuildMenuTab[] = ['branches', 'relics', 'elements'];
+const TAB_ORDER: readonly BuildMenuTab[] = ['branches', 'weapons', 'relics', 'elements'];
 
 const TAB_LABELS: Record<BuildMenuTab, string> = {
   branches: 'Ramas A',
+  weapons: 'Armas',
   relics: 'Reliquias B',
   elements: 'Elementos',
 };
@@ -159,9 +169,15 @@ export class BuildMenuController {
 
       case 'KeyQ':
         if (this.activeTab === 'elements') {
-          this.selectedWeapon = this.selectedWeapon === 'blade' ? 'whip' : 'blade';
+          const unlocked = build.getUnlockedWeapons();
+          if (unlocked.length > 0) {
+            const curIdx = unlocked.indexOf(this.selectedWeapon);
+            this.selectedWeapon = unlocked[(curIdx + 1) % unlocked.length] ?? 'blade';
+          } else {
+            this.selectedWeapon = 'blade';
+          }
           this.setStatus(
-            `Arma seleccionada: ${this.selectedWeapon === 'blade' ? 'Filo' : 'Látigo'}`,
+            `Arma seleccionada: ${WEAPON_CATALOG[this.selectedWeapon].name}`,
             'neutral',
           );
           return { changed: true, close: false, hpDelta: 0, sound: 'switch' };
@@ -198,10 +214,10 @@ export class BuildMenuController {
           return { changed: false, close: false, hpDelta: 0 };
 
         case 'weapon':
-          if (this.selectedWeapon !== rect.weapon) {
+          if (build.isWeaponUnlocked(rect.weapon) && this.selectedWeapon !== rect.weapon) {
             this.selectedWeapon = rect.weapon;
             this.setStatus(
-              `Arma seleccionada: ${rect.weapon === 'blade' ? 'Filo' : 'Látigo'}`,
+              `Arma seleccionada: ${WEAPON_CATALOG[rect.weapon].name}`,
               'neutral',
             );
             return { changed: true, close: false, hpDelta: 0, sound: 'switch' };
@@ -349,8 +365,8 @@ export class BuildMenuController {
     this.hitRects.push({ kind: 'close', x: closeX, y: closeY, w: closeW, h: closeH });
 
     // Orbs badge
-    const orbsLabel = `✦ ORBES: ${build.orbs}`;
-    const orbsW = Math.max(122, orbsLabel.length * 8.4 + 24);
+    const orbsText = `ORBES: ${build.orbs}`;
+    const orbsW = Math.max(126, orbsText.length * 8.4 + 34);
     const orbsH = 28;
     const orbsX = closeX - 10 - orbsW;
     const orbsY = closeY;
@@ -364,10 +380,11 @@ export class BuildMenuController {
       'rgba(251, 191, 36, 0.14)',
       'rgba(251, 191, 36, 0.55)',
     );
-    ctx.textAlign = 'center';
+    drawOrbCoinIcon(ctx, orbsX + 16, orbsY + orbsH / 2, 14);
+    ctx.textAlign = 'left';
     ctx.font = `700 12px ${FONT_FAMILY}`;
     ctx.fillStyle = '#fde68a';
-    ctx.fillText(orbsLabel, orbsX + orbsW / 2, orbsY + orbsH / 2);
+    ctx.fillText(orbsText, orbsX + 28, orbsY + orbsH / 2);
 
     // Body layout
     const bodyY = panelY + headerH + 12;
@@ -483,53 +500,68 @@ export class BuildMenuController {
         '#fb7185',
       );
     }
+    drawStatIcon(ctx, innerX + 10, curY + 9, 11, 'hp');
     ctx.textAlign = 'center';
     ctx.font = `700 10.5px ${FONT_FAMILY}`;
     ctx.fillStyle = '#fff1f2';
-    ctx.fillText(`HP: ${clampedHp} / ${stats.maxHp}`, innerX + innerW / 2, curY + 9.5);
+    ctx.fillText(`HP: ${clampedHp} / ${stats.maxHp}`, innerX + innerW / 2 + 4, curY + 9.5);
     curY += 28;
 
     // Stat rows (8 live rows covering all required metrics)
-    const rows: Array<{ label: string; value: string; maxed?: boolean; color?: string }> = [
+    const rows: Array<{
+      icon: RpgStatIconKind;
+      label: string;
+      value: string;
+      maxed?: boolean;
+      color?: string;
+    }> = [
       {
+        icon: 'pwr',
         label: 'ATQ Melee',
         value: `${formatPercentDelta(stats.meleeDamageMult)} (${stats.meleeDamageMult.toFixed(2)}×)`,
         color: '#fbbf24',
       },
       {
+        icon: 'pwr',
         label: 'ATQ Disparo/Elem',
         value: `${formatPercentDelta(stats.rangedDamageMult)} (${stats.rangedDamageMult.toFixed(2)}×)`,
         color: '#38bdf8',
       },
       {
+        icon: 'crit',
         label: 'Prob. Crítica',
         value: formatPct(stats.critChance),
         maxed: stats.critChance >= STAT_CAPS.critChanceMax,
         color: '#f43f5e',
       },
       {
+        icon: 'crit',
         label: 'Daño Crítico',
         value: `${stats.critMult.toFixed(2)}×`,
         maxed: stats.critMult >= STAT_CAPS.critMultMax,
         color: '#fb923c',
       },
       {
+        icon: 'hp',
         label: 'HP Máx',
         value: `${stats.maxHp}`,
         color: '#fb7185',
       },
       {
+        icon: 'energy',
         label: 'Energía',
         value: `${stats.maxEnergy} (+${stats.energyRegen}/s)`,
         color: '#38bdf8',
       },
       {
+        icon: 'mov',
         label: 'Velocidad',
         value: `${Math.round(stats.moveSpeed)}`,
         maxed: stats.moveSpeed >= STAT_CAPS.moveSpeedMax,
         color: '#a3e635',
       },
       {
+        icon: 'cd',
         label: 'Dash CD',
         value: `${stats.dashCooldown.toFixed(2)}s`,
         maxed: stats.dashCooldown <= STAT_CAPS.dashCooldownMin,
@@ -537,50 +569,65 @@ export class BuildMenuController {
       },
     ];
 
-    const rowH = 26;
+    const rowH = 23;
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i];
       if (i % 2 === 0) {
         fillRoundedRect(ctx, innerX - 4, curY - 2, innerW + 8, rowH - 2, 5, 'rgba(30, 41, 59, 0.36)');
       }
 
+      drawStatIcon(ctx, innerX + 6, curY + 9, 12, row.icon);
+
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.font = `500 11px ${FONT_FAMILY}`;
+      ctx.font = `500 10.5px ${FONT_FAMILY}`;
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(row.label, innerX + 2, curY + 10);
+      ctx.fillText(row.label, innerX + 17, curY + 9);
 
       ctx.textAlign = 'right';
-      ctx.font = `700 11px ${FONT_FAMILY}`;
+      ctx.font = `700 10.5px ${FONT_FAMILY}`;
       const valueText = row.maxed ? `${row.value} (MAX)` : row.value;
       ctx.fillStyle = row.maxed ? '#fde047' : row.color ?? '#f8fafc';
-      ctx.fillText(valueText, innerX + innerW - 2, curY + 10);
+      ctx.fillText(valueText, innerX + innerW - 2, curY + 9);
 
       curY += rowH;
     }
 
     // Active elemental infusions section
-    curY += 6;
+    curY += 4;
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(innerX, curY);
     ctx.lineTo(innerX + innerW, curY);
     ctx.stroke();
-    curY += 12;
+    curY += 10;
 
     ctx.textAlign = 'left';
     ctx.font = `700 10px ${FONT_FAMILY}`;
     ctx.fillStyle = '#94a3b8';
     ctx.fillText('INFUSIONES ACTIVAS', innerX, curY);
-    curY += 18;
+    curY += 15;
 
-    const bladeMeta = ELEMENT_CATALOG[build.bladeElement];
-    const whipMeta = ELEMENT_CATALOG[build.whipElement];
-    this.renderWeaponDotRow(ctx, innerX, curY, innerW, 'Filo', bladeMeta.name, bladeMeta.color);
-    curY += 22;
-    this.renderWeaponDotRow(ctx, innerX, curY, innerW, 'Látigo', whipMeta.name, whipMeta.color);
-    curY += 26;
+    const unlockedWeapons = build.getUnlockedWeapons();
+    const weaponRowStep = unlockedWeapons.length > 2 ? 16 : 20;
+    for (let i = 0; i < unlockedWeapons.length; i += 1) {
+      const wId = unlockedWeapons[i];
+      const elem = build.getWeaponElement(wId);
+      const elemMeta = ELEMENT_CATALOG[elem];
+      this.renderWeaponDotRow(
+        ctx,
+        innerX,
+        curY,
+        innerW,
+        WEAPON_CATALOG[wId].shortName,
+        elem,
+        elemMeta.name,
+        elemMeta.color,
+      );
+      curY += weaponRowStep;
+    }
+    curY += 4;
 
     // Relic slots summary
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
@@ -633,6 +680,7 @@ export class BuildMenuController {
     y: number,
     w: number,
     weaponLabel: string,
+    element: ElementType,
     elementName: string,
     color: string,
   ): void {
@@ -648,10 +696,7 @@ export class BuildMenuController {
     ctx.fillText(elementName, x + w, y);
 
     const textW = ctx.measureText(elementName).width;
-    ctx.beginPath();
-    ctx.arc(x + w - textW - 9, y, 4.2, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
+    drawElementIcon(ctx, x + w - textW - 10, y, 12, element);
   }
 
   private renderMainPane(
@@ -695,6 +740,9 @@ export class BuildMenuController {
     switch (this.activeTab) {
       case 'branches':
         this.renderBranchesTab(ctx, x, contentY, w, contentH, build);
+        break;
+      case 'weapons':
+        this.renderWeaponsTab(ctx, x, contentY, w, contentH, build);
         break;
       case 'relics':
         this.renderRelicsTab(ctx, x, contentY, w, contentH, build);
@@ -798,6 +846,107 @@ export class BuildMenuController {
       fillRoundedRect(ctx, pillX, pillY, pillW, pillH, 7, pillFill, pillStroke);
       ctx.textAlign = 'center';
       ctx.font = `700 11.5px ${FONT_FAMILY}`;
+      ctx.fillStyle = pillText;
+      ctx.fillText(pillLabel, pillX + pillW / 2, pillY + pillH / 2);
+
+      this.hitRects.push({ kind: 'item', index: i, x, y: cy, w, h: cardH });
+    }
+  }
+
+  private renderWeaponsTab(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    build: PlayerBuild,
+  ): void {
+    const gap = 8;
+    const cardH = Math.min(82, Math.floor((h - gap * (WEAPON_ORDER.length - 1)) / WEAPON_ORDER.length));
+
+    for (let i = 0; i < WEAPON_ORDER.length; i += 1) {
+      const weaponId = WEAPON_ORDER[i];
+      const meta = WEAPON_CATALOG[weaponId];
+      const unlocked = build.isWeaponUnlocked(weaponId);
+      const canAfford = !unlocked && build.orbs >= meta.cost;
+      const isSelected = this.selectedIndex === i;
+
+      const cy = y + i * (cardH + gap);
+      fillRoundedRect(
+        ctx,
+        x,
+        cy,
+        w,
+        cardH,
+        10,
+        isSelected
+          ? 'rgba(30, 41, 59, 0.96)'
+          : unlocked
+            ? 'rgba(22, 34, 52, 0.88)'
+            : 'rgba(15, 23, 42, 0.80)',
+        isSelected
+          ? meta.color
+          : unlocked
+            ? 'rgba(74, 222, 128, 0.45)'
+            : 'rgba(148, 163, 184, 0.22)',
+        isSelected ? 1.8 : 1,
+      );
+
+      // Left accent stripe
+      fillRoundedRect(ctx, x + 1, cy + 1, 6, cardH - 2, 4, meta.color);
+
+      // Weapon icon medallion
+      const iconCx = x + 36;
+      const iconCy = cy + cardH / 2;
+      ctx.beginPath();
+      ctx.arc(iconCx, iconCy, 19, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(10, 15, 28, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = isSelected || unlocked ? meta.color : 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      drawWeaponIcon(ctx, iconCx, iconCy, 24, weaponId);
+
+      // Weapon name
+      const textX = x + 66;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 14px ${FONT_FAMILY}`;
+      ctx.fillStyle = meta.color;
+      ctx.fillText(meta.name, textX, cy + 20);
+
+      // Primary attack summary
+      ctx.font = `500 11px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(meta.summary, textX, cy + 41);
+
+      // Charged attack summary
+      ctx.font = `600 10.5px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText(meta.chargedSummary, textX, cy + 60);
+
+      // Cost / ADQUIRIDA pill
+      const pillW = 108;
+      const pillH = 28;
+      const pillX = x + w - 14 - pillW;
+      const pillY = cy + Math.floor((cardH - pillH) / 2);
+
+      const pillLabel = unlocked ? 'ADQUIRIDA' : `✦ ${meta.cost} orbes`;
+      const pillFill = unlocked
+        ? 'rgba(34, 197, 94, 0.24)'
+        : canAfford
+          ? 'rgba(34, 197, 94, 0.18)'
+          : 'rgba(244, 63, 94, 0.14)';
+      const pillStroke = unlocked
+        ? 'rgba(74, 222, 128, 0.78)'
+        : canAfford
+          ? 'rgba(74, 222, 128, 0.65)'
+          : 'rgba(251, 113, 133, 0.45)';
+      const pillText = unlocked ? '#bbf7d0' : canAfford ? '#86efac' : '#fda4af';
+
+      fillRoundedRect(ctx, pillX, pillY, pillW, pillH, 7, pillFill, pillStroke);
+      ctx.textAlign = 'center';
+      ctx.font = `700 11px ${FONT_FAMILY}`;
       ctx.fillStyle = pillText;
       ctx.fillText(pillLabel, pillX + pillW / 2, pillY + pillH / 2);
 
@@ -915,54 +1064,65 @@ export class BuildMenuController {
     h: number,
     build: PlayerBuild,
   ): void {
-    // Weapon selector header
+    const unlockedWeapons = build.getUnlockedWeapons();
+    if (!build.isWeaponUnlocked(this.selectedWeapon)) {
+      this.selectedWeapon = unlockedWeapons[0] ?? 'blade';
+    }
+
+    // Weapon selector header (compact pills for up to 4 unlocked weapons)
     const barH = 32;
-    const toggleW = 148;
-    const bladeActive = this.selectedWeapon === 'blade';
+    const hintReserveW = unlockedWeapons.length >= 4 ? 42 : 96;
+    const pillGap = 6;
+    const availableW = Math.max(120, w - hintReserveW);
+    const pillCount = Math.max(1, unlockedWeapons.length);
+    const pillW = Math.min(
+      148,
+      Math.floor((availableW - pillGap * (pillCount - 1)) / pillCount),
+    );
 
-    fillRoundedRect(
-      ctx,
-      x,
-      y,
-      toggleW,
-      barH,
-      7,
-      bladeActive ? 'rgba(251, 191, 36, 0.20)' : 'rgba(15, 23, 42, 0.76)',
-      bladeActive ? '#fbbf24' : 'rgba(148, 163, 184, 0.22)',
-      bladeActive ? 1.5 : 1,
-    );
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `700 11.5px ${FONT_FAMILY}`;
-    ctx.fillStyle = bladeActive ? '#fde68a' : '#94a3b8';
-    ctx.fillText(`FILO · ${ELEMENT_CATALOG[build.bladeElement].name}`, x + toggleW / 2, y + barH / 2);
-    this.hitRects.push({ kind: 'weapon', weapon: 'blade', x, y, w: toggleW, h: barH });
+    for (let i = 0; i < unlockedWeapons.length; i += 1) {
+      const wId = unlockedWeapons[i];
+      const wMeta = WEAPON_CATALOG[wId];
+      const wElem = build.getWeaponElement(wId);
+      const isSelected = this.selectedWeapon === wId;
+      const px = x + i * (pillW + pillGap);
 
-    const whipX = x + toggleW + 8;
-    const whipActive = this.selectedWeapon === 'whip';
-    fillRoundedRect(
-      ctx,
-      whipX,
-      y,
-      toggleW,
-      barH,
-      7,
-      whipActive ? 'rgba(56, 189, 248, 0.20)' : 'rgba(15, 23, 42, 0.76)',
-      whipActive ? '#38bdf8' : 'rgba(148, 163, 184, 0.22)',
-      whipActive ? 1.5 : 1,
-    );
-    ctx.fillStyle = whipActive ? '#bae6fd' : '#94a3b8';
-    ctx.fillText(
-      `LÁTIGO · ${ELEMENT_CATALOG[build.whipElement].name}`,
-      whipX + toggleW / 2,
-      y + barH / 2,
-    );
-    this.hitRects.push({ kind: 'weapon', weapon: 'whip', x: whipX, y, w: toggleW, h: barH });
+      fillRoundedRect(
+        ctx,
+        px,
+        y,
+        pillW,
+        barH,
+        7,
+        isSelected ? 'rgba(56, 189, 248, 0.20)' : 'rgba(15, 23, 42, 0.76)',
+        isSelected ? wMeta.color : 'rgba(148, 163, 184, 0.22)',
+        isSelected ? 1.5 : 1,
+      );
+
+      drawWeaponIcon(ctx, px + 14, y + barH / 2, 15, wId);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 ${pillW < 112 ? 10 : 11}px ${FONT_FAMILY}`;
+      ctx.fillStyle = isSelected ? '#f8fafc' : '#94a3b8';
+      const pillText =
+        pillW >= 132
+          ? `${wMeta.shortName} · ${ELEMENT_CATALOG[wElem].name}`
+          : wMeta.shortName;
+      ctx.fillText(pillText, px + 26, y + barH / 2);
+
+      if (pillW < 132) {
+        drawElementIcon(ctx, px + pillW - 12, y + barH / 2, 12, wElem);
+      }
+
+      this.hitRects.push({ kind: 'weapon', weapon: wId, x: px, y, w: pillW, h: barH });
+    }
 
     ctx.textAlign = 'right';
-    ctx.font = `500 11px ${FONT_FAMILY}`;
+    ctx.textBaseline = 'middle';
+    ctx.font = `500 10.5px ${FONT_FAMILY}`;
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText('[Q] Cambiar arma', x + w - 2, y + barH / 2);
+    ctx.fillText(unlockedWeapons.length >= 4 ? '[Q]' : '[Q] Arma', x + w - 2, y + barH / 2);
 
     // 5 element cards
     const listY = y + barH + 10;
@@ -971,15 +1131,18 @@ export class BuildMenuController {
     const cardH = Math.min(54, Math.floor((listH - gap * (ELEMENT_ORDER.length - 1)) / ELEMENT_ORDER.length));
 
     const activeElement = build.getWeaponElement(this.selectedWeapon);
-    const otherWeapon: WeaponSlot = this.selectedWeapon === 'blade' ? 'whip' : 'blade';
-    const otherElement = build.getWeaponElement(otherWeapon);
 
     for (let i = 0; i < ELEMENT_ORDER.length; i += 1) {
       const id = ELEMENT_ORDER[i];
       const meta = ELEMENT_CATALOG[id];
       const unlocked = build.unlockedElements.has(id);
       const isEquipped = activeElement === id;
-      const isOnOther = otherElement === id && id !== 'none';
+      const otherWeapons =
+        id === 'none'
+          ? []
+          : unlockedWeapons.filter(
+              (wId) => wId !== this.selectedWeapon && build.getWeaponElement(wId) === id,
+            );
       const canAfford = build.orbs >= meta.cost;
       const isSelected = this.selectedIndex === i;
 
@@ -1000,14 +1163,15 @@ export class BuildMenuController {
         isSelected || isEquipped ? 1.6 : 1,
       );
 
-      // Element color orb
+      // Element RPG medallion + crisp icon
       ctx.beginPath();
-      ctx.arc(x + 24, cy + cardH / 2, 9.5, 0, Math.PI * 2);
-      ctx.fillStyle = meta.color;
+      ctx.arc(x + 24, cy + cardH / 2, 13, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(10, 15, 28, 0.92)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = isEquipped || isSelected ? meta.color : 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 1.25;
       ctx.stroke();
+      drawElementIcon(ctx, x + 24, cy + cardH / 2, 18, id);
 
       // Title
       ctx.textAlign = 'left';
@@ -1016,15 +1180,12 @@ export class BuildMenuController {
       ctx.fillStyle = meta.color;
       ctx.fillText(meta.name, x + 44, cy + 19);
 
-      if (isOnOther) {
+      if (otherWeapons.length > 0) {
         const nameW = ctx.measureText(meta.name).width;
         ctx.font = `600 10px ${FONT_FAMILY}`;
         ctx.fillStyle = '#94a3b8';
-        ctx.fillText(
-          `(${otherWeapon === 'blade' ? 'En Filo' : 'En Látigo'})`,
-          x + 52 + nameW,
-          cy + 19,
-        );
+        const labels = otherWeapons.map((wId) => WEAPON_CATALOG[wId].shortName).join(', ');
+        ctx.fillText(`(En ${labels})`, x + 52 + nameW, cy + 19);
       }
 
       // Description
@@ -1069,6 +1230,8 @@ export class BuildMenuController {
     switch (this.activeTab) {
       case 'branches':
         return BRANCH_ORDER.length;
+      case 'weapons':
+        return WEAPON_ORDER.length;
       case 'relics':
         return RELIC_ORDER.length;
       case 'elements':
@@ -1106,6 +1269,22 @@ export class BuildMenuController {
         return { changed: true, close: false, hpDelta: result.hpDelta, sound: 'upgrade' };
       }
 
+      case 'weapons': {
+        const weaponId: WeaponSlot = WEAPON_ORDER[this.selectedIndex] ?? WEAPON_ORDER[0];
+        const meta = WEAPON_CATALOG[weaponId];
+        if (build.isWeaponUnlocked(weaponId)) {
+          this.setStatus(`${meta.name} ya está adquirida`, 'neutral');
+          return { changed: false, close: false, hpDelta: 0, sound: 'switch' };
+        }
+        const result = build.buyWeapon(weaponId);
+        if (!result.ok) {
+          this.setStatus(result.reason ?? 'Orbes insuficientes', 'error');
+          return { changed: false, close: false, hpDelta: 0, sound: 'error' };
+        }
+        this.setStatus(`${meta.name} adquirida`, 'ok');
+        return { changed: true, close: false, hpDelta: 0, sound: 'upgrade' };
+      }
+
       case 'relics': {
         const relicId: RelicId = RELIC_ORDER[this.selectedIndex] ?? RELIC_ORDER[0];
         const result = build.buyOrToggleRelic(relicId);
@@ -1131,10 +1310,13 @@ export class BuildMenuController {
       }
 
       case 'elements': {
+        if (!build.isWeaponUnlocked(this.selectedWeapon)) {
+          this.selectedWeapon = 'blade';
+        }
         const element: ElementType = ELEMENT_ORDER[this.selectedIndex] ?? ELEMENT_ORDER[0];
         const result = build.selectWeaponElement(this.selectedWeapon, element);
         const meta = ELEMENT_CATALOG[element];
-        const weaponName = this.selectedWeapon === 'blade' ? 'Filo' : 'Látigo';
+        const weaponName = WEAPON_CATALOG[this.selectedWeapon].name;
         if (!result.ok) {
           this.setStatus(result.reason ?? 'No se pudo infundir', 'error');
           return { changed: false, close: false, hpDelta: 0, sound: 'error' };

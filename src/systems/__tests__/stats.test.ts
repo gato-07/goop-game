@@ -5,6 +5,8 @@ import {
   MAX_BRANCH_RANK,
   RELIC_CATALOG,
   STAT_CAPS,
+  WEAPON_CATALOG,
+  WEAPON_ORDER,
   PlayerBuild,
 } from '../stats';
 import {
@@ -80,8 +82,19 @@ describe('PlayerBuild — base stats & reset', () => {
     expect(build.orbs).toBe(0);
     expect(build.maxRelicSlots).toBe(3);
     expect([...build.unlockedElements].sort()).toEqual(['acid', 'magma', 'none']);
+    expect(build.getUnlockedWeapons()).toEqual(['blade']);
+    expect(build.isWeaponUnlocked('blade')).toBe(true);
+    expect(build.isWeaponUnlocked('whip')).toBe(false);
+    expect(build.isWeaponUnlocked('hammer')).toBe(false);
+    expect(build.isWeaponUnlocked('boomerang')).toBe(false);
     expect(build.bladeElement).toBe('none');
     expect(build.whipElement).toBe('none');
+    expect(build.weaponElements).toEqual({
+      blade: 'none',
+      whip: 'none',
+      hammer: 'none',
+      boomerang: 'none',
+    });
   });
 
   it('reset() restores all fields to initial state', () => {
@@ -91,6 +104,9 @@ describe('PlayerBuild — base stats & reset', () => {
     build.buyOrToggleRelic('reflejo_viscoso');
     build.selectWeaponElement('blade', 'cryo');
     build.selectWeaponElement('whip', 'voltaic');
+    build.buyWeapon('whip');
+    build.buyWeapon('hammer');
+    build.selectWeaponElement('hammer', 'magma');
     build.triggerParry();
     build.killSprintTimer = 1.5;
 
@@ -101,8 +117,15 @@ describe('PlayerBuild — base stats & reset', () => {
     expect(build.unlockedRelics.size).toBe(0);
     expect(build.equippedRelics).toEqual([]);
     expect([...build.unlockedElements].sort()).toEqual(['acid', 'magma', 'none']);
+    expect(build.getUnlockedWeapons()).toEqual(['blade']);
     expect(build.bladeElement).toBe('none');
     expect(build.whipElement).toBe('none');
+    expect(build.weaponElements).toEqual({
+      blade: 'none',
+      whip: 'none',
+      hammer: 'none',
+      boomerang: 'none',
+    });
     expect(build.parryGuaranteedCrit).toBe(false);
     expect(build.killSprintTimer).toBe(0);
     expect(build.getStats().maxHp).toBe(300);
@@ -476,6 +499,51 @@ describe('PlayerBuild — independent elemental infusions', () => {
     // Re-selecting already unlocked cryo on whip costs 0
     expect(build.selectWeaponElement('whip', 'cryo')).toEqual({ ok: true });
     expect(build.whipElement).toBe('cryo');
+
+    // Also works independently on hammer and boomerang
+    expect(build.selectWeaponElement('hammer', 'magma')).toEqual({ ok: true });
+    expect(build.selectWeaponElement('boomerang', 'voltaic')).toEqual({ ok: true });
+    expect(build.getWeaponElement('blade')).toBe('cryo');
+    expect(build.getWeaponElement('whip')).toBe('cryo');
+    expect(build.getWeaponElement('hammer')).toBe('magma');
+    expect(build.getWeaponElement('boomerang')).toBe('voltaic');
+  });
+});
+
+describe('PlayerBuild — 4-weapon unlock catalog & purchase', () => {
+  it('starts with only blade unlocked and unlocks whip, hammer, boomerang via buyWeapon', () => {
+    const build = new PlayerBuild();
+    expect(WEAPON_ORDER).toEqual(['blade', 'whip', 'hammer', 'boomerang']);
+    expect(WEAPON_CATALOG.blade.cost).toBe(0);
+    expect(WEAPON_CATALOG.whip.cost).toBe(45);
+    expect(WEAPON_CATALOG.hammer.cost).toBe(65);
+    expect(WEAPON_CATALOG.boomerang.cost).toBe(60);
+
+    // Already owns blade
+    expect(build.buyWeapon('blade')).toEqual({ ok: false, reason: 'Ya desbloqueada' });
+
+    // Insufficient orbs for whip
+    build.addOrbs(40);
+    expect(build.buyWeapon('whip')).toEqual({ ok: false, reason: 'Orbes insuficientes' });
+    expect(build.isWeaponUnlocked('whip')).toBe(false);
+
+    // Buy boomerang, then whip, then hammer; getUnlockedWeapons preserves WEAPON_ORDER
+    build.addOrbs(150); // total 190
+    expect(build.buyWeapon('boomerang')).toEqual({ ok: true });
+    expect(build.orbs).toBe(130);
+    expect(build.getUnlockedWeapons()).toEqual(['blade', 'boomerang']);
+
+    expect(build.buyWeapon('whip')).toEqual({ ok: true });
+    expect(build.orbs).toBe(85);
+    expect(build.getUnlockedWeapons()).toEqual(['blade', 'whip', 'boomerang']);
+
+    expect(build.buyWeapon('hammer')).toEqual({ ok: true });
+    expect(build.orbs).toBe(20);
+    expect(build.getUnlockedWeapons()).toEqual(['blade', 'whip', 'hammer', 'boomerang']);
+
+    // Duplicate purchase rejected
+    expect(build.buyWeapon('hammer')).toEqual({ ok: false, reason: 'Ya desbloqueada' });
+    expect(build.orbs).toBe(20);
   });
 });
 
@@ -506,8 +574,18 @@ describe('BuildMenuController', () => {
     expect(buyMedula.sound).toBe('upgrade');
     expect(build.branches.medula).toBe(1);
 
-    // Switch tabs: branches -> relics -> elements -> branches
+    // Switch tabs: branches -> weapons -> relics -> elements -> branches
     menu.handleKey('Tab', build);
+    expect(menu.activeTab).toBe('weapons');
+    expect(menu.selectedIndex).toBe(0);
+
+    // Unlock whip from weapons tab (index 1)
+    menu.handleKey('KeyS', build);
+    const buyWhip = menu.handleKey('Enter', build);
+    expect(buyWhip.changed).toBe(true);
+    expect(build.isWeaponUnlocked('whip')).toBe(true);
+
+    menu.handleKey('ArrowRight', build);
     expect(menu.activeTab).toBe('relics');
     expect(menu.selectedIndex).toBe(0);
 
@@ -525,9 +603,11 @@ describe('BuildMenuController', () => {
     expect(build.whipElement).toBe('acid');
     expect(build.bladeElement).toBe('none');
 
-    // Left wraps back
+    // Left wraps back: elements -> relics -> weapons -> branches
     menu.handleKey('KeyA', build);
     expect(menu.activeTab).toBe('relics');
+    menu.handleKey('ArrowLeft', build);
+    expect(menu.activeTab).toBe('weapons');
     menu.handleKey('ArrowLeft', build);
     expect(menu.activeTab).toBe('branches');
 
@@ -554,14 +634,20 @@ describe('BuildMenuController', () => {
     const closeClick = menu.handleClick(850, 52, build);
     expect(closeClick.close).toBe(true);
 
-    // Click Reliquias tab (middle tab in right pane)
-    const tabClick = menu.handleClick(600, 104, build);
+    // Click Armas tab (2nd tab in right pane)
+    const weaponsClick = menu.handleClick(550, 104, build);
+    expect(weaponsClick.changed).toBe(true);
+    expect(menu.activeTab).toBe('weapons');
+    expect(() => menu.render(ctx, 960, 540, build, 300, 4)).not.toThrow();
+
+    // Click Reliquias tab (3rd tab in right pane)
+    const tabClick = menu.handleClick(690, 104, build);
     expect(tabClick.changed).toBe(true);
     expect(menu.activeTab).toBe('relics');
     expect(() => menu.render(ctx, 960, 540, build, 300, 4)).not.toThrow();
 
-    // Click Elementos tab
-    const elemClick = menu.handleClick(800, 104, build);
+    // Click Elementos tab (4th tab in right pane)
+    const elemClick = menu.handleClick(830, 104, build);
     expect(elemClick.changed).toBe(true);
     expect(menu.activeTab).toBe('elements');
     expect(() => menu.render(ctx, 960, 540, build, 300, 4)).not.toThrow();

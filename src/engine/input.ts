@@ -11,6 +11,8 @@ export type Action =
   | 'switchWeapon'
   | 'weaponBlade'
   | 'weaponWhip'
+  | 'weaponHammer'
+  | 'weaponBoomerang'
   | 'shoot'
   | 'dash'
   | 'menu'
@@ -43,6 +45,8 @@ const KEY_BINDINGS: Record<string, Action[]> = {
   Tab: ['switchWeapon'],
   Digit1: ['weaponBlade'],
   Digit2: ['weaponWhip'],
+  Digit3: ['weaponHammer'],
+  Digit4: ['weaponBoomerang'],
   KeyI: ['menu'],
   KeyE: ['menu'],
   Escape: ['pause'],
@@ -66,6 +70,7 @@ export class InputManager {
   private virtualQueuedPressed = new Set<Action>();
   private virtualMove: Vec2 = { x: 0, y: 0 };
   private virtualHeld = new Set<Action>();
+  private mouseHeld = new Set<Action>();
   private lastTouchTime = -Infinity;
   private pendingClick: Vec2 | null = null;
   private canvas: HTMLCanvasElement | null = null;
@@ -113,6 +118,7 @@ export class InputManager {
 
   private readonly onBlur = (): void => {
     this.heldCodes.clear();
+    this.mouseHeld.clear();
     this.downActions.clear();
     this.queuedPressed.clear();
     this.pendingClick = null;
@@ -153,11 +159,18 @@ export class InputManager {
     if (e.button === 0) {
       this.pendingClick = { x: pos.x, y: pos.y };
       this.queuedPressed.add('melee');
+      this.mouseHeld.add('melee');
     } else if (e.button === 1) {
       e.preventDefault();
       this.queuedPressed.add('special');
     } else if (e.button === 2) {
       this.queuedPressed.add('shoot');
+    }
+  };
+
+  private readonly onMouseUp = (e: MouseEvent): void => {
+    if (e.button === 0) {
+      this.mouseHeld.delete('melee');
     }
   };
 
@@ -169,6 +182,7 @@ export class InputManager {
     this.detach();
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('blur', this.onBlur);
     if (canvas) {
       this.canvas = canvas;
@@ -182,6 +196,7 @@ export class InputManager {
   detach(): void {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('blur', this.onBlur);
     if (this.canvas) {
       this.canvas.removeEventListener('mousemove', this.onMouseMove);
@@ -190,6 +205,7 @@ export class InputManager {
       this.canvas.removeEventListener('contextmenu', this.onContextMenu);
       this.canvas = null;
     }
+    this.mouseHeld.clear();
     this.pendingClick = null;
     this.clearVirtualInputs();
   }
@@ -253,6 +269,9 @@ export class InputManager {
       }
     }
     for (const action of this.virtualHeld) {
+      this.downActions.add(action);
+    }
+    for (const action of this.mouseHeld) {
       this.downActions.add(action);
     }
   }

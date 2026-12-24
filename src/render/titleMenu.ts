@@ -1,3 +1,16 @@
+import {
+  type SettingsChange,
+  type SettingsControlId,
+  type SettingsHitRect,
+  type SettingsMenuState,
+  computeVolumeFromBarClick,
+  cycleSettingsTouchMode,
+  getSettingsControlRects,
+  getSettingsPanelLayout,
+  renderSettingsPanel,
+  stepVolume,
+} from './settingsPanel';
+
 export type TitleScreenView = 'main' | 'leaderboard' | 'settings';
 export type TitleMenuAction =
   | 'none'
@@ -13,6 +26,7 @@ export type TitleMenuAction =
 export interface TitleMenuActionResult {
   action: TitleMenuAction;
   sound?: 'confirm' | 'switch';
+  settingsChange?: SettingsChange;
 }
 
 export type TitleButtonId =
@@ -22,7 +36,8 @@ export type TitleButtonId =
   | 'settings'
   | 'auth'
   | 'refresh'
-  | 'back';
+  | 'back'
+  | SettingsControlId;
 
 export interface TitleHitRect {
   id: TitleButtonId;
@@ -75,6 +90,8 @@ const DEFAULT_VIEW_W = 960;
 const DEFAULT_VIEW_H = 540;
 const FONT_FAMILY = '"Inter", "Segoe UI", system-ui, sans-serif';
 const MAIN_MENU_COUNT = 4;
+const SETTINGS_ROW_COUNT = 3;
+const SETTINGS_Y_OFFSET = 16;
 
 const PARTICLES: readonly DecorativeParticle[] = Array.from({ length: 22 }, (_, i) => {
   const s = (i * 0.61803398875) % 1;
@@ -140,12 +157,14 @@ function containsPoint(rect: TitleHitRect, x: number, y: number): boolean {
   return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
 }
 
-function getSettingsPanelLayout(viewW: number, viewH: number): PanelLayout {
-  const w = Math.min(460, Math.max(260, viewW - 40));
-  const h = Math.min(288, Math.max(210, viewH - 120));
-  const x = Math.floor((viewW - w) / 2);
-  const y = Math.floor(Math.max(24, Math.min((viewH - h) / 2 + 18, viewH - h - 24)));
-  return { x, y, w, h };
+function isSettingsControlId(id: TitleButtonId | null): id is SettingsControlId {
+  return (
+    id === 'vol_down' ||
+    id === 'vol_bar' ||
+    id === 'vol_up' ||
+    id === 'touch_toggle' ||
+    id === 'back'
+  );
 }
 
 function getLeaderboardPanelLayout(viewW: number, viewH: number): PanelLayout {
@@ -162,12 +181,7 @@ export function getTitleHitRects(
   viewH: number,
 ): TitleHitRect[] {
   if (view === 'settings') {
-    const panel = getSettingsPanelLayout(viewW, viewH);
-    const btnW = Math.min(240, Math.max(160, panel.w - 56));
-    const btnH = viewH < 400 ? 42 : 48;
-    const btnX = Math.floor((viewW - btnW) / 2);
-    const btnY = Math.floor(panel.y + panel.h - btnH - 40);
-    return [{ id: 'back', x: btnX, y: btnY, w: btnW, h: btnH }];
+    return getSettingsControlRects(viewW, viewH, SETTINGS_Y_OFFSET);
   }
 
   if (view === 'leaderboard') {
@@ -212,15 +226,25 @@ export function getTitleHitRects(
 export class TitleMenuController {
   public view: TitleScreenView = 'main';
   public selectedIndex = 0;
+  public settingsRowIndex = 0;
   public hoveredButtonId: TitleButtonId | null = null;
   public userAuthenticated = false;
 
   private lastViewW = DEFAULT_VIEW_W;
   private lastViewH = DEFAULT_VIEW_H;
+  private lastSettings: SettingsMenuState = { volume: 1, touchControlsMode: 'auto' };
+
+  public setSettingsState(settings: SettingsMenuState): void {
+    this.lastSettings = {
+      volume: stepVolume(settings.volume, 0),
+      touchControlsMode: settings.touchControlsMode,
+    };
+  }
 
   public reset(): void {
     this.view = 'main';
     this.selectedIndex = 0;
+    this.settingsRowIndex = 0;
     this.hoveredButtonId = null;
   }
 
@@ -242,6 +266,14 @@ export class TitleMenuController {
             this.selectedIndex = 2;
           } else if (rect.id === 'settings') {
             this.selectedIndex = 3;
+          }
+        } else if (this.view === 'settings') {
+          if (rect.id === 'vol_down' || rect.id === 'vol_bar' || rect.id === 'vol_up') {
+            this.settingsRowIndex = 0;
+          } else if (rect.id === 'touch_toggle') {
+            this.settingsRowIndex = 1;
+          } else if (rect.id === 'back') {
+            this.settingsRowIndex = 2;
           }
         }
         return true;
@@ -286,6 +318,7 @@ export class TitleMenuController {
         }
         if (rect.id === 'settings') {
           this.selectedIndex = 3;
+          this.settingsRowIndex = 0;
           this.view = 'settings';
           this.hoveredButtonId = null;
           return { action: 'open_settings', sound: 'switch' };
@@ -307,11 +340,41 @@ export class TitleMenuController {
           this.hoveredButtonId = null;
           return { action: 'back', sound: 'switch' };
         }
-      } else if (rect.id === 'back') {
-        this.view = 'main';
-        this.selectedIndex = 3;
-        this.hoveredButtonId = null;
-        return { action: 'back', sound: 'switch' };
+      } else {
+        if (rect.id === 'vol_down') {
+          const nextVol = stepVolume(this.lastSettings.volume, -0.1);
+          this.lastSettings = { ...this.lastSettings, volume: nextVol };
+          this.settingsRowIndex = 0;
+          return { action: 'none', sound: 'switch', settingsChange: { volume: nextVol } };
+        }
+        if (rect.id === 'vol_up') {
+          const nextVol = stepVolume(this.lastSettings.volume, 0.1);
+          this.lastSettings = { ...this.lastSettings, volume: nextVol };
+          this.settingsRowIndex = 0;
+          return { action: 'none', sound: 'switch', settingsChange: { volume: nextVol } };
+        }
+        if (rect.id === 'vol_bar') {
+          const nextVol = computeVolumeFromBarClick(x, rect as SettingsHitRect);
+          this.lastSettings = { ...this.lastSettings, volume: nextVol };
+          this.settingsRowIndex = 0;
+          return { action: 'none', sound: 'switch', settingsChange: { volume: nextVol } };
+        }
+        if (rect.id === 'touch_toggle') {
+          const nextMode = cycleSettingsTouchMode(this.lastSettings.touchControlsMode, 1);
+          this.lastSettings = { ...this.lastSettings, touchControlsMode: nextMode };
+          this.settingsRowIndex = 1;
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { touchControlsMode: nextMode },
+          };
+        }
+        if (rect.id === 'back') {
+          this.view = 'main';
+          this.selectedIndex = 3;
+          this.hoveredButtonId = null;
+          return { action: 'back', sound: 'switch' };
+        }
       }
     }
 
@@ -346,6 +409,7 @@ export class TitleMenuController {
             this.hoveredButtonId = null;
             return { action: 'open_leaderboard', sound: 'switch' };
           }
+          this.settingsRowIndex = 0;
           this.view = 'settings';
           this.hoveredButtonId = null;
           return { action: 'open_settings', sound: 'switch' };
@@ -355,17 +419,97 @@ export class TitleMenuController {
       }
     }
 
+    if (this.view === 'leaderboard') {
+      switch (code) {
+        case 'Escape':
+        case 'Backspace':
+        case 'Enter':
+        case 'Space':
+          this.view = 'main';
+          this.selectedIndex = 2;
+          this.hoveredButtonId = null;
+          return { action: 'back', sound: 'switch' };
+
+        default:
+          return { action: 'none' };
+      }
+    }
+
+    // Settings view keyboard handling
     switch (code) {
       case 'Escape':
       case 'Backspace':
-      case 'Enter':
-      case 'Space': {
-        const restoreIdx = this.view === 'leaderboard' ? 2 : 3;
         this.view = 'main';
-        this.selectedIndex = restoreIdx;
+        this.selectedIndex = 3;
         this.hoveredButtonId = null;
         return { action: 'back', sound: 'switch' };
-      }
+
+      case 'ArrowUp':
+      case 'KeyW':
+        this.settingsRowIndex =
+          (this.settingsRowIndex + SETTINGS_ROW_COUNT - 1) % SETTINGS_ROW_COUNT;
+        return { action: 'none', sound: 'switch' };
+
+      case 'ArrowDown':
+      case 'KeyS':
+      case 'Tab':
+        this.settingsRowIndex = (this.settingsRowIndex + 1) % SETTINGS_ROW_COUNT;
+        return { action: 'none', sound: 'switch' };
+
+      case 'ArrowLeft':
+      case 'KeyA':
+        if (this.settingsRowIndex === 0) {
+          const nextVol = stepVolume(this.lastSettings.volume, -0.1);
+          this.lastSettings = { ...this.lastSettings, volume: nextVol };
+          return { action: 'none', sound: 'switch', settingsChange: { volume: nextVol } };
+        }
+        if (this.settingsRowIndex === 1) {
+          const nextMode = cycleSettingsTouchMode(this.lastSettings.touchControlsMode, -1);
+          this.lastSettings = { ...this.lastSettings, touchControlsMode: nextMode };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { touchControlsMode: nextMode },
+          };
+        }
+        return { action: 'none' };
+
+      case 'ArrowRight':
+      case 'KeyD':
+        if (this.settingsRowIndex === 0) {
+          const nextVol = stepVolume(this.lastSettings.volume, 0.1);
+          this.lastSettings = { ...this.lastSettings, volume: nextVol };
+          return { action: 'none', sound: 'switch', settingsChange: { volume: nextVol } };
+        }
+        if (this.settingsRowIndex === 1) {
+          const nextMode = cycleSettingsTouchMode(this.lastSettings.touchControlsMode, 1);
+          this.lastSettings = { ...this.lastSettings, touchControlsMode: nextMode };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { touchControlsMode: nextMode },
+          };
+        }
+        return { action: 'none' };
+
+      case 'Enter':
+      case 'Space':
+        if (this.settingsRowIndex === 1) {
+          const nextMode = cycleSettingsTouchMode(this.lastSettings.touchControlsMode, 1);
+          this.lastSettings = { ...this.lastSettings, touchControlsMode: nextMode };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { touchControlsMode: nextMode },
+          };
+        }
+        if (this.settingsRowIndex === 2) {
+          this.view = 'main';
+          this.selectedIndex = 3;
+          this.hoveredButtonId = null;
+          return { action: 'back', sound: 'switch' };
+        }
+        return { action: 'none' };
 
       default:
         return { action: 'none' };
@@ -379,9 +523,14 @@ export class TitleMenuController {
     worldTime: number,
     userStatus?: TitleUserStatus,
     leaderboardState?: TitleLeaderboardState,
+    settings?: SettingsMenuState,
   ): void {
     this.lastViewW = viewW;
     this.lastViewH = viewH;
+
+    if (settings) {
+      this.setSettingsState(settings);
+    }
 
     const safeUser: TitleUserStatus = userStatus ?? {
       authenticated: false,
@@ -405,7 +554,7 @@ export class TitleMenuController {
     } else if (this.view === 'leaderboard') {
       this.renderLeaderboardView(ctx, viewW, viewH, rects, safeUser, safeBoard);
     } else {
-      this.renderSettingsView(ctx, viewW, viewH, worldTime, rects);
+      this.renderSettingsView(ctx, viewW, viewH, worldTime);
     }
 
     ctx.restore();
@@ -787,86 +936,23 @@ export class TitleMenuController {
     viewW: number,
     viewH: number,
     worldTime: number,
-    rects: TitleHitRect[],
   ): void {
-    const panel = getSettingsPanelLayout(viewW, viewH);
-    const backRect = rects[0];
+    const panel = getSettingsPanelLayout(viewW, viewH, SETTINGS_Y_OFFSET);
 
     if (panel.y >= 92) {
       this.renderLogo(ctx, viewW, Math.max(46, panel.y * 0.5), 42, worldTime, false);
     }
 
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-    ctx.shadowBlur = 28;
-    fillRoundedRect(
+    const hoveredControl = isSettingsControlId(this.hoveredButtonId) ? this.hoveredButtonId : null;
+    renderSettingsPanel(
       ctx,
-      panel.x,
-      panel.y,
-      panel.w,
-      panel.h,
-      16,
-      'rgba(12, 18, 34, 0.94)',
-      'rgba(148, 163, 184, 0.34)',
-      1.5,
+      viewW,
+      viewH,
+      this.lastSettings,
+      this.settingsRowIndex,
+      hoveredControl,
+      SETTINGS_Y_OFFSET,
     );
-    ctx.restore();
-
-    const centerX = viewW / 2;
-    const headerY = panel.y + 34;
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `700 22px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText('Configuraciones', centerX, headerY);
-
-    const divPad = 28;
-    const divY = panel.y + 58;
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(panel.x + divPad, divY);
-    ctx.lineTo(panel.x + panel.w - divPad, divY);
-    ctx.stroke();
-
-    const badgeW = Math.min(220, panel.w - 48);
-    const badgeH = 42;
-    const badgeX = Math.floor(centerX - badgeW / 2);
-    const spaceTop = divY + 14;
-    const spaceBottom = backRect.y - 14;
-    const availableH = Math.max(76, spaceBottom - spaceTop);
-    const badgeY = Math.floor(spaceTop + availableH * 0.14);
-
-    fillRoundedRect(
-      ctx,
-      badgeX,
-      badgeY,
-      badgeW,
-      badgeH,
-      21,
-      'rgba(251, 191, 36, 0.14)',
-      'rgba(251, 191, 36, 0.58)',
-      1.5,
-    );
-    ctx.font = `700 17px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#fde68a';
-    ctx.fillText('Próximamente', centerX, badgeY + badgeH / 2);
-
-    ctx.font = `500 ${panel.w < 340 ? 11.5 : 13}px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText(
-      'Esta sección estará disponible en una futura actualización.',
-      centerX,
-      Math.min(spaceBottom - 10, badgeY + badgeH + 26),
-    );
-
-    const isBackFocused = this.hoveredButtonId === 'back';
-    this.renderSecondaryButton(ctx, backRect, 'Volver', isBackFocused);
-
-    ctx.font = `500 11px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText('[ESC / Enter] Volver', centerX, panel.y + panel.h - 18);
   }
 
   private renderPrimaryButton(

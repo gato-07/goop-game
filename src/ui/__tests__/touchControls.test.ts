@@ -3,6 +3,7 @@ import {
   TouchControlsController,
   computeJoystickVector,
   isTouchCapableDevice,
+  type TouchDisplayMode,
   type TouchInputSink,
 } from '../touchControls';
 
@@ -77,12 +78,17 @@ class MockEventTarget {
 class MockElement extends MockEventTarget {
   public readonly classList = new MockClassList();
   public readonly attributes = new Map<string, string>();
+  public readonly dataset: Record<string, string | undefined> = {};
   public readonly style: { transform: string } = { transform: '' };
   public textContent = '';
   public rect = { left: 0, top: 0, width: 100, height: 100 };
 
   public setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
+  }
+
+  public removeAttribute(name: string): void {
+    this.attributes.delete(name);
   }
 
   public getAttribute(name: string): string | undefined {
@@ -165,12 +171,14 @@ function createSink(): TouchInputSink & {
   setTouchMode: ReturnType<typeof vi.fn>;
   setVirtualMove: ReturnType<typeof vi.fn>;
   pressVirtualAction: ReturnType<typeof vi.fn>;
+  setVirtualActionHeld: ReturnType<typeof vi.fn>;
   onFirstGesture: ReturnType<typeof vi.fn>;
 } {
   return {
     setTouchMode: vi.fn(),
     setVirtualMove: vi.fn(),
     pressVirtualAction: vi.fn(),
+    setVirtualActionHeld: vi.fn(),
     onFirstGesture: vi.fn(),
   };
 }
@@ -312,6 +320,13 @@ describe('TouchControlsController', () => {
         canShoot: true,
       }),
     ).not.toThrow();
+    expect(controller.getDisplayMode()).toBe('auto');
+    expect(() => controller.setDisplayMode('on')).not.toThrow();
+    expect(controller.getDisplayMode()).toBe('on');
+    expect(() => controller.setDisplayMode('off')).not.toThrow();
+    expect(controller.getDisplayMode()).toBe('off');
+    expect(() => controller.setDisplayMode('auto')).not.toThrow();
+    expect(controller.isMobileActive()).toBe(false);
     expect(() => controller.detach()).not.toThrow();
     expect(sink.setTouchMode).not.toHaveBeenCalled();
   });
@@ -400,22 +415,29 @@ describe('TouchControlsController', () => {
     expect(dom.elements['touch-btn-shoot'].classList.contains('pressed')).toBe(true);
     expect(sink.pressVirtualAction).toHaveBeenNthCalledWith(1, 'melee');
     expect(sink.pressVirtualAction).toHaveBeenNthCalledWith(2, 'shoot');
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('melee', true);
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('shoot', true);
 
+    // Holding attack charges weapon special instead of auto-repeating melee; shoot still repeats at 240ms
     vi.advanceTimersByTime(150);
     expect(
       sink.pressVirtualAction.mock.calls.filter(([action]) => action === 'melee'),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(
       sink.pressVirtualAction.mock.calls.filter(([action]) => action === 'shoot'),
     ).toHaveLength(1);
 
     vi.advanceTimersByTime(90); // total 240ms
     expect(
+      sink.pressVirtualAction.mock.calls.filter(([action]) => action === 'melee'),
+    ).toHaveLength(1);
+    expect(
       sink.pressVirtualAction.mock.calls.filter(([action]) => action === 'shoot'),
     ).toHaveLength(2);
 
-    // Hide controls -> clears repeat intervals, resets joystick knob/move and .pressed
+    // Hide controls -> clears repeat intervals, releases held actions, resets joystick knob/move and .pressed
     sink.pressVirtualAction.mockClear();
+    sink.setVirtualActionHeld.mockClear();
     sink.setVirtualMove.mockClear();
 
     controller.syncHudState({
@@ -435,6 +457,8 @@ describe('TouchControlsController', () => {
     expect(dom.elements['touch-btn-attack'].classList.contains('pressed')).toBe(false);
     expect(dom.elements['touch-btn-shoot'].classList.contains('pressed')).toBe(false);
     expect(sink.setVirtualMove).toHaveBeenCalledWith(0, 0);
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('melee', false);
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('shoot', false);
 
     vi.advanceTimersByTime(1000);
     expect(sink.pressVirtualAction).not.toHaveBeenCalled();
@@ -478,6 +502,405 @@ describe('TouchControlsController', () => {
 
     dom.windowTarget.dispatch('touchstart');
     expect(sink.onFirstGesture).toHaveBeenCalledTimes(1);
+
+    controller.detach();
+  });
+
+  it('defaults to auto mode: hidden on non-touch PC, visible on touch-capable device', () => {
+    const hudState = {
+      visible: true,
+      weapon: 'blade' as const,
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+    };
+
+    const pcDom = createMockDom({ maxTouchPoints: 0, coarsePointer: false });
+    const pcController = new TouchControlsController();
+    const pcSink = createSink();
+    expect(pcController.getDisplayMode()).toBe<TouchDisplayMode>('auto');
+    pcController.attach(pcSink);
+    pcController.syncHudState(hudState);
+    expect(pcController.isMobileActive()).toBe(false);
+    expect(pcDom.documentTarget.body.classList.contains('mobile-view')).toBe(false);
+    expect(pcDom.elements['touch-controls'].classList.contains('hidden')).toBe(true);
+    pcController.detach();
+
+    const touchDom = createMockDom({ maxTouchPoints: 5, coarsePointer: true });
+    const touchController = new TouchControlsController();
+    const touchSink = createSink();
+    expect(touchController.getDisplayMode()).toBe<TouchDisplayMode>('auto');
+    touchController.attach(touchSink);
+    touchController.syncHudState(hudState);
+    expect(touchController.isMobileActive()).toBe(true);
+    expect(touchDom.documentTarget.body.classList.contains('mobile-view')).toBe(true);
+    expect(touchDom.elements['touch-controls'].classList.contains('hidden')).toBe(false);
+    touchController.detach();
+  });
+
+  it('supports setDisplayMode("on") on non-touch PC without forcing setTouchMode(true) until touch', () => {
+    const dom = createMockDom({ maxTouchPoints: 0, coarsePointer: false });
+    const controller = new TouchControlsController();
+    const sink = createSink();
+
+    controller.attach(sink);
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+    });
+
+    expect(controller.isMobileActive()).toBe(false);
+    expect(dom.elements['touch-controls'].classList.contains('hidden')).toBe(true);
+
+    controller.setDisplayMode('on');
+    expect(controller.getDisplayMode()).toBe('on');
+    expect(controller.isMobileActive()).toBe(true);
+    expect(dom.documentTarget.body.classList.contains('mobile-view')).toBe(true);
+    expect(dom.elements['touch-controls'].classList.contains('hidden')).toBe(false);
+    expect(dom.elements['touch-controls'].getAttribute('aria-hidden')).toBe('false');
+    expect(sink.setTouchMode).not.toHaveBeenCalled();
+
+    // Mouse pointer clicks/drags drive virtual joystick & buttons without enabling touch mode
+    dom.elements['touch-joystick'].dispatch('pointerdown', {
+      pointerId: 10,
+      pointerType: 'mouse',
+      clientX: 90,
+      clientY: 50,
+      cancelable: true,
+      preventDefault: vi.fn(),
+    });
+    expect(sink.setVirtualMove).toHaveBeenLastCalledWith(1, 0);
+    expect(sink.setTouchMode).not.toHaveBeenCalled();
+
+    dom.elements['touch-btn-attack'].dispatch('pointerdown', {
+      pointerId: 11,
+      pointerType: 'mouse',
+      cancelable: true,
+      preventDefault: vi.fn(),
+    });
+    expect(sink.pressVirtualAction).toHaveBeenCalledWith('melee');
+    expect(sink.setTouchMode).not.toHaveBeenCalled();
+
+    // Switching back to 'auto' on non-touch PC hides controls and resets active inputs
+    sink.pressVirtualAction.mockClear();
+    sink.setVirtualMove.mockClear();
+    controller.setDisplayMode('auto');
+    expect(controller.getDisplayMode()).toBe('auto');
+    expect(controller.isMobileActive()).toBe(false);
+    expect(dom.documentTarget.body.classList.contains('mobile-view')).toBe(false);
+    expect(dom.elements['touch-controls'].classList.contains('hidden')).toBe(true);
+    expect(sink.setVirtualMove).toHaveBeenCalledWith(0, 0);
+
+    vi.advanceTimersByTime(500);
+    expect(sink.pressVirtualAction).not.toHaveBeenCalled();
+
+    controller.detach();
+  });
+
+  it('supports setDisplayMode("off") on touch devices: hides controls, clears repeats, resets joystick, and restores on "auto"', () => {
+    const dom = createMockDom({ maxTouchPoints: 5, coarsePointer: true });
+    const controller = new TouchControlsController();
+    const sink = createSink();
+
+    controller.attach(sink);
+    controller.syncHudState({
+      visible: true,
+      weapon: 'whip',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+    });
+
+    expect(controller.isMobileActive()).toBe(true);
+    expect(dom.elements['touch-controls'].classList.contains('hidden')).toBe(false);
+
+    // Hold joystick and melee button
+    dom.elements['touch-joystick'].dispatch('pointerdown', {
+      pointerId: 1,
+      pointerType: 'touch',
+      clientX: 90,
+      clientY: 50,
+      cancelable: true,
+      preventDefault: vi.fn(),
+    });
+    dom.elements['touch-btn-attack'].dispatch('pointerdown', {
+      pointerId: 2,
+      pointerType: 'touch',
+      cancelable: true,
+      preventDefault: vi.fn(),
+    });
+    expect(dom.elements['touch-joystick-knob'].style.transform).toBe('translate3d(40px, 0px, 0px)');
+    expect(sink.setVirtualMove).toHaveBeenLastCalledWith(1, 0);
+
+    sink.pressVirtualAction.mockClear();
+    sink.setVirtualMove.mockClear();
+
+    // Turn off touch controls
+    controller.setDisplayMode('off');
+    expect(controller.getDisplayMode()).toBe('off');
+    expect(controller.isMobileActive()).toBe(false);
+    expect(dom.documentTarget.body.classList.contains('mobile-view')).toBe(false);
+    expect(dom.elements['touch-controls'].classList.contains('hidden')).toBe(true);
+    expect(dom.elements['touch-controls'].getAttribute('aria-hidden')).toBe('true');
+    expect(dom.elements['touch-joystick'].classList.contains('pressed')).toBe(false);
+    expect(dom.elements['touch-joystick-knob'].style.transform).toBe('translate3d(0px, 0px, 0px)');
+    expect(dom.elements['touch-btn-attack'].classList.contains('pressed')).toBe(false);
+    expect(sink.setVirtualMove).toHaveBeenCalledWith(0, 0);
+
+    vi.advanceTimersByTime(1000);
+    expect(sink.pressVirtualAction).not.toHaveBeenCalled();
+
+    // Dynamic touchstart while 'off' must NOT re-enable controls
+    dom.windowTarget.dispatch('touchstart');
+    expect(controller.isMobileActive()).toBe(false);
+    expect(dom.elements['touch-controls'].classList.contains('hidden')).toBe(true);
+
+    // Switching back to 'auto' restores visibility immediately on touch-capable device
+    controller.setDisplayMode('auto');
+    expect(controller.getDisplayMode()).toBe('auto');
+    expect(controller.isMobileActive()).toBe(true);
+    expect(dom.documentTarget.body.classList.contains('mobile-view')).toBe(true);
+    expect(dom.elements['touch-controls'].classList.contains('hidden')).toBe(false);
+
+    controller.detach();
+  });
+
+  it('records touchDetected and fires onFirstGesture while mode is "off", activating immediately when switched to "auto"', () => {
+    const dom = createMockDom({ maxTouchPoints: 0, coarsePointer: false });
+    const controller = new TouchControlsController();
+    const sink = createSink();
+
+    controller.setDisplayMode('off');
+    controller.attach(sink);
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+    });
+
+    expect(controller.isMobileActive()).toBe(false);
+    dom.windowTarget.dispatch('touchstart');
+    expect(controller.isMobileActive()).toBe(false);
+    expect(dom.elements['touch-controls'].classList.contains('hidden')).toBe(true);
+    expect(sink.onFirstGesture).toHaveBeenCalledTimes(1);
+    expect(sink.setTouchMode).not.toHaveBeenCalled();
+
+    // Second touchstart does not duplicate onFirstGesture
+    dom.windowTarget.dispatch('touchstart');
+    expect(sink.onFirstGesture).toHaveBeenCalledTimes(1);
+
+    // Switching back to 'auto' activates immediately because touch was detected
+    controller.setDisplayMode('auto');
+    expect(controller.isMobileActive()).toBe(true);
+    expect(dom.documentTarget.body.classList.contains('mobile-view')).toBe(true);
+    expect(dom.elements['touch-controls'].classList.contains('hidden')).toBe(false);
+    expect(sink.setTouchMode).toHaveBeenCalledWith(true);
+
+    controller.detach();
+  });
+
+  it('tracks melee hold-to-charge via setVirtualActionHeld on press, release, blur, and hide', () => {
+    const dom = createMockDom({ maxTouchPoints: 5 });
+    const controller = new TouchControlsController();
+    const sink = createSink();
+
+    controller.attach(sink);
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      weaponChargeRatio: 0,
+    });
+
+    expect(dom.elements['touch-btn-attack'].classList.contains('charging')).toBe(false);
+
+    // Press attack -> immediate melee press + held true
+    dom.elements['touch-btn-attack'].dispatch('pointerdown', {
+      pointerId: 7,
+      pointerType: 'touch',
+      cancelable: true,
+      preventDefault: vi.fn(),
+    });
+    expect(sink.pressVirtualAction).toHaveBeenCalledWith('melee');
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('melee', true);
+
+    // Charge ratio > 0.08 adds .charging class; <= 0.08 removes it
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      weaponChargeRatio: 0.42,
+    });
+    expect(dom.elements['touch-btn-attack'].classList.contains('charging')).toBe(true);
+
+    // Release pointer -> held false
+    dom.windowTarget.dispatch('pointerup', { pointerId: 7 });
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('melee', false);
+
+    // Charge drops back to 0 -> .charging removed
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      weaponChargeRatio: 0.05,
+    });
+    expect(dom.elements['touch-btn-attack'].classList.contains('charging')).toBe(false);
+
+    // Press again and trigger window blur -> held false
+    sink.setVirtualActionHeld.mockClear();
+    dom.elements['touch-btn-attack'].dispatch('pointerdown', {
+      pointerId: 8,
+      pointerType: 'touch',
+      cancelable: true,
+      preventDefault: vi.fn(),
+    });
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('melee', true);
+
+    dom.windowTarget.dispatch('blur');
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('melee', false);
+
+    // Press again and hide HUD -> held false + .charging cleared
+    sink.setVirtualActionHeld.mockClear();
+    dom.elements['touch-btn-attack'].dispatch('pointerdown', {
+      pointerId: 9,
+      pointerType: 'touch',
+      cancelable: true,
+      preventDefault: vi.fn(),
+    });
+    controller.syncHudState({
+      visible: false,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      weaponChargeRatio: 0.9,
+    });
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('melee', false);
+    expect(dom.elements['touch-btn-attack'].classList.contains('charging')).toBe(false);
+
+    controller.detach();
+  });
+
+  it('updates elemental magic button label, data-element attribute, and magic cooldown state', () => {
+    const dom = createMockDom({ maxTouchPoints: 5 });
+    const controller = new TouchControlsController();
+    const sink = createSink();
+
+    controller.attach(sink);
+
+    const cases: Array<{ element: 'acid' | 'magma' | 'cryo' | 'voltaic'; label: string }> = [
+      { element: 'acid', label: 'ÁCIDO' },
+      { element: 'magma', label: 'MAGMA' },
+      { element: 'cryo', label: 'CRIO' },
+      { element: 'voltaic', label: 'RAYO' },
+    ];
+
+    for (const { element, label } of cases) {
+      controller.syncHudState({
+        visible: true,
+        weapon: 'blade',
+        muted: false,
+        specialReady: false,
+        specialCooldownSec: 5.0,
+        dashReady: true,
+        canShoot: true,
+        magicElement: element,
+        magicReady: true,
+        magicCooldownSec: 0,
+      });
+
+      expect(dom.elements['touch-special-label'].textContent).toBe(label);
+      expect(dom.elements['touch-btn-special'].dataset.element).toBe(element);
+      expect(dom.elements['touch-btn-special'].getAttribute('data-element')).toBe(element);
+      expect(dom.elements['touch-btn-special'].classList.contains('on-cooldown')).toBe(false);
+      expect(dom.elements['touch-special-cd'].textContent).toBe('');
+    }
+
+    // Cooldown driven by magicReady / magicCooldownSec when provided
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      magicElement: 'cryo',
+      magicReady: false,
+      magicCooldownSec: 3.7,
+    });
+    expect(dom.elements['touch-special-label'].textContent).toBe('CRIO');
+    expect(dom.elements['touch-btn-special'].classList.contains('on-cooldown')).toBe(true);
+    expect(dom.elements['touch-special-cd'].textContent).toBe('3.7s');
+
+    controller.detach();
+  });
+
+  it('updates weapon/special labels for hammer and boomerang and dims swap button when <= 1 weapon unlocked', () => {
+    const dom = createMockDom({ maxTouchPoints: 5 });
+    const controller = new TouchControlsController();
+    const sink = createSink();
+
+    controller.attach(sink);
+
+    controller.syncHudState({
+      visible: true,
+      weapon: 'hammer',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      unlockedWeaponCount: 1,
+    });
+
+    expect(dom.elements['touch-weapon-label'].textContent).toBe('MARTILLO');
+    expect(dom.elements['touch-special-label'].textContent).toBe('SLAM');
+    expect(dom.elements['touch-btn-weapon'].classList.contains('no-energy')).toBe(true);
+    expect(dom.elements['touch-btn-weapon'].getAttribute('aria-disabled')).toBe('true');
+
+    controller.syncHudState({
+      visible: true,
+      weapon: 'boomerang',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      unlockedWeaponCount: 4,
+    });
+
+    expect(dom.elements['touch-weapon-label'].textContent).toBe('BÚMERAN');
+    expect(dom.elements['touch-special-label'].textContent).toBe('TRÍO');
+    expect(dom.elements['touch-btn-weapon'].classList.contains('no-energy')).toBe(false);
+    expect(dom.elements['touch-btn-weapon'].getAttribute('aria-disabled')).toBe('false');
 
     controller.detach();
   });

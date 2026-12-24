@@ -83,11 +83,14 @@ export class SoundEngine {
   private static readonly MIN_FREQ = 30;
   private static readonly EPSILON_GAIN = 0.0001;
   private static readonly NOISE_DURATION_SEC = 0.5;
+  private static readonly BASE_MASTER_GAIN = 0.85;
 
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   public muted = false;
+  public volume = 1;
+  private lastNonZeroVolume = 1;
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -109,7 +112,7 @@ export class SoundEngine {
 
     if (!this.masterGain) {
       const master = this.ctx.createGain();
-      master.gain.value = 0.85;
+      master.gain.value = SoundEngine.BASE_MASTER_GAIN * this.volume;
 
       if (typeof this.ctx.createDynamicsCompressor === 'function') {
         const comp = this.ctx.createDynamicsCompressor();
@@ -500,8 +503,37 @@ export class SoundEngine {
     }
   }
 
+  public setVolume(level: number): void {
+    if (!Number.isFinite(level)) return;
+    const clamped = Math.min(1, Math.max(0, level));
+    this.volume = clamped;
+
+    if (clamped > 0) {
+      this.lastNonZeroVolume = clamped;
+      this.muted = false;
+    } else {
+      this.muted = true;
+    }
+
+    if (this.masterGain) {
+      this.masterGain.gain.value = SoundEngine.BASE_MASTER_GAIN * (this.muted ? 0 : this.volume);
+    }
+  }
+
+  public getVolume(): number {
+    return this.muted ? 0 : this.volume;
+  }
+
   toggleMute(): boolean {
     this.muted = !this.muted;
+    if (!this.muted) {
+      this.volume = this.volume > 0 ? this.volume : this.lastNonZeroVolume;
+      if (this.masterGain) {
+        this.masterGain.gain.value = SoundEngine.BASE_MASTER_GAIN * this.volume;
+      }
+    } else if (this.masterGain) {
+      this.masterGain.gain.value = 0;
+    }
     return this.muted;
   }
 
@@ -1406,6 +1438,408 @@ export class SoundEngine {
       spacing: 0.028,
       gainPeak: 0.1,
       delay: 0.015,
+    });
+  }
+
+  public playMagicAcid(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    this.playWetNoise(ctx, {
+      filterStart: 1900,
+      filterEnd: 480,
+      filterType: 'bandpass',
+      q: 6.5,
+      duration: 0.16,
+      gainPeak: 0.24,
+      attack: 0.004,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 2800,
+      filterEnd: 5400,
+      filterType: 'highpass',
+      q: 2.2,
+      duration: 0.26,
+      gainPeak: 0.16,
+      attack: 0.008,
+      delay: 0.03,
+    });
+    this.playWobbleBubble(ctx, {
+      freqStart: 310,
+      freqEnd: 140,
+      duration: 0.2,
+      lfoRate: 44,
+      lfoRateEnd: 32,
+      lfoDepth: 58,
+      oscType: 'sawtooth',
+      filterFreq: 1100,
+      filterQ: 8,
+      gainPeak: 0.15,
+      attack: 0.005,
+    });
+    this.playBubbleCascade(ctx, {
+      count: 5,
+      baseFreq: 420,
+      freqStep: 135,
+      chirpRatio: 2.1,
+      popDuration: 0.038,
+      spacing: 0.032,
+      spacingScale: 0.9,
+      oscType: 'sine',
+      gainPeak: 0.11,
+      delay: 0.025,
+    });
+  }
+
+  public playMagicMagma(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    this.playWetNoise(ctx, {
+      filterStart: 180,
+      filterMid: 920,
+      filterEnd: 260,
+      midRatio: 0.38,
+      filterType: 'bandpass',
+      q: 2.4,
+      duration: 0.32,
+      gainPeak: 0.28,
+      attack: 0.012,
+    });
+    this.playFormantSweep(ctx, {
+      freqStart: 135,
+      freqEnd: 58,
+      filterStart: 620,
+      filterMid: 1100,
+      filterEnd: 220,
+      midRatio: 0.3,
+      filterType: 'lowpass',
+      q: 5.5,
+      oscType: 'sawtooth',
+      duration: 0.28,
+      gainPeak: 0.2,
+      attack: 0.008,
+      wobbleRate: 32,
+      wobbleDepth: 16,
+    });
+    this.playToneBurst(ctx, {
+      freqStart: 220,
+      freqEnd: 65,
+      duration: 0.09,
+      oscType: 'triangle',
+      gainPeak: 0.22,
+      attack: 0.003,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 2400,
+      filterEnd: 4600,
+      filterType: 'highpass',
+      q: 1.8,
+      duration: 0.07,
+      gainPeak: 0.18,
+      attack: 0.002,
+      delay: 0.045,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 3200,
+      filterEnd: 1700,
+      filterType: 'bandpass',
+      q: 2.6,
+      duration: 0.085,
+      gainPeak: 0.15,
+      attack: 0.003,
+      delay: 0.12,
+    });
+  }
+
+  public playMagicCryo(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    this.playMetallicRing(ctx, {
+      baseFreq: 1975.5,
+      duration: 0.36,
+      gainPeak: 0.17,
+      attack: 0.003,
+      detuneHz: 6.5,
+      partials: [1.0, 1.5, 2.0, 2.99, 4.02],
+      decayRatio: 0.8,
+    });
+    this.playMetallicRing(ctx, {
+      baseFreq: 2960,
+      duration: 0.28,
+      gainPeak: 0.11,
+      attack: 0.004,
+      delay: 0.035,
+      detuneHz: 9,
+      partials: [1.0, 1.5, 2.5],
+      decayRatio: 0.76,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 4800,
+      filterMid: 1850,
+      filterEnd: 6200,
+      midRatio: 0.45,
+      filterType: 'bandpass',
+      q: 5.5,
+      duration: 0.26,
+      gainPeak: 0.15,
+      attack: 0.008,
+    });
+    this.playToneBurst(ctx, {
+      freqStart: 3520,
+      freqEnd: 2637,
+      duration: 0.06,
+      oscType: 'sine',
+      gainPeak: 0.15,
+      attack: 0.002,
+    });
+  }
+
+  public playMagicVoltaic(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    this.playToneBurst(ctx, {
+      freqStart: 2600,
+      freqEnd: 220,
+      duration: 0.065,
+      oscType: 'sawtooth',
+      gainPeak: 0.24,
+      attack: 0.0015,
+    });
+    this.playFormantSweep(ctx, {
+      freqStart: 1450,
+      freqEnd: 340,
+      filterStart: 4200,
+      filterMid: 1200,
+      filterEnd: 3400,
+      midRatio: 0.45,
+      filterType: 'bandpass',
+      q: 6.5,
+      oscType: 'square',
+      duration: 0.14,
+      gainPeak: 0.16,
+      attack: 0.002,
+      delay: 0.02,
+      wobbleRate: 52,
+      wobbleDepth: 110,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 3400,
+      filterEnd: 6800,
+      filterType: 'highpass',
+      q: 1.5,
+      duration: 0.055,
+      gainPeak: 0.26,
+      attack: 0.0015,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 5600,
+      filterEnd: 2200,
+      filterType: 'bandpass',
+      q: 3.2,
+      duration: 0.075,
+      gainPeak: 0.22,
+      attack: 0.002,
+      delay: 0.06,
+    });
+    this.playToneBurst(ctx, {
+      freqStart: 3800,
+      freqEnd: 920,
+      duration: 0.035,
+      oscType: 'square',
+      gainPeak: 0.16,
+      attack: 0.0015,
+      delay: 0.095,
+    });
+  }
+
+  public playHammerHit(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Heavy low-mid thud body
+    this.playToneBurst(ctx, {
+      freqStart: 195,
+      freqEnd: 46,
+      duration: 0.14,
+      oscType: 'triangle',
+      gainPeak: 0.34,
+      attack: 0.002,
+    });
+    this.playFormantSweep(ctx, {
+      freqStart: 165,
+      freqEnd: 52,
+      filterStart: 580,
+      filterMid: 260,
+      filterEnd: 110,
+      midRatio: 0.4,
+      filterType: 'lowpass',
+      q: 4.5,
+      oscType: 'sawtooth',
+      duration: 0.16,
+      gainPeak: 0.22,
+      attack: 0.003,
+    });
+
+    // Impact punch crunch
+    this.playWetNoise(ctx, {
+      filterStart: 1600,
+      filterEnd: 280,
+      filterType: 'bandpass',
+      q: 2.6,
+      duration: 0.095,
+      gainPeak: 0.28,
+      attack: 0.0015,
+    });
+
+    // Metallic iron impact clank
+    this.playMetallicRing(ctx, {
+      baseFreq: 520,
+      duration: 0.22,
+      gainPeak: 0.18,
+      attack: 0.002,
+      delay: 0.004,
+      detuneHz: 14,
+      partials: [1.0, 1.56, 2.34, 3.21],
+      decayRatio: 0.72,
+    });
+  }
+
+  public playHammerSlam(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Deep seismic bass boom
+    this.playToneBurst(ctx, {
+      freqStart: 145,
+      freqEnd: 34,
+      duration: 0.36,
+      oscType: 'sine',
+      gainPeak: 0.4,
+      attack: 0.003,
+    });
+    this.playFormantSweep(ctx, {
+      freqStart: 120,
+      freqEnd: 36,
+      filterStart: 420,
+      filterMid: 680,
+      filterEnd: 95,
+      midRatio: 0.22,
+      filterType: 'lowpass',
+      q: 5.0,
+      oscType: 'sawtooth',
+      duration: 0.34,
+      gainPeak: 0.26,
+      attack: 0.004,
+      wobbleRate: 30,
+      wobbleDepth: 12,
+    });
+
+    // Ground-shatter crunch and debris tail
+    this.playWetNoise(ctx, {
+      filterStart: 2200,
+      filterMid: 720,
+      filterEnd: 180,
+      midRatio: 0.35,
+      filterType: 'bandpass',
+      q: 2.0,
+      duration: 0.24,
+      gainPeak: 0.36,
+      attack: 0.002,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 3600,
+      filterEnd: 1100,
+      filterType: 'highpass',
+      q: 1.5,
+      duration: 0.13,
+      gainPeak: 0.22,
+      attack: 0.002,
+      delay: 0.025,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 1400,
+      filterEnd: 260,
+      filterType: 'bandpass',
+      q: 3.0,
+      duration: 0.18,
+      gainPeak: 0.2,
+      attack: 0.004,
+      delay: 0.07,
+    });
+
+    // Heavy anvil metallic resonance
+    this.playMetallicRing(ctx, {
+      baseFreq: 392,
+      duration: 0.42,
+      gainPeak: 0.2,
+      attack: 0.003,
+      delay: 0.006,
+      detuneHz: 11,
+      partials: [1.0, 1.48, 2.27, 3.12, 4.18],
+      decayRatio: 0.78,
+    });
+  }
+
+  public playBoomerangThrow(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Spinning aerodynamic whoosh-whir sweep
+    this.playWetNoise(ctx, {
+      filterStart: 620,
+      filterMid: 2450,
+      filterEnd: 780,
+      midRatio: 0.42,
+      filterType: 'bandpass',
+      q: 4.2,
+      duration: 0.22,
+      gainPeak: 0.24,
+      attack: 0.008,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 1200,
+      filterMid: 3200,
+      filterEnd: 1400,
+      midRatio: 0.5,
+      filterType: 'bandpass',
+      q: 5.5,
+      duration: 0.16,
+      gainPeak: 0.16,
+      attack: 0.006,
+      delay: 0.055,
+    });
+    this.playFormantSweep(ctx, {
+      freqStart: 280,
+      freqEnd: 640,
+      filterStart: 520,
+      filterMid: 2100,
+      filterEnd: 920,
+      midRatio: 0.48,
+      filterType: 'bandpass',
+      q: 6.5,
+      oscType: 'triangle',
+      duration: 0.21,
+      gainPeak: 0.17,
+      attack: 0.006,
+      wobbleRate: 32,
+      wobbleDepth: 48,
+    });
+    this.playWobbleBubble(ctx, {
+      freqStart: 420,
+      freqEnd: 760,
+      duration: 0.19,
+      lfoRate: 30,
+      lfoRateEnd: 38,
+      lfoDepth: 52,
+      oscType: 'sine',
+      filterFreq: 1850,
+      filterQ: 5,
+      gainPeak: 0.13,
+      attack: 0.008,
+      delay: 0.02,
     });
   }
 }

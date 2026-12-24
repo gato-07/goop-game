@@ -12,9 +12,11 @@ export interface Rect {
 
 export type Facing = 1 | -1;
 
-export type MeleeWeapon = 'blade' | 'whip';
+export type MeleeWeapon = 'blade' | 'whip' | 'hammer' | 'boomerang';
 
 export type ElementType = 'none' | 'acid' | 'magma' | 'cryo' | 'voltaic';
+
+export type MagicElement = Exclude<ElementType, 'none'>;
 
 export type TileType = 'floor' | 'wall' | 'hazard' | 'boost' | 'altar' | 'portal';
 
@@ -137,10 +139,63 @@ export interface Projectile {
   pierce: number;
   element?: ElementType;
   hitIds: Set<number>;
-  shape?: 'orb' | 'slash_wave';
+  shape?: 'orb' | 'slash_wave' | 'acid_glob' | 'cryo_shard' | 'boomerang';
   angle?: number;
   arcWidth?: number;
   canParry?: boolean;
+  spawnAcidPool?: boolean;
+  boomerang?: {
+    returning: boolean;
+    originX: number;
+    originY: number;
+    maxDist: number;
+    speed: number;
+    spinAngle: number;
+    sparkle: boolean;
+    ownerId?: string;
+  };
+}
+
+export interface GroundHazardZone {
+  id: number;
+  kind: 'acid_pool';
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  tickInterval: number;
+  damagePerTick: number;
+  ownerIsPlayer: boolean;
+  color: string;
+}
+
+export interface LightningBeamEffect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  width: number;
+}
+
+export interface FlameStreamEffect {
+  id: number;
+  x: number;
+  y: number;
+  angle: number;
+  range: number;
+  halfArc: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  tickInterval: number;
+  damagePerTick: number;
+  knockback: number;
+  followLocalPlayer: boolean;
 }
 
 export interface SlashEffect {

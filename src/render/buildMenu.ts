@@ -18,6 +18,12 @@ import type {
 
 export type BuildMenuTab = 'branches' | 'relics' | 'elements';
 
+export interface BuildMenuShopContext {
+  clearedArena: number;
+  nextArena: number;
+  isBetweenArenas: boolean;
+}
+
 export interface BuildMenuActionResult {
   changed: boolean;
   close: boolean;
@@ -213,10 +219,12 @@ export class BuildMenuController {
     build: PlayerBuild,
     currentHp: number,
     comboCount = 0,
+    shopContext?: BuildMenuShopContext,
   ): void {
     this.hitRects = [];
 
     const stats = build.getStats(comboCount);
+    const isBetweenArenas = Boolean(shopContext?.isBetweenArenas);
 
     ctx.save();
 
@@ -258,11 +266,17 @@ export class BuildMenuController {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.font = `700 17px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText('ALTAR DE EVOLUCIÓN', panelX + padX, panelY + headerH / 2);
+    ctx.fillStyle = isBetweenArenas ? '#fde68a' : '#f8fafc';
+    ctx.fillText(
+      isBetweenArenas && shopContext
+        ? `TIENDA · ARENA ${shopContext.clearedArena} DESPEJADA`
+        : 'ALTAR DE EVOLUCIÓN',
+      panelX + padX,
+      panelY + headerH / 2,
+    );
 
     // Close button
-    const closeW = 132;
+    const closeW = isBetweenArenas ? 224 : 132;
     const closeH = 28;
     const closeX = panelX + panelW - padX - closeW;
     const closeY = panelY + (headerH - closeH) / 2;
@@ -273,13 +287,20 @@ export class BuildMenuController {
       closeW,
       closeH,
       7,
-      'rgba(30, 41, 59, 0.92)',
-      'rgba(148, 163, 184, 0.30)',
+      isBetweenArenas ? 'rgba(217, 119, 6, 0.28)' : 'rgba(30, 41, 59, 0.92)',
+      isBetweenArenas ? 'rgba(251, 191, 36, 0.85)' : 'rgba(148, 163, 184, 0.30)',
+      isBetweenArenas ? 1.5 : 1,
     );
     ctx.textAlign = 'center';
-    ctx.font = `600 11px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillText('[I / E / ESC] Cerrar', closeX + closeW / 2, closeY + closeH / 2);
+    ctx.font = `${isBetweenArenas ? 700 : 600} 11px ${FONT_FAMILY}`;
+    ctx.fillStyle = isBetweenArenas ? '#fde68a' : '#cbd5e1';
+    ctx.fillText(
+      isBetweenArenas && shopContext
+        ? `Continuar → Arena ${shopContext.nextArena} [ESC]`
+        : '[I / E / ESC] Cerrar',
+      closeX + closeW / 2,
+      closeY + closeH / 2,
+    );
     this.hitRects.push({ kind: 'close', x: closeX, y: closeY, w: closeW, h: closeH });
 
     // Orbs badge
@@ -339,7 +360,13 @@ export class BuildMenuController {
     } else {
       ctx.font = `500 11px ${FONT_FAMILY}`;
       ctx.fillStyle = '#64748b';
-      ctx.fillText('Selecciona una mejora para evolucionar tu goop.', panelX + padX, midFooterY);
+      ctx.fillText(
+        isBetweenArenas && shopContext
+          ? `Mejora tu Goop antes de entrar a la Arena ${shopContext.nextArena}.`
+          : 'Selecciona una mejora para evolucionar tu goop.',
+        panelX + padX,
+        midFooterY,
+      );
     }
 
     ctx.textAlign = 'right';
@@ -682,9 +709,9 @@ export class BuildMenuController {
       ctx.fillText(meta.summary, x + 20, cy + 48);
 
       // Rank segmented bar
-      const segW = 28;
+      const segW = meta.maxRank > 6 ? 14 : 28;
       const segH = 8;
-      const segGap = 6;
+      const segGap = meta.maxRank > 6 ? 4 : 6;
       const segY = cy + cardH - 24;
       for (let s = 0; s < meta.maxRank; s += 1) {
         const sx = x + 20 + s * (segW + segGap);

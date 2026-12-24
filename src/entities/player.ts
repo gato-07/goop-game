@@ -102,8 +102,8 @@ export class Player {
   public facing: Facing = 1;
   public readonly grounded = true;
 
-  public hp = 60;
-  public maxHp = 60;
+  public hp: number = BASE_STATS.maxHp;
+  public maxHp: number = BASE_STATS.maxHp;
   public energy = 100;
   public maxEnergy = 100;
 
@@ -516,7 +516,7 @@ export class Player {
 
         const range = nextStep === 3 ? 72 : nextStep === 2 ? 62 : 56;
         const halfArc = nextStep === 3 ? 1.15 : nextStep === 2 ? 1.0 : 0.9;
-        const baseDamage = nextStep === 3 ? 30 : nextStep === 2 ? 20 : 10;
+        const baseDamage = nextStep === 3 ? 150 : nextStep === 2 ? 95 : 55;
 
         out.attack = {
           weapon: 'blade',
@@ -558,8 +558,8 @@ export class Player {
           tipX,
           tipY,
           sweetspotStartRatio: 1 - stats.whipSweetspotRatio,
-          baseDamage: 20,
-          sweetspotBaseDamage: 30,
+          baseDamage: 90,
+          sweetspotBaseDamage: 145,
           knockback: 180,
           sweetspotKnockback: 310,
           comboStep: 1,
@@ -588,7 +588,7 @@ export class Player {
         vx: cosA * 540,
         vy: sinA * 540,
         angle: this.aimAngle,
-        baseDamage: 20,
+        baseDamage: 95,
       };
     }
 

@@ -100,6 +100,10 @@ export interface LevelDefinition {
 
 export interface ParsedLevel {
   id: number;
+  biomeId?: 1 | 2 | 3;
+  arenaNumber?: number;
+  layoutKind?: string;
+  enemyLevelRange?: { min: number; max: number };
   name: string;
   subtitle: string;
   palette: LevelPalette;

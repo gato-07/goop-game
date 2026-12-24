@@ -2,12 +2,29 @@ import { describe, expect, it } from 'vitest';
 import {
   BRANCH_CATALOG,
   ELEMENT_CATALOG,
+  MAX_BRANCH_RANK,
   RELIC_CATALOG,
+  STAT_CAPS,
   PlayerBuild,
 } from '../stats';
+import {
+  BASE_ORB_PICKUP_VALUE,
+  BETWEEN_ARENA_HEAL_RATIO,
+  DETONATION_BASE_DAMAGE,
+  ENERGY_PICKUP_AMOUNT,
+  HEART_HEAL_AMOUNT,
+  MAX_ORB_PICKUP_VALUE,
+  PARRY_BASE_DAMAGE,
+  VAPOR_BASE_DAMAGE,
+  getArenaClearOrbBonus,
+  getArenaClearScoreBonus,
+  getHazardDamage,
+  getOrbPickupValue,
+  rollEnemyOrbDropCount,
+} from '../economy';
 import { BuildMenuController } from '../../render/buildMenu';
 
-function createMockCanvasContext(): CanvasRenderingContext2D {
+function createMockCanvasContext(capturedTexts: string[] = []): CanvasRenderingContext2D {
   const noop = () => {};
   const ctx = {
     fillStyle: '',
@@ -27,18 +44,20 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
     arc: noop,
     fill: noop,
     stroke: noop,
-    fillText: noop,
+    fillText: (text: string) => {
+      capturedTexts.push(text);
+    },
     measureText: (text: string) => ({ width: text.length * 6.5 }),
   };
   return ctx as unknown as CanvasRenderingContext2D;
 }
 
 describe('PlayerBuild — base stats & reset', () => {
-  it('starts with exact x10 base stats and default unlocked elements', () => {
+  it('starts with exact x5 RPG base stats and default unlocked elements', () => {
     const build = new PlayerBuild();
     const stats = build.getStats();
 
-    expect(stats.maxHp).toBe(60);
+    expect(stats.maxHp).toBe(300);
     expect(stats.meleeDamageMult).toBe(1.0);
     expect(stats.rangedDamageMult).toBe(1.0);
     expect(stats.elementalDamageMult).toBe(1.0);
@@ -86,7 +105,7 @@ describe('PlayerBuild — base stats & reset', () => {
     expect(build.whipElement).toBe('none');
     expect(build.parryGuaranteedCrit).toBe(false);
     expect(build.killSprintTimer).toBe(0);
-    expect(build.getStats().maxHp).toBe(60);
+    expect(build.getStats().maxHp).toBe(300);
   });
 });
 
@@ -112,24 +131,25 @@ describe('PlayerBuild — Proposal A branches', () => {
     expect(build.orbs).toBe(39);
   });
 
-  it('applies escalating cost formula 40 + rank * 35 and enforces max rank 5', () => {
+  it('applies escalating cost formula 40 + rank * 30 and enforces max rank 10', () => {
     const build = new PlayerBuild();
-    const expectedCosts = [40, 75, 110, 145, 180];
-    build.addOrbs(1000);
+    const expectedCosts = [40, 70, 100, 130, 160, 190, 220, 250, 280, 310];
+    expect(MAX_BRANCH_RANK).toBe(10);
+    build.addOrbs(2000);
 
-    for (let rank = 0; rank < 5; rank += 1) {
+    for (let rank = 0; rank < 10; rank += 1) {
       expect(build.getBranchCost('ambar')).toBe(expectedCosts[rank]);
       const res = build.upgradeBranch('ambar');
       expect(res).toEqual({ ok: true, hpDelta: 0 });
     }
 
-    expect(build.branches.ambar).toBe(5);
-    expect(build.orbs).toBe(1000 - expectedCosts.reduce((a, b) => a + b, 0));
+    expect(build.branches.ambar).toBe(10);
+    expect(build.orbs).toBe(2000 - expectedCosts.reduce((a, b) => a + b, 0));
 
     const overCap = build.upgradeBranch('ambar');
     expect(overCap.ok).toBe(false);
     expect(overCap.hpDelta).toBe(0);
-    expect(build.branches.ambar).toBe(5);
+    expect(build.branches.ambar).toBe(10);
   });
 
   it('scales ambar, cobalto and medula accurately with exact hpDelta', () => {
@@ -139,29 +159,29 @@ describe('PlayerBuild — Proposal A branches', () => {
     for (let i = 0; i < 3; i += 1) {
       expect(build.upgradeBranch('ambar').hpDelta).toBe(0);
       expect(build.upgradeBranch('cobalto').hpDelta).toBe(0);
-      expect(build.upgradeBranch('medula')).toEqual({ ok: true, hpDelta: 10 });
+      expect(build.upgradeBranch('medula')).toEqual({ ok: true, hpDelta: 50 });
     }
 
     const stats = build.getStats();
-    expect(stats.meleeDamageMult).toBe(1.24);
-    expect(stats.critMult).toBe(1.8);
-    expect(stats.rangedDamageMult).toBe(1.3);
-    expect(stats.elementalDamageMult).toBe(1.3);
-    expect(stats.maxEnergy).toBe(145);
-    expect(stats.energyRegen).toBe(19.5);
-    expect(stats.maxHp).toBe(90);
-    expect(stats.moveSpeed).toBe(261.6);
-    expect(stats.dashCooldown).toBe(0.451);
-    expect(stats.parryDamageMult).toBe(1.45);
+    expect(stats.meleeDamageMult).toBe(1.36);
+    expect(stats.critMult).toBe(1.74);
+    expect(stats.rangedDamageMult).toBe(1.42);
+    expect(stats.elementalDamageMult).toBe(1.42);
+    expect(stats.maxEnergy).toBe(136);
+    expect(stats.energyRegen).toBe(18);
+    expect(stats.maxHp).toBe(450);
+    expect(stats.moveSpeed).toBe(258);
+    expect(stats.dashCooldown).toBe(0.484);
+    expect(stats.parryDamageMult).toBe(1.36);
   });
 });
 
 describe('PlayerBuild — soft caps', () => {
-  it('enforces critMult <= 2.25, dashCooldown >= 0.36, moveSpeed <= 300', () => {
+  it('enforces critMult <= 2.75, dashCooldown >= 0.32, moveSpeed <= 320', () => {
     const build = new PlayerBuild();
-    build.addOrbs(5000);
+    build.addOrbs(10000);
 
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       build.upgradeBranch('ambar');
       build.upgradeBranch('medula');
     }
@@ -171,52 +191,56 @@ describe('PlayerBuild — soft caps', () => {
     build.triggerWhipKill();
 
     const stats = build.getStats(6);
-    // Raw critMult: 1.5 + 0.5 + 0.25 = 2.25 (and would exceed if more existed)
-    expect(stats.critMult).toBeLessThanOrEqual(2.25);
-    expect(stats.critMult).toBe(2.25);
-    // Raw dashCooldown: 0.55 * (1 - 0.30) = 0.385 (or check exact floor <= 0.36 via branch cap verification)
-    expect(stats.dashCooldown).toBeGreaterThanOrEqual(0.36);
-    // Raw moveSpeed: 240 * (1 + 0.15 + 0.15 + 0.10) = 336 -> clamped to 300
-    expect(stats.moveSpeed).toBe(300);
+    // Raw critMult: 1.5 + 0.8 + 0.25 = 2.55 (<= 2.75 cap)
+    expect(stats.critMult).toBeLessThanOrEqual(2.75);
+    expect(stats.critMult).toBe(2.55);
+    // Raw dashCooldown: 0.55 * (1 - 0.40) = 0.33 (>= 0.32 floor)
+    expect(stats.dashCooldown).toBeGreaterThanOrEqual(0.32);
+    expect(stats.dashCooldown).toBe(0.33);
+    // Raw moveSpeed: 240 * (1 + 0.25 + 0.15 + 0.10) = 360 -> clamped to 320
+    expect(stats.moveSpeed).toBe(320);
 
-    // Explicitly verify dashCooldown floor if branches exceed rank 5
-    build.branches.medula = 10;
-    expect(build.getStats().dashCooldown).toBe(0.36);
+    // Explicitly verify critMult cap and dashCooldown floor defensively
+    build.branches.ambar = 20;
+    build.branches.medula = 15;
+    expect(build.getStats().critMult).toBe(2.75);
+    expect(build.getStats().dashCooldown).toBe(0.32);
   });
 
-  it('enforces critChance <= 0.45 (including combo finisher bonus) and maxHp >= 20', () => {
+  it('enforces critChance <= 0.55 (including combo finisher bonus), moveSpeed >= 180 and maxHp >= 100', () => {
     const build = new PlayerBuild();
     build.addOrbs(1000);
     build.buyOrToggleRelic('espina');
     build.buyOrToggleRelic('frenesi_ambar');
 
+    expect(STAT_CAPS.critChanceMax).toBe(0.55);
     // Raw critChance at combo 4+: 0.05 + 0.16 + 0.15 = 0.36
     expect(build.getStats(4).critChance).toBe(0.36);
 
-    // With combo finisher +0.15 -> raw 0.51, capped at 0.45 in rollDamage
-    const missAtCap = build.rollDamage({
+    // With combo finisher +0.15 -> 0.51 (within 0.55 cap)
+    const missAboveFinisher = build.rollDamage({
       baseDamage: 10,
       kind: 'melee',
       comboCount: 4,
       isComboFinisher: true,
-      rng: () => 0.46,
+      rng: () => 0.52,
     });
-    expect(missAtCap.isCrit).toBe(false);
+    expect(missAboveFinisher.isCrit).toBe(false);
 
-    const hitAtCap = build.rollDamage({
+    const hitUnderCap = build.rollDamage({
       baseDamage: 10,
       kind: 'melee',
       comboCount: 4,
       isComboFinisher: true,
-      rng: () => 0.44,
+      rng: () => 0.5,
     });
-    expect(hitAtCap.isCrit).toBe(true);
+    expect(hitUnderCap.isCrit).toBe(true);
 
-    // Verify moveSpeed >= 180 and maxHp >= 20 floors defensively
+    // Verify moveSpeed >= 180 and maxHp >= 100 floors defensively
     build.branches.medula = -10;
     const lowStats = build.getStats();
     expect(lowStats.moveSpeed).toBe(180);
-    expect(lowStats.maxHp).toBe(20);
+    expect(lowStats.maxHp).toBe(100);
   });
 });
 
@@ -232,17 +256,17 @@ describe('PlayerBuild — Proposal B relics', () => {
 
     build.addOrbs(500);
 
-    // 1. Espina: -10 HP delta, +0.16 critChance, +0.25 critMult
+    // 1. Espina: -50 HP delta, +0.16 critChance, +0.25 critMult
     const r1 = build.buyOrToggleRelic('espina');
-    expect(r1).toEqual({ ok: true, action: 'bought_equipped', hpDelta: -10 });
-    expect(build.getStats().maxHp).toBe(50);
+    expect(r1).toEqual({ ok: true, action: 'bought_equipped', hpDelta: -50 });
+    expect(build.getStats().maxHp).toBe(250);
     expect(build.getStats().critChance).toBe(0.21);
     expect(build.getStats().critMult).toBe(1.75);
 
-    // 2. Corazón Espeso: +20 HP delta, -8% speed, +0.35s invuln
+    // 2. Corazón Espeso: +100 HP delta, -8% speed, +0.35s invuln
     const r2 = build.buyOrToggleRelic('corazon_espeso');
-    expect(r2).toEqual({ ok: true, action: 'bought_equipped', hpDelta: 20 });
-    expect(build.getStats().maxHp).toBe(70);
+    expect(r2).toEqual({ ok: true, action: 'bought_equipped', hpDelta: 100 });
+    expect(build.getStats().maxHp).toBe(350);
     expect(build.getStats().moveSpeed).toBe(220.8);
     expect(build.getStats().invulnDuration).toBe(1.35);
 
@@ -269,9 +293,9 @@ describe('PlayerBuild — Proposal B relics', () => {
     expect(equipFail.ok).toBe(false);
     expect(equipFail.action).toBe('failed');
 
-    // Unequip espina -> +10 HP delta, frees a slot
+    // Unequip espina -> +50 HP delta, frees a slot
     const unequip = build.buyOrToggleRelic('espina');
-    expect(unequip).toEqual({ ok: true, action: 'unequipped', hpDelta: 10 });
+    expect(unequip).toEqual({ ok: true, action: 'unequipped', hpDelta: 50 });
     expect(build.equippedRelics.length).toBe(2);
 
     // Equip dash_ofensivo without repaying orbs
@@ -279,7 +303,7 @@ describe('PlayerBuild — Proposal B relics', () => {
     const equipOk = build.buyOrToggleRelic('dash_ofensivo');
     expect(equipOk).toEqual({ ok: true, action: 'equipped', hpDelta: 0 });
     expect(build.orbs).toBe(orbsAfterUnequip);
-    expect(build.getStats().dashDamage).toBe(15);
+    expect(build.getStats().dashDamage).toBe(75);
     expect(build.getStats().hasDashOfensivo).toBe(true);
   });
 });
@@ -400,14 +424,14 @@ describe('PlayerBuild — conditional crits, triggers & damage rolls', () => {
   it('applies kind multipliers accurately for melee, ranged, parry and dash', () => {
     const build = new PlayerBuild();
     build.addOrbs(500);
-    build.upgradeBranch('ambar'); // +8% melee, +0.10 critMult
-    build.upgradeBranch('cobalto'); // +10% ranged/elem
-    build.upgradeBranch('medula'); // +15% parry
+    build.upgradeBranch('ambar'); // +12% melee, +0.08 critMult
+    build.upgradeBranch('cobalto'); // +14% ranged/elem
+    build.upgradeBranch('medula'); // +12% parry
 
-    expect(build.rollDamage({ baseDamage: 100, kind: 'melee', rng: () => 0.99 }).damage).toBe(108);
-    expect(build.rollDamage({ baseDamage: 100, kind: 'ranged', rng: () => 0.99 }).damage).toBe(110);
-    expect(build.rollDamage({ baseDamage: 100, kind: 'parry', rng: () => 0.99 }).damage).toBe(115);
-    expect(build.rollDamage({ baseDamage: 15, kind: 'dash', rng: () => 0.99 }).damage).toBe(15);
+    expect(build.rollDamage({ baseDamage: 100, kind: 'melee', rng: () => 0.99 }).damage).toBe(112);
+    expect(build.rollDamage({ baseDamage: 100, kind: 'ranged', rng: () => 0.99 }).damage).toBe(114);
+    expect(build.rollDamage({ baseDamage: 100, kind: 'parry', rng: () => 0.99 }).damage).toBe(112);
+    expect(build.rollDamage({ baseDamage: 75, kind: 'dash', rng: () => 0.99 }).damage).toBe(75);
   });
 });
 
@@ -478,7 +502,7 @@ describe('BuildMenuController', () => {
     const buyMedula = menu.handleKey('Enter', build);
     expect(buyMedula.changed).toBe(true);
     expect(buyMedula.close).toBe(false);
-    expect(buyMedula.hpDelta).toBe(10);
+    expect(buyMedula.hpDelta).toBe(50);
     expect(buyMedula.sound).toBe('upgrade');
     expect(build.branches.medula).toBe(1);
 
@@ -517,10 +541,14 @@ describe('BuildMenuController', () => {
     const build = new PlayerBuild();
     build.addOrbs(120);
     const menu = new BuildMenuController();
-    const ctx = createMockCanvasContext();
+    const defaultTexts: string[] = [];
+    const ctx = createMockCanvasContext(defaultTexts);
 
     // Render at 960x540 to populate hit rects across all 3 tabs
-    expect(() => menu.render(ctx, 960, 540, build, 60, 0)).not.toThrow();
+    expect(() => menu.render(ctx, 960, 540, build, 300, 0)).not.toThrow();
+    expect(defaultTexts).toContain('ALTAR DE EVOLUCIÓN');
+    expect(defaultTexts).toContain('[I / E / ESC] Cerrar');
+    expect(defaultTexts).toContain('Rango 0/10');
 
     // Click Close button inside header top-right (modal spans x=40..920, y=28..512)
     const closeClick = menu.handleClick(850, 52, build);
@@ -530,18 +558,90 @@ describe('BuildMenuController', () => {
     const tabClick = menu.handleClick(600, 104, build);
     expect(tabClick.changed).toBe(true);
     expect(menu.activeTab).toBe('relics');
-    expect(() => menu.render(ctx, 960, 540, build, 60, 4)).not.toThrow();
+    expect(() => menu.render(ctx, 960, 540, build, 300, 4)).not.toThrow();
 
     // Click Elementos tab
     const elemClick = menu.handleClick(800, 104, build);
     expect(elemClick.changed).toBe(true);
     expect(menu.activeTab).toBe('elements');
-    expect(() => menu.render(ctx, 960, 540, build, 60, 4)).not.toThrow();
+    expect(() => menu.render(ctx, 960, 540, build, 300, 4)).not.toThrow();
 
     menu.reset();
     expect(menu.activeTab).toBe('branches');
     expect(menu.selectedIndex).toBe(0);
     expect(menu.selectedWeapon).toBe('blade');
     expect(menu.statusMessage).toBe('');
+  });
+
+  it('renders post-arena shop header, continue button and footer hint with shopContext', () => {
+    const build = new PlayerBuild();
+    build.addOrbs(150);
+    const menu = new BuildMenuController();
+    const texts: string[] = [];
+    const ctx = createMockCanvasContext(texts);
+
+    menu.render(ctx, 960, 540, build, 250, 0, {
+      clearedArena: 1,
+      nextArena: 2,
+      isBetweenArenas: true,
+    });
+
+    expect(texts).toContain('TIENDA · ARENA 1 DESPEJADA');
+    expect(texts).toContain('Continuar → Arena 2 [ESC]');
+    expect(texts).toContain('Mejora tu Goop antes de entrar a la Arena 2.');
+    expect(texts).not.toContain('ALTAR DE EVOLUCIÓN');
+
+    // Click the wider amber-gold continue button (x=680..904, y=38..66)
+    expect(menu.handleClick(720, 52, build).close).toBe(true);
+  });
+});
+
+describe('economy helpers', () => {
+  it('exports the x5 RPG endless economy constants', () => {
+    expect(BASE_ORB_PICKUP_VALUE).toBe(4);
+    expect(MAX_ORB_PICKUP_VALUE).toBe(10);
+    expect(HEART_HEAL_AMOUNT).toBe(100);
+    expect(ENERGY_PICKUP_AMOUNT).toBe(45);
+    expect(BETWEEN_ARENA_HEAL_RATIO).toBe(0.25);
+    expect(PARRY_BASE_DAMAGE).toBe(150);
+    expect(VAPOR_BASE_DAMAGE).toBe(125);
+    expect(DETONATION_BASE_DAMAGE).toBe(115);
+  });
+
+  it('scales orb pickup value from 4 up to cap 10 every 3 arenas', () => {
+    expect(getOrbPickupValue(0)).toBe(4);
+    expect(getOrbPickupValue(1)).toBe(4);
+    expect(getOrbPickupValue(3)).toBe(4);
+    expect(getOrbPickupValue(4)).toBe(5);
+    expect(getOrbPickupValue(7)).toBe(6);
+    expect(getOrbPickupValue(19)).toBe(10);
+    expect(getOrbPickupValue(50)).toBe(10);
+  });
+
+  it('computes arena clear orb and score bonuses', () => {
+    expect(getArenaClearOrbBonus(0)).toBe(20);
+    expect(getArenaClearOrbBonus(1)).toBe(20);
+    expect(getArenaClearOrbBonus(2)).toBe(25);
+    expect(getArenaClearOrbBonus(5)).toBe(40);
+
+    expect(getArenaClearScoreBonus(1, 300)).toBe(950);
+    expect(getArenaClearScoreBonus(2, -10)).toBe(800);
+    expect(getArenaClearScoreBonus(3, 142.6)).toBe(1093);
+  });
+
+  it('rolls enemy orb drop counts by enemy kind and rng', () => {
+    expect(rollEnemyOrbDropCount('boss', () => 0.99)).toBe(6);
+    expect(rollEnemyOrbDropCount('charger', () => 0.99)).toBe(2);
+    expect(rollEnemyOrbDropCount('bulwark', () => 0.99)).toBe(2);
+    expect(rollEnemyOrbDropCount('crawler', () => 0.54)).toBe(1);
+    expect(rollEnemyOrbDropCount('crawler', () => 0.55)).toBe(0);
+    expect(rollEnemyOrbDropCount('spitter', () => 0.1)).toBe(1);
+  });
+
+  it('scales hazard damage with arena number', () => {
+    expect(getHazardDamage(0)).toBe(38);
+    expect(getHazardDamage(1)).toBe(38);
+    expect(getHazardDamage(2)).toBe(45);
+    expect(getHazardDamage(5)).toBe(66);
   });
 });

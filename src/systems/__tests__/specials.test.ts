@@ -54,9 +54,19 @@ function createMockInput(pressed: string[] = [], down: string[] = []): InputMana
 }
 
 describe('Weapon Specials', () => {
-  it('returns the matching special configuration for each weapon', () => {
+  it('returns the matching special configuration for each weapon with x5 RPG damages', () => {
     expect(getWeaponSpecialConfig('blade')).toBe(BLADE_SPECIAL);
     expect(getWeaponSpecialConfig('whip')).toBe(WHIP_SPECIAL);
+    expect(BLADE_SPECIAL.waveBaseDamage).toBe(135);
+    expect(WHIP_SPECIAL.strikeBaseDamage).toBe(55);
+    expect(WHIP_SPECIAL.strikeSweetspotDamage).toBe(80);
+    expect(WHIP_SPECIAL.finisherBaseDamage).toBe(125);
+    expect(WHIP_SPECIAL.finisherSweetspotDamage).toBe(175);
+
+    const player = new Player(256, 256);
+    const defaultStats = createDefaultStats();
+    expect(player.maxHp).toBe(defaultStats.maxHp);
+    expect(player.hp).toBe(player.maxHp);
   });
 
   it('triggers Blade Corte Abanico, consumes energy, applies cooldown, refuses re-trigger, and recovers', () => {

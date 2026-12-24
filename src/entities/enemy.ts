@@ -2,6 +2,7 @@ import { approach, normalize } from '../engine/math';
 import { findWalkableSpawnAround, moveAndCollideTopDown } from '../engine/physics';
 import type { ElementType, EnemyKind, Facing, ParsedLevel, Rect } from '../engine/types';
 import { getEnemyBiomeTheme, type EnemyBiomeTheme } from '../render/enemyPalettes';
+import { computeEnemyScaledStats } from '../systems/scaling';
 
 export interface EnemyProjectileSpawn {
   x: number;
@@ -71,6 +72,7 @@ export class Enemy {
   public readonly id: number;
   public readonly kind: EnemyKind;
   public readonly levelId: number;
+  public readonly enemyLevel: number;
   public x: number;
   public y: number;
   public readonly w: number;
@@ -82,6 +84,7 @@ export class Enemy {
   public hp: number;
   public maxHp: number;
   public readonly contactDamage: number;
+  public readonly projectileDamage: number;
   public readonly scoreValue: number;
   public readonly stompImmune: boolean;
 
@@ -99,8 +102,8 @@ export class Enemy {
   public freezeTimer = 0;
   private acidTickAccum = 0;
   private burnTickAccum = 0;
-  private acidTickDamage = 5;
-  private burnTickDamage = 6;
+  private acidTickDamage = 25;
+  private burnTickDamage = 30;
 
   private aiTimer = 0;
   private actionState: 'patrol' | 'windup' | 'charge' | 'leap' = 'patrol';
@@ -115,88 +118,75 @@ export class Enemy {
   private slamCount = 0;
   private telegraphProgress = 0;
 
-  constructor(id: number, kind: EnemyKind, x: number, y: number, levelId = 1) {
+  constructor(
+    id: number,
+    kind: EnemyKind,
+    x: number,
+    y: number,
+    levelId = 1,
+    enemyLevel = 1,
+  ) {
     this.id = id;
     this.kind = kind;
     this.levelId = levelId;
+    this.enemyLevel = Math.max(1, Math.floor(enemyLevel));
+
+    const scaled = computeEnemyScaledStats(kind, this.enemyLevel);
+    this.hp = scaled.maxHp;
+    this.maxHp = scaled.maxHp;
+    this.contactDamage = scaled.contactDamage;
+    this.projectileDamage = scaled.projectileDamage;
+    this.scoreValue = scaled.scoreValue;
 
     switch (kind) {
       case 'crawler':
         this.w = 28;
         this.h = 24;
-        this.hp = 30;
-        this.contactDamage = 10;
-        this.scoreValue = 100;
         this.stompImmune = false;
         break;
       case 'jumper':
         this.w = 28;
         this.h = 26;
-        this.hp = 40;
-        this.contactDamage = 10;
-        this.scoreValue = 150;
         this.stompImmune = false;
         break;
       case 'spitter':
         this.w = 30;
         this.h = 34;
-        this.hp = 50;
-        this.contactDamage = 10;
-        this.scoreValue = 200;
         this.stompImmune = false;
         break;
       case 'charger':
         this.w = 36;
         this.h = 30;
-        this.hp = 70;
-        this.contactDamage = 12;
-        this.scoreValue = 250;
         this.stompImmune = true;
         break;
       case 'boss':
         this.w = 64;
         this.h = 68;
-        this.hp = 360;
-        this.contactDamage = 12;
-        this.scoreValue = 1500;
         this.stompImmune = false;
         break;
       case 'orbiter':
         this.w = 28;
         this.h = 28;
-        this.hp = 45;
-        this.contactDamage = 8;
-        this.scoreValue = 180;
         this.stompImmune = false;
         this.jumpZ = 8 + Math.sin(this.id) * 4;
         break;
       case 'bulwark':
         this.w = 40;
         this.h = 38;
-        this.hp = 110;
-        this.contactDamage = 14;
-        this.scoreValue = 320;
         this.stompImmune = true;
         break;
       case 'bomber':
         this.w = 30;
         this.h = 30;
-        this.hp = 35;
-        this.contactDamage = 12;
-        this.scoreValue = 220;
         this.stompImmune = false;
         break;
       case 'phantom':
         this.w = 28;
         this.h = 34;
-        this.hp = 55;
-        this.contactDamage = 12;
-        this.scoreValue = 260;
         this.stompImmune = false;
         break;
     }
 
-    this.maxHp = this.hp;
     // Center spawn on tile center (x, y)
     this.x = x - this.w * 0.5;
     this.y = y - this.h * 0.5;
@@ -251,7 +241,7 @@ export class Enemy {
           this.acidTickAccum = 0;
         }
         this.acidTimer = 3.0;
-        this.acidTickDamage = Math.max(1, Math.round(5 * elementalDamageMult));
+        this.acidTickDamage = Math.max(1, Math.round(25 * elementalDamageMult));
         return {};
 
       case 'magma':
@@ -265,7 +255,7 @@ export class Enemy {
           this.burnTickAccum = 0;
         }
         this.burnTimer = 2.5;
-        this.burnTickDamage = Math.max(1, Math.round(6 * elementalDamageMult));
+        this.burnTickDamage = Math.max(1, Math.round(30 * elementalDamageMult));
         return {};
 
       case 'cryo':
@@ -482,7 +472,7 @@ export class Enemy {
             vx: Math.cos(angle) * projSpeed,
             vy: Math.sin(angle) * projSpeed,
             radius: 6,
-            damage: 10,
+            damage: this.projectileDamage,
             color: theme.projectile,
           });
           this.aiTimer = 1.9;
@@ -568,7 +558,7 @@ export class Enemy {
               vx: Math.cos(a) * projSpeed,
               vy: Math.sin(a) * projSpeed,
               radius: 5.5,
-              damage: 9,
+              damage: this.projectileDamage,
               color: theme.projectile,
             });
           }
@@ -609,7 +599,7 @@ export class Enemy {
                 vx: Math.cos(a) * orbSpeed,
                 vy: Math.sin(a) * orbSpeed,
                 radius: 7,
-                damage: 12,
+                damage: this.projectileDamage,
                 color: theme.projectileAlt,
               });
             }
@@ -653,7 +643,7 @@ export class Enemy {
                 vx: Math.cos(a) * orbSpeed,
                 vy: Math.sin(a) * orbSpeed,
                 radius: 6.5,
-                damage: 11,
+                damage: this.projectileDamage,
                 color: theme.projectile,
               });
             }
@@ -756,7 +746,7 @@ export class Enemy {
                   vx: Math.cos(a) * orbSpeed,
                   vy: Math.sin(a) * orbSpeed,
                   radius: 8,
-                  damage: 10,
+                  damage: this.projectileDamage,
                   color: enraged ? '#fb7185' : theme.arcane.mid,
                 });
               }
@@ -772,7 +762,7 @@ export class Enemy {
                   vx: Math.cos(a) * orbSpeed,
                   vy: Math.sin(a) * orbSpeed,
                   radius: 8,
-                  damage: 10,
+                  damage: this.projectileDamage,
                   color: enraged ? '#fb7185' : theme.projectile,
                 });
               }
@@ -801,7 +791,7 @@ export class Enemy {
                 vx: Math.cos(a) * orbSpeed,
                 vy: Math.sin(a) * orbSpeed,
                 radius: 7,
-                damage: 10,
+                damage: this.projectileDamage,
                 color: enraged ? '#f43f5e' : theme.projectileAlt,
               });
             }
@@ -950,7 +940,8 @@ export class Enemy {
     this.renderStatusEffects(ctx, cx, bottomY - this.jumpZ);
 
     // Small health bar for damaged non-boss enemies
-    if (this.kind !== 'boss' && this.hp < this.maxHp) {
+    const isDamaged = this.hp < this.maxHp;
+    if (this.kind !== 'boss' && isDamaged) {
       const barW = this.w + 4;
       const bx = this.x - 2;
       const by = this.y - this.jumpZ - 10;
@@ -958,6 +949,47 @@ export class Enemy {
       ctx.fillRect(bx, by, barW, 5);
       ctx.fillStyle = this.corroded ? '#4ade80' : '#ef4444';
       ctx.fillRect(bx + 1, by + 1, (barW - 2) * (this.hp / this.maxHp), 3);
+    }
+
+    // Compact level badge above non-boss enemies
+    if (this.kind !== 'boss' && typeof ctx.fillText === 'function') {
+      const label = `Nv.${this.enemyLevel}`;
+      const badgeY = this.y - this.jumpZ - (isDamaged ? 19 : 11);
+      const badgeH = 12;
+      ctx.save();
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const measuredW =
+        typeof ctx.measureText === 'function'
+          ? ctx.measureText(label).width
+          : label.length * 5.6;
+      const badgeW = Math.ceil(measuredW) + 8;
+      const badgeX = cx - badgeW * 0.5;
+      const badgeTop = badgeY - badgeH * 0.5;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+      ctx.beginPath();
+      roundRectPath(ctx, badgeX, badgeTop, badgeW, badgeH, 3);
+      ctx.fill();
+
+      ctx.strokeStyle =
+        this.enemyLevel >= 6
+          ? 'rgba(248, 113, 113, 0.85)'
+          : this.enemyLevel >= 4
+            ? 'rgba(251, 191, 36, 0.85)'
+            : 'rgba(148, 163, 184, 0.72)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle =
+        this.enemyLevel >= 6
+          ? '#fecaca'
+          : this.enemyLevel >= 4
+            ? '#fef08a'
+            : '#f8fafc';
+      ctx.fillText(label, cx, badgeY + 0.5);
+      ctx.restore();
     }
   }
 

@@ -102,13 +102,13 @@ export interface ElementSelectResult {
   reason?: string;
 }
 
-export const MAX_BRANCH_RANK = 5;
+export const MAX_BRANCH_RANK = 10;
 export const BASE_BRANCH_COST = 40;
-export const BRANCH_COST_STEP = 35;
+export const BRANCH_COST_STEP = 30;
 export const MAX_RELIC_SLOTS = 3;
 
 export const BASE_STATS = {
-  maxHp: 60,
+  maxHp: 300,
   meleeDamageMult: 1.0,
   rangedDamageMult: 1.0,
   elementalDamageMult: 1.0,
@@ -126,12 +126,12 @@ export const BASE_STATS = {
 } as const;
 
 export const STAT_CAPS = {
-  maxHpMin: 20,
-  critChanceMax: 0.45,
-  critMultMax: 2.25,
+  maxHpMin: 100,
+  critChanceMax: 0.55,
+  critMultMax: 2.75,
   moveSpeedMin: 180,
-  moveSpeedMax: 300,
-  dashCooldownMin: 0.36,
+  moveSpeedMax: 320,
+  dashCooldownMin: 0.32,
 } as const;
 
 export const BRANCH_ORDER: readonly BranchId[] = ['ambar', 'cobalto', 'medula'];
@@ -164,8 +164,8 @@ export const BRANCH_CATALOG: Record<BranchId, BranchMeta> = {
     maxRank: MAX_BRANCH_RANK,
     baseCost: BASE_BRANCH_COST,
     costStep: BRANCH_COST_STEP,
-    summary: '+8% daño melee, +0.10× daño crítico por rango',
-    perRank: ['+8% daño melee', '+0.10× daño crítico'],
+    summary: '+12% daño melee, +0.08× daño crítico por rango',
+    perRank: ['+12% daño melee', '+0.08× daño crítico'],
   },
   cobalto: {
     id: 'cobalto',
@@ -176,8 +176,8 @@ export const BRANCH_CATALOG: Record<BranchId, BranchMeta> = {
     maxRank: MAX_BRANCH_RANK,
     baseCost: BASE_BRANCH_COST,
     costStep: BRANCH_COST_STEP,
-    summary: '+10% daño de disparo y elemental, +15 energía máx., +2.5/s regeneración por rango',
-    perRank: ['+10% daño disparo y elem.', '+15 energía máx.', '+2.5/s regen. energía'],
+    summary: '+14% daño de disparo y elemental, +12 energía máx., +2.0/s regeneración por rango',
+    perRank: ['+14% daño disparo y elem.', '+12 energía máx.', '+2.0/s regen. energía'],
   },
   medula: {
     id: 'medula',
@@ -188,8 +188,8 @@ export const BRANCH_CATALOG: Record<BranchId, BranchMeta> = {
     maxRank: MAX_BRANCH_RANK,
     baseCost: BASE_BRANCH_COST,
     costStep: BRANCH_COST_STEP,
-    summary: '+10 HP máx., +3% velocidad, -6% cooldown de dash, +15% daño de parry por rango',
-    perRank: ['+10 HP máx.', '+3% velocidad', '-6% cooldown dash', '+15% daño parry'],
+    summary: '+50 HP máx., +2.5% velocidad, -4% cooldown de dash, +12% daño de parry por rango',
+    perRank: ['+50 HP máx.', '+2.5% velocidad', '-4% cooldown dash', '+12% daño parry'],
   },
 };
 
@@ -201,7 +201,7 @@ export const RELIC_CATALOG: Record<RelicId, RelicMeta> = {
     color: '#f43f5e',
     cost: 60,
     summary: '+16% Crit %, +0.25× Crit ×',
-    tradeoff: '-10 HP máx.',
+    tradeoff: '-50 HP máx.',
   },
   punta_resonante: {
     id: 'punta_resonante',
@@ -233,7 +233,7 @@ export const RELIC_CATALOG: Record<RelicId, RelicMeta> = {
     tag: 'OFENSIVA',
     color: '#fb923c',
     cost: 70,
-    summary: 'El Dash inflige 15 daño al atravesar enemigos y aplica elemento del arma activa',
+    summary: 'El Dash inflige 75 daño al atravesar enemigos y aplica elemento del arma activa',
   },
   frenesi_ambar: {
     id: 'frenesi_ambar',
@@ -249,7 +249,7 @@ export const RELIC_CATALOG: Record<RelicId, RelicMeta> = {
     tag: 'TANQUE',
     color: '#fb7185',
     cost: 55,
-    summary: '+20 HP máx. y +0.35s invulnerabilidad al recibir daño',
+    summary: '+100 HP máx. y +0.35s invulnerabilidad al recibir daño',
     tradeoff: '-8% velocidad',
   },
 };
@@ -472,11 +472,11 @@ export class PlayerBuild {
 
     const maxHp = Math.max(
       STAT_CAPS.maxHpMin,
-      BASE_STATS.maxHp + medula * 10 + (hasCorazonEspeso ? 20 : 0) - (hasEspina ? 10 : 0),
+      BASE_STATS.maxHp + medula * 50 + (hasCorazonEspeso ? 100 : 0) - (hasEspina ? 50 : 0),
     );
-    const meleeDamageMult = round4(BASE_STATS.meleeDamageMult + ambar * 0.08);
-    const rangedDamageMult = round4(BASE_STATS.rangedDamageMult + cobalto * 0.1);
-    const elementalDamageMult = round4(BASE_STATS.elementalDamageMult + cobalto * 0.1);
+    const meleeDamageMult = round4(BASE_STATS.meleeDamageMult + ambar * 0.12);
+    const rangedDamageMult = round4(BASE_STATS.rangedDamageMult + cobalto * 0.14);
+    const elementalDamageMult = round4(BASE_STATS.elementalDamageMult + cobalto * 0.14);
     const critChance = Math.min(
       STAT_CAPS.critChanceMax,
       round4(
@@ -485,16 +485,16 @@ export class PlayerBuild {
     );
     const critMult = Math.min(
       STAT_CAPS.critMultMax,
-      round4(BASE_STATS.critMult + ambar * 0.1 + (hasEspina ? 0.25 : 0)),
+      round4(BASE_STATS.critMult + ambar * 0.08 + (hasEspina ? 0.25 : 0)),
     );
     const whipSweetspotRatio = hasPuntaResonante ? 0.56 : BASE_STATS.whipSweetspotRatio;
     const whipCritBonus = hasPuntaResonante ? 0.2 : BASE_STATS.whipCritBonus;
-    const maxEnergy = BASE_STATS.maxEnergy + cobalto * 15;
-    const energyRegen = round4(BASE_STATS.energyRegen + cobalto * 2.5);
+    const maxEnergy = BASE_STATS.maxEnergy + cobalto * 12;
+    const energyRegen = round4(BASE_STATS.energyRegen + cobalto * 2.0);
 
     const speedMult =
       1 +
-      medula * 0.03 +
+      medula * 0.025 +
       (this.killSprintTimer > 0 ? 0.15 : 0) +
       (frenesiActive ? 0.1 : 0) -
       (hasCorazonEspeso ? 0.08 : 0);
@@ -504,11 +504,11 @@ export class PlayerBuild {
     );
     const dashCooldown = Math.max(
       STAT_CAPS.dashCooldownMin,
-      round4(BASE_STATS.dashCooldown * (1 - medula * 0.06)),
+      round4(BASE_STATS.dashCooldown * (1 - medula * 0.04)),
     );
     const invulnDuration = hasCorazonEspeso ? 1.35 : BASE_STATS.invulnDuration;
-    const parryDamageMult = round4(BASE_STATS.parryDamageMult + medula * 0.15);
-    const dashDamage = hasDashOfensivo ? 15 : BASE_STATS.dashDamage;
+    const parryDamageMult = round4(BASE_STATS.parryDamageMult + medula * 0.12);
+    const dashDamage = hasDashOfensivo ? 75 : BASE_STATS.dashDamage;
 
     return {
       maxHp,

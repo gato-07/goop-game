@@ -26,7 +26,12 @@ import type {
 import { Enemy } from '../entities/enemy';
 import { Pickup } from '../entities/pickup';
 import { Player, type AttackEvent, type SpecialEvent } from '../entities/player';
-import { LEVELS, parseLevel } from '../levels/levels';
+import { generateEndlessWaves } from '../levels/endlessWaves';
+import {
+  createSeededRng,
+  deriveArenaSeed,
+  generateProceduralLevel,
+} from '../levels/proceduralMap';
 import { BuildMenuController } from '../render/buildMenu';
 import { renderLevelMap } from '../render/mapRenderer';
 import { PauseMenuController } from '../render/pauseMenu';
@@ -44,6 +49,20 @@ import {
   submitBestScore,
   writeCachedProfile,
 } from '../services/accountApi';
+import {
+  BETWEEN_ARENA_HEAL_RATIO,
+  DETONATION_BASE_DAMAGE,
+  ENERGY_PICKUP_AMOUNT,
+  HEART_HEAL_AMOUNT,
+  PARRY_BASE_DAMAGE,
+  VAPOR_BASE_DAMAGE,
+  getArenaClearOrbBonus,
+  getArenaClearScoreBonus,
+  getHazardDamage,
+  getOrbPickupValue,
+  rollEnemyOrbDropCount,
+} from '../systems/economy';
+import { getArenaEnemyLevelRange, rollEnemyLevelForArena } from '../systems/scaling';
 import { getWeaponSpecialConfig } from '../systems/specials';
 import { ELEMENT_CATALOG, PlayerBuild, type ComputedStats } from '../systems/stats';
 import type { AuthModalController } from '../ui/authModal';
@@ -94,7 +113,8 @@ export class Game {
   private runSubmitted = false;
 
   private mode: GameMode = 'title';
-  private levelIndex = 0;
+  private arenaNumber = 1;
+  private runSeed = 0;
   private level!: ParsedLevel;
   private player!: Player;
   private enemies: Enemy[] = [];
@@ -117,7 +137,7 @@ export class Game {
   private arenaCleared = false;
   private waveBannerText = '';
   private waveBannerTimer = 0;
-  private nearAltar = false;
+  private shopHintCooldown = 0;
 
   // Raw keyboard event queues routed exclusively while mode === 'upgrade', 'title', or 'paused'
   private upgradeKeyQueue: string[] = [];
@@ -220,7 +240,7 @@ export class Game {
       });
     }
 
-    this.loadLevel(0, true);
+    this.loadArena(1, true);
   }
 
   start(): void {
@@ -245,27 +265,56 @@ export class Game {
     this.input.detach();
   }
 
-  private loadLevel(index: number, resetRun = false): void {
-    this.levelIndex = index;
-    this.level = parseLevel(LEVELS[index]);
+  private loadArena(
+    arenaNumber: number,
+    resetRun = false,
+    carryHp?: number,
+    carryWeapon?: MeleeWeapon,
+  ): void {
+    const safeArena = Math.max(1, Math.floor(arenaNumber));
+    this.arenaNumber = safeArena;
 
-    if (resetRun) {
+    if (resetRun || this.runSeed === 0) {
       this.score = 0;
       this.build.reset();
       this.buildMenu.reset();
       this.runScoreStatus = 'idle';
       this.runScoreRank = null;
       this.runSubmitted = false;
+      this.runSeed = ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1;
     }
+
+    const arenaSeed = deriveArenaSeed(this.runSeed, safeArena);
+    const waves = generateEndlessWaves(safeArena, createSeededRng((arenaSeed ^ 0x9e3779b9) >>> 0));
+    this.level = generateProceduralLevel(safeArena, arenaSeed, waves);
+    const range = getArenaEnemyLevelRange(safeArena);
+    this.level.enemyLevelRange = range;
+    const biomeId = this.level.biomeId ?? 1;
 
     this.player = new Player(this.level.playerSpawn.x, this.level.playerSpawn.y);
     const stats = this.build.getStats(0);
     this.player.syncStats(stats, 0);
-    this.player.hp = this.player.maxHp;
+    if (!resetRun && carryHp !== undefined) {
+      const healAmount = Math.round(this.player.maxHp * BETWEEN_ARENA_HEAL_RATIO);
+      this.player.hp = Math.min(this.player.maxHp, Math.max(1, carryHp) + healAmount);
+    } else {
+      this.player.hp = this.player.maxHp;
+    }
+    if (!resetRun && carryWeapon) {
+      this.player.activeWeapon = carryWeapon;
+    }
     this.player.energy = this.player.maxEnergy;
 
     this.enemies = this.level.enemies.map(
-      (e) => new Enemy(this.nextEntityId++, e.kind, e.x, e.y, this.level.id),
+      (e) =>
+        new Enemy(
+          this.nextEntityId++,
+          e.kind,
+          e.x,
+          e.y,
+          biomeId,
+          rollEnemyLevelForArena(safeArena, e.kind),
+        ),
     );
     this.pickups = this.level.pickups.map((p) => new Pickup(p.kind, p.x, p.y));
     this.projectiles = [];
@@ -276,13 +325,13 @@ export class Game {
     this.comboCount = 0;
     this.comboTimer = 0;
     this.hitstopTimer = 0;
-    this.nearAltar = false;
+    this.shopHintCooldown = 0;
 
     this.waveIndex = 0;
     this.waveTimer = this.level.waves[0]?.delay ?? 0;
     this.arenaCleared = false;
-    this.waveBannerText = `ARENA ${this.level.id} · ${this.level.name.toUpperCase()}`;
-    this.waveBannerTimer = 2.4;
+    this.waveBannerText = `ARENA ${safeArena} · ${this.level.name.toUpperCase()} (NV. ${range.min}–${range.max})`;
+    this.waveBannerTimer = 2.6;
 
     this.camera.snapTo(
       this.player.centerX,
@@ -301,6 +350,7 @@ export class Game {
     const wave = this.level.waves[this.waveIndex];
     if (!wave) return;
 
+    const biomeId = this.level.biomeId ?? 1;
     let containsBoss = false;
     for (const group of wave.spawns) {
       if (group.kind === 'boss') containsBoss = true;
@@ -312,7 +362,10 @@ export class Game {
           240,
           440,
         );
-        this.enemies.push(new Enemy(this.nextEntityId++, group.kind, pos.x, pos.y, this.level.id));
+        const enemyLevel = rollEnemyLevelForArena(this.arenaNumber, group.kind);
+        this.enemies.push(
+          new Enemy(this.nextEntityId++, group.kind, pos.x, pos.y, biomeId, enemyLevel),
+        );
         this.particles.addRing({
           x: pos.x,
           y: pos.y,
@@ -333,16 +386,6 @@ export class Game {
     if (containsBoss) {
       this.camera.shake(9, 0.28);
     }
-  }
-
-  private checkAltarProximity(playerOnAltarTile: boolean): boolean {
-    if (playerOnAltarTile) return true;
-    for (const pt of this.level.altarPoints) {
-      if (Math.hypot(this.player.centerX - pt.x, this.player.centerY - pt.y) <= 76) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private update(dt: number): void {
@@ -381,16 +424,10 @@ export class Game {
     if (this.mode === 'level_clear') {
       this.particles.update(dt);
       if (this.input.isPressed('confirm')) {
-        if (this.levelIndex + 1 < LEVELS.length) {
-          const prevHp = this.player.hp;
-          const prevWeapon = this.player.activeWeapon;
-          this.loadLevel(this.levelIndex + 1, false);
-          this.player.hp = Math.min(this.player.maxHp, prevHp + 20);
-          this.player.activeWeapon = prevWeapon;
-          this.mode = 'playing';
-        } else {
-          this.enterEndState('victory');
-        }
+        const prevHp = this.player.hp;
+        const prevWeapon = this.player.activeWeapon;
+        this.loadArena(this.arenaNumber + 1, false, prevHp, prevWeapon);
+        this.mode = 'playing';
       }
       this.input.consumeQueued();
       this.input.consumeClick();
@@ -404,7 +441,7 @@ export class Game {
         this.titleKeyQueue = [];
         this.mode = 'title';
       } else if (this.input.isPressed('confirm') || this.input.isPressed('restart')) {
-        this.loadLevel(0, true);
+        this.loadArena(1, true);
         this.mode = 'playing';
       }
       this.input.consumeQueued();
@@ -412,14 +449,21 @@ export class Game {
       return;
     }
 
-    // Playing mode controls
+    // Playing mode controls (shop opens exclusively after clearing an arena)
+    if (this.shopHintCooldown > 0) {
+      this.shopHintCooldown = Math.max(0, this.shopHintCooldown - dt);
+    }
     if (this.input.isPressed('menu')) {
-      this.mode = 'upgrade';
-      this.upgradeKeyQueue = [];
-      this.input.consumeClick();
-      this.input.consumeQueued();
-      this.sound.playWeaponSwitch();
-      return;
+      if (this.shopHintCooldown <= 0) {
+        this.particles.addText(
+          this.player.centerX,
+          this.player.y - 18,
+          'Tienda al completar la arena',
+          '#94a3b8',
+          0.95,
+        );
+        this.shopHintCooldown = 1.4;
+      }
     }
     if (this.input.isPressed('pause')) {
       this.pauseMenu.reset();
@@ -430,7 +474,7 @@ export class Game {
       return;
     }
     if (this.input.isPressed('restart')) {
-      this.loadLevel(this.levelIndex, false);
+      this.loadArena(this.arenaNumber, false);
       this.input.consumeQueued();
       this.input.consumeClick();
       return;
@@ -469,8 +513,6 @@ export class Game {
       this.camera.x,
       this.camera.y,
     );
-
-    this.nearAltar = this.checkAltarProximity(playerOut.nearAltar);
 
     if (playerOut.switchedWeapon) {
       this.sound.playWeaponSwitch();
@@ -529,7 +571,12 @@ export class Game {
     }
 
     if (playerOut.touchedHazard) {
-      this.damagePlayer(10, this.player.centerX, this.player.centerY, stats.invulnDuration);
+      this.damagePlayer(
+        getHazardDamage(this.arenaNumber),
+        this.player.centerX,
+        this.player.centerY,
+        stats.invulnDuration,
+      );
     }
 
     // 360° Melee attack
@@ -662,7 +709,7 @@ export class Game {
               other.vy = dir.y * 520;
               other.gravity = 0;
               other.color = '#fde047';
-              other.damage = 30;
+              other.damage = PARRY_BASE_DAMAGE;
               other.life = 1.4;
               other.hitIds.clear();
               this.parriedProjectileIds.add(other.id);
@@ -732,16 +779,17 @@ export class Game {
         pickup.collected = true;
         this.sound.playPickup(pickup.kind);
         if (pickup.kind === 'orb') {
-          this.build.addOrbs(25);
+          const orbVal = getOrbPickupValue(this.arenaNumber);
+          this.build.addOrbs(orbVal);
           this.score += 50;
           this.particles.burst(pickup.x, pickup.y, 8, '#facc15', 30, 130);
-          this.particles.addText(pickup.x, pickup.y - 8, '+25 ORB', '#fde047', 0.9);
+          this.particles.addText(pickup.x, pickup.y - 8, `+${orbVal} ORB`, '#fde047', 0.9);
         } else if (pickup.kind === 'heart') {
-          this.player.heal(20);
+          this.player.heal(HEART_HEAL_AMOUNT);
           this.particles.burst(pickup.x, pickup.y, 10, '#fb7185', 30, 150);
-          this.particles.addText(pickup.x, pickup.y - 8, '+20 HP', '#fb7185', 1);
+          this.particles.addText(pickup.x, pickup.y - 8, `+${HEART_HEAL_AMOUNT} HP`, '#fb7185', 1);
         } else if (pickup.kind === 'energy') {
-          this.player.gainEnergy(45);
+          this.player.gainEnergy(ENERGY_PICKUP_AMOUNT);
           this.particles.burst(pickup.x, pickup.y, 10, '#38bdf8', 30, 150);
           this.particles.addText(pickup.x, pickup.y - 8, '+GOOP', '#38bdf8', 1);
         }
@@ -780,8 +828,8 @@ export class Game {
           maxLife: 0.6,
         });
         // Bonus golden orbs
-        for (let i = 0; i < 4; i++) {
-          const angle = (i * Math.PI) / 2 + 0.4;
+        for (let i = 0; i < 2; i++) {
+          const angle = i * Math.PI + 0.4;
           this.pickups.push(
             new Pickup(
               'orb',
@@ -793,9 +841,11 @@ export class Game {
       }
     }
 
-    // Check Exit Portal
+    // Check Exit Portal -> opens Post-Arena Shop before advancing to next infinite arena
     if (this.arenaCleared && this.level.portalRect && rectsOverlap(pRect, this.level.portalRect)) {
-      this.score += 500 + this.player.hp * 5;
+      this.score += getArenaClearScoreBonus(this.arenaNumber, this.player.hp);
+      const clearOrbs = getArenaClearOrbBonus(this.arenaNumber);
+      this.build.addOrbs(clearOrbs);
       this.sound.playLevelClear();
       this.particles.burst(
         this.level.portalRect.x + this.level.portalRect.w * 0.5,
@@ -803,11 +853,11 @@ export class Game {
         30,
         '#facc15',
       );
-      if (this.levelIndex + 1 < LEVELS.length) {
-        this.mode = 'level_clear';
-      } else {
-        this.enterEndState('victory');
-      }
+      this.mode = 'upgrade';
+      this.upgradeKeyQueue = [];
+      this.input.consumeClick();
+      this.input.consumeQueued();
+      return;
     }
 
     this.particles.update(dt);
@@ -880,7 +930,7 @@ export class Game {
     this.runScoreStatus = 'saving';
     this.runScoreRank = null;
     const submittedScore = this.score;
-    const submittedArena = this.level.id;
+    const submittedArena = this.arenaNumber;
 
     void submitBestScore({
       score: submittedScore,
@@ -942,7 +992,7 @@ export class Game {
         this.sound.playWeaponSwitch();
       }
       if (res.action === 'start') {
-        this.loadLevel(0, true);
+        this.loadArena(1, true);
         this.titleMenu.reset();
         this.titleKeyQueue = [];
         this.canvas.style.cursor = 'default';
@@ -1004,7 +1054,7 @@ export class Game {
         this.titleMenu.reset();
         this.titleKeyQueue = [];
         this.canvas.style.cursor = 'default';
-        this.loadLevel(0, true);
+        this.loadArena(1, true);
         this.mode = 'title';
       }
     };
@@ -1015,7 +1065,7 @@ export class Game {
         this.pauseMenu.reset();
         this.pauseKeyQueue = [];
         this.canvas.style.cursor = 'default';
-        this.loadLevel(this.levelIndex, false);
+        this.loadArena(this.arenaNumber, false);
         this.mode = 'playing';
         break;
       }
@@ -1237,6 +1287,9 @@ export class Game {
         this.sound.playWeaponSwitch();
       }
       if (res.close) {
+        const prevHp = this.player.hp;
+        const prevWeapon = this.player.activeWeapon;
+        this.loadArena(this.arenaNumber + 1, false, prevHp, prevWeapon);
         this.mode = 'playing';
         this.upgradeKeyQueue = [];
         this.input.consumeClick();
@@ -1413,7 +1466,7 @@ export class Game {
       proj.vy = Math.sin(this.player.aimAngle) * 520;
       proj.gravity = 0;
       proj.color = '#fde047';
-      proj.damage = 30;
+      proj.damage = PARRY_BASE_DAMAGE;
       proj.life = 1.4;
       proj.hitIds.clear();
       this.parriedProjectileIds.add(proj.id);
@@ -1486,7 +1539,7 @@ export class Game {
     if (roll.element !== 'none') {
       const elemRes = enemy.applyElement(roll.element, stats.elementalDamageMult);
       if (elemRes.reaction === 'vapor') {
-        const vaporDmg = Math.max(1, Math.round(25 * stats.elementalDamageMult));
+        const vaporDmg = Math.max(1, Math.round(VAPOR_BASE_DAMAGE * stats.elementalDamageMult));
         this.particles.addRing({
           x: enemy.centerX,
           y: enemy.centerY,
@@ -1504,7 +1557,7 @@ export class Game {
 
       // Magma crit detonation
       if (roll.isCrit && roll.element === 'magma' && enemy.consumeBurn()) {
-        const detDmg = Math.max(1, Math.round(22 * stats.elementalDamageMult));
+        const detDmg = Math.max(1, Math.round(DETONATION_BASE_DAMAGE * stats.elementalDamageMult));
         this.particles.addRing({
           x: enemy.centerX,
           y: enemy.centerY,
@@ -1618,7 +1671,7 @@ export class Game {
     }
 
     // Collectible orb drops (+ occasional heart / energy)
-    const orbCount = enemy.kind === 'boss' ? 5 : enemy.kind === 'charger' ? 2 : 1;
+    const orbCount = rollEnemyOrbDropCount(enemy.kind);
     for (let i = 0; i < orbCount; i++) {
       const a = (i * Math.PI * 2) / Math.max(1, orbCount) + Math.random() * 0.5;
       const dist = orbCount === 1 ? 0 : 18;
@@ -1753,29 +1806,6 @@ export class Game {
       ctx.restore();
     }
 
-    // Sanctuary Altar prompt
-    if (this.mode === 'playing' && this.nearAltar) {
-      for (const pt of this.level.altarPoints) {
-        if (Math.hypot(this.player.centerX - pt.x, this.player.centerY - pt.y) <= 76) {
-          const floatY = pt.y - 34 + Math.sin(this.worldTime * 4) * 3;
-          ctx.save();
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-          ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.roundRect(pt.x - 54, floatY - 12, 108, 22, 6);
-          ctx.fill();
-          ctx.stroke();
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillStyle = '#fde68a';
-          ctx.font = '800 11px ui-sans-serif, system-ui, sans-serif';
-          ctx.fillText('[I / E] ALTAR', pt.x, floatY - 1);
-          ctx.restore();
-        }
-      }
-    }
-
     this.particles.render(ctx);
     ctx.restore();
 
@@ -1799,7 +1829,19 @@ export class Game {
     }
 
     if (this.mode === 'upgrade') {
-      this.buildMenu.render(ctx, this.width, this.height, this.build, this.player.hp, this.comboCount);
+      this.buildMenu.render(
+        ctx,
+        this.width,
+        this.height,
+        this.build,
+        this.player.hp,
+        this.comboCount,
+        {
+          clearedArena: this.arenaNumber,
+          nextArena: this.arenaNumber + 1,
+          isBetweenArenas: true,
+        },
+      );
     } else if (this.mode === 'title') {
       this.titleMenu.render(
         ctx,
@@ -1949,7 +1991,7 @@ export class Game {
     ctx.fillStyle = '#cbd5e1';
     ctx.font = '700 10.5px ui-sans-serif, system-ui, sans-serif';
     ctx.fillText(
-      `Reliquias ${this.build.equippedRelics.length}/${this.build.maxRelicSlots}  ·  [I / E] Altar`,
+      `Reliquias ${this.build.equippedRelics.length}/${this.build.maxRelicSlots}  ·  Tienda al cruzar portal`,
       26,
       111,
     );
@@ -2014,14 +2056,19 @@ export class Game {
     ctx.textAlign = 'right';
     ctx.fillStyle = '#f8fafc';
     ctx.font = '800 14px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(`ARENA ${this.level.id} · ${this.level.name}`, this.width - 26, 35);
+    ctx.fillText(`ARENA ${this.arenaNumber} · ${this.level.name}`, this.width - 26, 35);
 
+    const range = this.level.enemyLevelRange ?? getArenaEnemyLevelRange(this.arenaNumber);
     const waveStatus = this.arenaCleared
       ? 'PORTAL ABIERTO'
       : `OLEADA ${Math.min(this.waveIndex + 1, this.level.waves.length)}/${this.level.waves.length}`;
     ctx.fillStyle = this.arenaCleared ? '#86efac' : '#bae6fd';
     ctx.font = '700 11.5px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(`${waveStatus}  ·  ENEMIGOS: ${this.enemies.length}`, this.width - 26, 56);
+    ctx.fillText(
+      `NV. ${range.min}–${range.max}  ·  ${waveStatus}  ·  ENEMIGOS: ${this.enemies.length}`,
+      this.width - 26,
+      56,
+    );
 
     ctx.fillStyle = '#facc15';
     ctx.font = '800 13.5px ui-sans-serif, system-ui, sans-serif';
@@ -2064,7 +2111,11 @@ export class Game {
 
       ctx.fillStyle = '#fda4af';
       ctx.font = '800 12px ui-sans-serif, system-ui, sans-serif';
-      ctx.fillText(`REY GLOOM  (${Math.round(boss.hp)}/${boss.maxHp})`, this.width * 0.5, by - 7);
+      ctx.fillText(
+        `REY GLOOM NV.${boss.enemyLevel}  (${Math.round(boss.hp)}/${boss.maxHp})`,
+        this.width * 0.5,
+        by - 7,
+      );
 
       ctx.fillStyle = '#1e293b';
       ctx.fillRect(bx, by, barW, 12);
@@ -2079,7 +2130,7 @@ export class Game {
     ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
     ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
     ctx.fillText(
-      `WASD/Flechas · Ratón: Apuntar · J/Clic: Atacar · K/Clic der: Disparo · F: Especial · Shift/Esp: Dash · Q/1/2: Arma · I/E: Altar · M: Audio (${this.sound.muted ? 'OFF' : 'ON'})`,
+      `WASD/Flechas · Ratón: Apuntar · J/Clic: Atacar · K/Clic der: Disparo · F: Especial · Shift/Esp: Dash · Q/1/2: Arma · P/Esc: Pausa · M: Audio (${this.sound.muted ? 'OFF' : 'ON'})`,
       14,
       this.height - 10,
     );

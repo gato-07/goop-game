@@ -217,7 +217,7 @@ function doPost(e) {
       const score = Number(body.score);
       const arena = Number(body.arena);
       const outcome = body.outcome === 'victory' ? 'victory' : body.outcome === 'gameover' ? 'gameover' : '';
-      if (!usernameKey || !isFinite(score) || score < 0 || !isFinite(arena) || arena < 1 || arena > 3 || !outcome) {
+      if (!usernameKey || !isFinite(score) || score < 0 || !isFinite(arena) || arena < 1 || arena > 999 || !outcome) {
         return jsonOut({ ok: false, error: 'invalid_payload' });
       }
       const cleanScore = Math.floor(score);

@@ -5,6 +5,13 @@ import { moveAndCollideTopDown, resolveSoftSeparation } from '../../engine/physi
 import { Enemy } from '../../entities/enemy';
 import { Player } from '../../entities/player';
 import { LEVELS, parseLevel } from '../../levels/levels';
+import { generateEndlessWaves } from '../../levels/endlessWaves';
+import {
+  createSeededRng,
+  deriveArenaSeed,
+  generateProceduralLevel,
+} from '../../levels/proceduralMap';
+import { getArenaEnemyLevelRange, rollEnemyLevelForArena } from '../../systems/scaling';
 import { PlayerBuild } from '../../systems/stats';
 
 function createMockInput(
@@ -200,7 +207,7 @@ describe('360° Combat Mechanics', () => {
       ).toBe(false);
     }
 
-    // 3-hit blade combo scaling (10 / 20 / 30) & whip (20 / 30)
+    // 3-hit blade combo scaling (55 / 95 / 150) & whip (90 / 145)
     const level = parseLevel(LEVELS[0]);
     const player = new Player(level.playerSpawn.x, level.playerSpawn.y);
     const enemy = new Enemy(1, 'crawler', player.centerX + 40, player.centerY);
@@ -208,20 +215,20 @@ describe('360° Combat Mechanics', () => {
     let out = player.update(0.016, createMockInput(['melee']), level);
     expect(out.attack?.kind).toBe('arc');
     expect(out.attack?.comboStep).toBe(1);
-    expect(out.attack?.baseDamage).toBe(10);
+    expect(out.attack?.baseDamage).toBe(55);
 
     for (let i = 0; i < 15; i++) player.update(0.016, createMockInput(), level);
     out = player.update(0.016, createMockInput(['melee']), level);
     expect(out.attack?.comboStep).toBe(2);
-    expect(out.attack?.baseDamage).toBe(20);
+    expect(out.attack?.baseDamage).toBe(95);
 
     for (let i = 0; i < 15; i++) player.update(0.016, createMockInput(), level);
     out = player.update(0.016, createMockInput(['melee']), level);
     expect(out.attack?.comboStep).toBe(3);
-    expect(out.attack?.baseDamage).toBe(30);
+    expect(out.attack?.baseDamage).toBe(150);
     expect(out.attack?.isComboFinisher).toBe(true);
 
-    // Finisher kills 30 HP crawler
+    // Finisher kills 130 HP Lv.1 crawler
     expect(enemy.takeDamage(out.attack!.baseDamage, 200, 0)).toBe(true);
 
     // Switch to whip and confirm 360° segment attack properties
@@ -233,8 +240,8 @@ describe('360° Combat Mechanics', () => {
       level,
     );
     expect(out.attack?.kind).toBe('whip');
-    expect(out.attack?.baseDamage).toBe(20);
-    expect(out.attack?.sweetspotBaseDamage).toBe(30);
+    expect(out.attack?.baseDamage).toBe(90);
+    expect(out.attack?.sweetspotBaseDamage).toBe(145);
     expect(out.attack?.tipY).toBeGreaterThan(out.attack!.originY);
     expect(out.attack?.sweetspotStartRatio).toBeCloseTo(1 - 0.42, 4);
   });
@@ -258,8 +265,8 @@ describe('360° Combat Mechanics', () => {
     out = player.update(0.016, createMockInput(['dash'], ['left']), level);
     expect(out.dashed).toBe(true);
     expect(player.isDashing()).toBe(true);
-    expect(player.takeDamage(10, player.centerX + 40, player.centerY)).toBe(false);
-    expect(player.hp).toBe(60);
+    expect(player.takeDamage(28, player.centerX + 40, player.centerY)).toBe(false);
+    expect(player.hp).toBe(300);
 
     // 360° Goop Bolt trajectory matches aimAngle
     const startEnergy = player.energy;
@@ -287,8 +294,8 @@ describe('Elemental Statuses & Reactions', () => {
     const hpBefore = enemy.hp;
     const ticks = enemy.updateStatuses(0.55);
     expect(ticks.length).toBe(1);
-    expect(ticks[0].damage).toBe(5);
-    expect(enemy.hp).toBe(hpBefore - 5);
+    expect(ticks[0].damage).toBe(25);
+    expect(enemy.hp).toBe(hpBefore - 25);
 
     // Cryo 3 stacks freeze enemy and halt movement
     expect(enemy.applyElement('cryo').frozenNow).toBeUndefined();
@@ -325,16 +332,16 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
     build.addOrbs(1000);
     const player = new Player(level.playerSpawn.x, level.playerSpawn.y);
 
-    // Upgrade Médula (+10 maxHp) & syncStats
+    // Upgrade Médula (+50 maxHp) & syncStats
     const medRes = build.upgradeBranch('medula');
-    expect(medRes.hpDelta).toBe(10);
+    expect(medRes.hpDelta).toBe(50);
     player.syncStats(build.getStats(), medRes.hpDelta);
-    expect(player.maxHp).toBe(70);
-    expect(player.hp).toBe(70);
+    expect(player.maxHp).toBe(350);
+    expect(player.hp).toBe(350);
 
     // Equip dash_ofensivo
     build.buyOrToggleRelic('dash_ofensivo');
-    expect(build.getStats().dashDamage).toBe(15);
+    expect(build.getStats().dashDamage).toBe(75);
     player.update(0.016, createMockInput(['dash'], ['right']), level, build.getStats());
     expect(player.dashHitIds.size).toBe(0);
     const enemy = new Enemy(1, 'crawler', player.centerX + 20, player.centerY);
@@ -366,5 +373,36 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
     expect(dashCooldownReduction).toBe(0.25);
     player.reduceDashCooldown(dashCooldownReduction);
     expect(player.getDashCooldown()).toBeCloseTo(Math.max(0, cdBefore - 0.25), 4);
+  });
+
+  it('integrates procedural infinite arenas, endless waves, and relative enemy level scaling', () => {
+    for (const arena of [1, 3, 6]) {
+      const seed = deriveArenaSeed(123456, arena);
+      const waves = generateEndlessWaves(arena, createSeededRng((seed ^ 0x9e3779b9) >>> 0));
+      const level = generateProceduralLevel(arena, seed, waves);
+      const range = getArenaEnemyLevelRange(arena);
+
+      expect(level.width).toBe(52);
+      expect(level.height).toBe(36);
+      expect(level.biomeId).toBe(arena === 1 ? 1 : 3);
+      expect(level.portalRect).not.toBeNull();
+      expect(level.altarPoints).toHaveLength(0);
+
+      for (const e of level.enemies) {
+        const lvl = rollEnemyLevelForArena(arena, e.kind, () => 0.5);
+        expect(lvl).toBeGreaterThanOrEqual(range.min);
+        expect(lvl).toBeLessThanOrEqual(range.max);
+        const enemy = new Enemy(1, e.kind, e.x, e.y, level.biomeId, lvl);
+        expect(enemy.enemyLevel).toBe(lvl);
+        expect(enemy.maxHp).toBeGreaterThan(0);
+      }
+
+      if (arena % 3 === 0) {
+        const finalWave = level.waves[level.waves.length - 1];
+        expect(finalWave.spawns.some((s) => s.kind === 'boss')).toBe(true);
+        const bossLvl = rollEnemyLevelForArena(arena, 'boss');
+        expect(bossLvl).toBe(range.max + 1);
+      }
+    }
   });
 });

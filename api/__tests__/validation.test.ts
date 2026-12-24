@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_VALID_ARENA,
   MAX_VALID_SCORE,
   normalizeUsernameKey,
   validatePassword,
@@ -48,13 +49,17 @@ describe('validation', () => {
   });
 
   it('validates score payload bounds, integer checks, and outcomes', () => {
+    expect(MAX_VALID_ARENA).toBe(999);
     expect(validateScorePayload({ score: 0, arena: 1, outcome: 'gameover' }).ok).toBe(true);
     expect(validateScorePayload({ score: 4250, arena: 3, outcome: 'victory' }).ok).toBe(true);
+    expect(validateScorePayload({ score: 9000, arena: 15, outcome: 'gameover' }).ok).toBe(true);
+    expect(validateScorePayload({ score: 12000, arena: 999, outcome: 'gameover' }).ok).toBe(true);
     expect(validateScorePayload({ score: -1, arena: 1, outcome: 'gameover' }).ok).toBe(false);
     expect(validateScorePayload({ score: 12.5, arena: 1, outcome: 'gameover' }).ok).toBe(false);
     expect(validateScorePayload({ score: MAX_VALID_SCORE + 1, arena: 1, outcome: 'victory' }).ok).toBe(false);
     expect(validateScorePayload({ score: 100, arena: 0, outcome: 'gameover' }).ok).toBe(false);
-    expect(validateScorePayload({ score: 100, arena: 4, outcome: 'gameover' }).ok).toBe(false);
+    expect(validateScorePayload({ score: 100, arena: -1, outcome: 'gameover' }).ok).toBe(false);
+    expect(validateScorePayload({ score: 100, arena: 1000, outcome: 'gameover' }).ok).toBe(false);
     expect(validateScorePayload({ score: 100, arena: 2, outcome: 'paused' }).ok).toBe(false);
     expect(validateScorePayload(null).ok).toBe(false);
   });

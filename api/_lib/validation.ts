@@ -7,6 +7,7 @@ const FORMULA_PREFIX_PATTERN = /^[=+\-@\t\r\n]/;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
 
 export const MAX_VALID_SCORE = 10_000_000;
+export const MAX_VALID_ARENA = 999;
 
 export function normalizeUsernameKey(username: string): string {
   return username.trim().toLowerCase();
@@ -85,7 +86,7 @@ export function validateScorePayload(
     !Number.isFinite(arena) ||
     !Number.isInteger(arena) ||
     arena < 1 ||
-    arena > 3
+    arena > MAX_VALID_ARENA
   ) {
     return { ok: false, error: 'La arena indicada no es válida.' };
   }

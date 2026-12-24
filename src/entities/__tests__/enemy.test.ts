@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EnemyKind, LevelDefinition, ParsedLevel, Rect } from '../../engine/types';
 import { LEVELS, parseLevel } from '../../levels/levels';
 import { ENEMY_BIOME_THEMES, getEnemyBiomeTheme } from '../../render/enemyPalettes';
+import { ENEMY_BASE_STATS, computeEnemyScaledStats } from '../../systems/scaling';
 import { Enemy } from '../enemy';
 
 interface SpyCanvasRecorder {
@@ -172,44 +173,54 @@ describe('New Enemy Types', () => {
 
     const defaultCrawler = new Enemy(1, 'crawler', 200, 200);
     expect(defaultCrawler.levelId).toBe(1);
+    expect(defaultCrawler.enemyLevel).toBe(1);
+    expect(defaultCrawler.hp).toBe(ENEMY_BASE_STATS.crawler.hp);
+    expect(defaultCrawler.maxHp).toBe(ENEMY_BASE_STATS.crawler.hp);
+    expect(defaultCrawler.contactDamage).toBe(ENEMY_BASE_STATS.crawler.contactDamage);
+    expect(defaultCrawler.projectileDamage).toBe(0);
+    expect(defaultCrawler.scoreValue).toBe(ENEMY_BASE_STATS.crawler.scoreValue);
     expect(defaultCrawler.getBiomeTheme()).toBe(getEnemyBiomeTheme(1));
 
     const orbiter = new Enemy(2, 'orbiter', 200, 200, 2);
     expect(orbiter.w).toBe(28);
     expect(orbiter.h).toBe(28);
-    expect(orbiter.hp).toBe(45);
-    expect(orbiter.maxHp).toBe(45);
-    expect(orbiter.contactDamage).toBe(8);
-    expect(orbiter.scoreValue).toBe(180);
+    expect(orbiter.hp).toBe(ENEMY_BASE_STATS.orbiter.hp);
+    expect(orbiter.maxHp).toBe(ENEMY_BASE_STATS.orbiter.hp);
+    expect(orbiter.contactDamage).toBe(ENEMY_BASE_STATS.orbiter.contactDamage);
+    expect(orbiter.projectileDamage).toBe(ENEMY_BASE_STATS.orbiter.projectileDamage);
+    expect(orbiter.scoreValue).toBe(ENEMY_BASE_STATS.orbiter.scoreValue);
     expect(orbiter.stompImmune).toBe(false);
     expect(orbiter.levelId).toBe(2);
 
     const bulwark = new Enemy(3, 'bulwark', 200, 200, 3);
     expect(bulwark.w).toBe(40);
     expect(bulwark.h).toBe(38);
-    expect(bulwark.hp).toBe(110);
-    expect(bulwark.maxHp).toBe(110);
-    expect(bulwark.contactDamage).toBe(14);
-    expect(bulwark.scoreValue).toBe(320);
+    expect(bulwark.hp).toBe(ENEMY_BASE_STATS.bulwark.hp);
+    expect(bulwark.maxHp).toBe(ENEMY_BASE_STATS.bulwark.hp);
+    expect(bulwark.contactDamage).toBe(ENEMY_BASE_STATS.bulwark.contactDamage);
+    expect(bulwark.projectileDamage).toBe(ENEMY_BASE_STATS.bulwark.projectileDamage);
+    expect(bulwark.scoreValue).toBe(ENEMY_BASE_STATS.bulwark.scoreValue);
     expect(bulwark.stompImmune).toBe(true);
     expect(bulwark.levelId).toBe(3);
 
     const bomber = new Enemy(4, 'bomber', 200, 200, 1);
     expect(bomber.w).toBe(30);
     expect(bomber.h).toBe(30);
-    expect(bomber.hp).toBe(35);
-    expect(bomber.maxHp).toBe(35);
-    expect(bomber.contactDamage).toBe(12);
-    expect(bomber.scoreValue).toBe(220);
+    expect(bomber.hp).toBe(ENEMY_BASE_STATS.bomber.hp);
+    expect(bomber.maxHp).toBe(ENEMY_BASE_STATS.bomber.hp);
+    expect(bomber.contactDamage).toBe(ENEMY_BASE_STATS.bomber.contactDamage);
+    expect(bomber.projectileDamage).toBe(ENEMY_BASE_STATS.bomber.projectileDamage);
+    expect(bomber.scoreValue).toBe(ENEMY_BASE_STATS.bomber.scoreValue);
     expect(bomber.stompImmune).toBe(false);
 
     const phantom = new Enemy(5, 'phantom', 200, 200, 2);
     expect(phantom.w).toBe(28);
     expect(phantom.h).toBe(34);
-    expect(phantom.hp).toBe(55);
-    expect(phantom.maxHp).toBe(55);
-    expect(phantom.contactDamage).toBe(12);
-    expect(phantom.scoreValue).toBe(260);
+    expect(phantom.hp).toBe(ENEMY_BASE_STATS.phantom.hp);
+    expect(phantom.maxHp).toBe(ENEMY_BASE_STATS.phantom.hp);
+    expect(phantom.contactDamage).toBe(ENEMY_BASE_STATS.phantom.contactDamage);
+    expect(phantom.projectileDamage).toBe(0);
+    expect(phantom.scoreValue).toBe(ENEMY_BASE_STATS.phantom.scoreValue);
     expect(phantom.stompImmune).toBe(false);
   });
 
@@ -236,7 +247,7 @@ describe('New Enemy Types', () => {
     for (const p of fired) {
       expect(Math.hypot(p.vx, p.vy)).toBeCloseTo(275, 2);
       expect(p.radius).toBe(5.5);
-      expect(p.damage).toBe(9);
+      expect(p.damage).toBe(ENEMY_BASE_STATS.orbiter.projectileDamage);
       expect(p.color).toBe(getEnemyBiomeTheme(2).projectile);
     }
 
@@ -290,7 +301,7 @@ describe('New Enemy Types', () => {
     for (const p of slams[0].projectiles) {
       expect(Math.hypot(p.vx, p.vy)).toBeCloseTo(200, 2);
       expect(p.radius).toBe(7);
-      expect(p.damage).toBe(12);
+      expect(p.damage).toBe(ENEMY_BASE_STATS.bulwark.projectileDamage);
       expect(p.color).toBe(getEnemyBiomeTheme(3).projectileAlt);
     }
   });
@@ -327,7 +338,7 @@ describe('New Enemy Types', () => {
     for (const p of detonation!.projectiles) {
       expect(Math.hypot(p.vx, p.vy)).toBeCloseTo(235, 2);
       expect(p.radius).toBe(6.5);
-      expect(p.damage).toBe(11);
+      expect(p.damage).toBe(ENEMY_BASE_STATS.bomber.projectileDamage);
       expect(p.color).toBe(getEnemyBiomeTheme(1).projectile);
     }
 
@@ -391,7 +402,15 @@ describe('New Enemy Types', () => {
     bulwark.applyElement('acid', 1);
     const acidTicks = bulwark.updateStatuses(0.55);
     expect(acidTicks).toHaveLength(1);
-    expect(bulwark.hp).toBe(105);
+    expect(acidTicks[0].damage).toBe(25);
+    expect(bulwark.hp).toBe(ENEMY_BASE_STATS.bulwark.hp - 25);
+
+    bulwark.applyElement('magma', 1);
+    const mixedTicks = bulwark.updateStatuses(0.55);
+    expect(mixedTicks).toHaveLength(2);
+    expect(mixedTicks[0].damage).toBe(25);
+    expect(mixedTicks[1].damage).toBe(30);
+    expect(bulwark.hp).toBe(ENEMY_BASE_STATS.bulwark.hp - 80);
 
     bulwark.applyElement('cryo');
     bulwark.applyElement('cryo');
@@ -407,6 +426,68 @@ describe('New Enemy Types', () => {
 
     expect(bulwark.applyElement('magma').reaction).toBe('vapor');
     expect(bulwark.frozen).toBe(false);
+  });
+
+  it('scales enemy HP, contact/projectile damage, and score by enemyLevel', () => {
+    const lv1 = new Enemy(60, 'spitter', 300, 300, 1, 1);
+    const lv5 = new Enemy(61, 'spitter', 300, 300, 2, 5);
+    const lv10 = new Enemy(62, 'spitter', 300, 300, 3, 10);
+
+    for (const [enemy, expectedLevel] of [
+      [lv1, 1],
+      [lv5, 5],
+      [lv10, 10],
+    ] as const) {
+      const scaled = computeEnemyScaledStats('spitter', expectedLevel);
+      expect(enemy.enemyLevel).toBe(expectedLevel);
+      expect(enemy.hp).toBe(scaled.maxHp);
+      expect(enemy.maxHp).toBe(scaled.maxHp);
+      expect(enemy.contactDamage).toBe(scaled.contactDamage);
+      expect(enemy.projectileDamage).toBe(scaled.projectileDamage);
+      expect(enemy.scoreValue).toBe(scaled.scoreValue);
+    }
+
+    expect(lv5.maxHp).toBeGreaterThan(lv1.maxHp);
+    expect(lv10.maxHp).toBeGreaterThan(lv5.maxHp);
+    expect(lv10.projectileDamage).toBeGreaterThan(lv5.projectileDamage);
+
+    // Clamps levels below 1 to 1
+    const clamped = new Enemy(63, 'crawler', 300, 300, 1, 0);
+    expect(clamped.enemyLevel).toBe(1);
+    expect(clamped.maxHp).toBe(ENEMY_BASE_STATS.crawler.hp);
+  });
+
+  it('renders Nv.X level badge safely when fillText is present (with or without measureText) and omits it for boss', () => {
+    const calls: { text: string; x: number; y: number }[] = [];
+    const makeTextCtx = (withMeasureText: boolean): CanvasRenderingContext2D => {
+      const recorder = createSpyCanvasContext();
+      const raw = recorder.ctx as unknown as Record<string, unknown>;
+      raw.fillText = (text: string, x: number, y: number): void => {
+        calls.push({ text, x, y });
+      };
+      if (withMeasureText) {
+        raw.measureText = (text: string) => ({ width: text.length * 6 });
+      }
+      return recorder.ctx;
+    };
+
+    const undamaged = new Enemy(70, 'crawler', 300, 300, 1, 3);
+    expect(() => undamaged.render(makeTextCtx(true))).not.toThrow();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].text).toBe('Nv.3');
+    const undamagedY = calls[0].y;
+
+    // Damaged enemy shifts badge upward above the health bar
+    undamaged.takeDamage(20, 0, 0);
+    expect(() => undamaged.render(makeTextCtx(false))).not.toThrow();
+    expect(calls).toHaveLength(2);
+    expect(calls[1].text).toBe('Nv.3');
+    expect(calls[1].y).toBeLessThan(undamagedY);
+
+    // Boss skips the small overhead badge
+    const boss = new Enemy(71, 'boss', 300, 300, 3, 8);
+    expect(() => boss.render(makeTextCtx(true))).not.toThrow();
+    expect(calls).toHaveLength(2);
   });
 });
 

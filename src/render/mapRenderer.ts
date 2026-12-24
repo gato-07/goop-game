@@ -253,6 +253,7 @@ function drawFloorTile(
   ctx: CanvasRenderingContext2D,
   level: ParsedLevel,
   theme: BiomeTheme,
+  biomeId: number,
   r: number,
   c: number,
   x: number,
@@ -275,7 +276,7 @@ function drawFloorTile(
   // Biome-specific subtle floor stonework micro-details
   const h = hash01(r, c, 11);
   const h2 = hash01(r, c, 23);
-  if (level.id === 1) {
+  if (biomeId === 1) {
     if (h > 0.42) {
       // Pebbles
       ctx.fillStyle = theme.floorMicroA;
@@ -292,7 +293,7 @@ function drawFloorTile(
       ctx.fillRect(gx, gy, 1.5, 4);
       ctx.fillRect(gx + 3, gy + 1, 1.5, 3);
     }
-  } else if (level.id === 2) {
+  } else if (biomeId === 2) {
     // Geometric stone slab inlays
     if ((r + c) % 3 === 0 || h > 0.65) {
       ctx.strokeStyle = theme.floorMicroA;
@@ -334,7 +335,7 @@ function drawFloorTile(
   if (decor === 'none') return;
 
   if (decor === 'path') {
-    drawPathDecor(ctx, level, theme, r, c, x, y, ts);
+    drawPathDecor(ctx, level, theme, biomeId, r, c, x, y, ts);
   } else if (decor === 'moss') {
     drawMossDecor(ctx, theme, r, c, x, y, ts);
   } else if (decor === 'cracked') {
@@ -342,7 +343,7 @@ function drawFloorTile(
   } else if (decor === 'rune') {
     drawRuneDecor(ctx, theme, r, c, x, y, ts, worldTime);
   } else if (decor === 'puddle') {
-    drawPuddleDecor(ctx, level.id, theme, r, c, x, y, ts, worldTime);
+    drawPuddleDecor(ctx, biomeId, theme, r, c, x, y, ts, worldTime);
   }
 }
 
@@ -350,6 +351,7 @@ function drawPathDecor(
   ctx: CanvasRenderingContext2D,
   level: ParsedLevel,
   theme: BiomeTheme,
+  biomeId: number,
   r: number,
   c: number,
   x: number,
@@ -361,7 +363,7 @@ function drawPathDecor(
   const w = isPathDecor(level, r, c - 1);
   const e = isPathDecor(level, r, c + 1);
 
-  if (level.id === 1) {
+  if (biomeId === 1) {
     // Sunlit rounded cobblestones
     ctx.fillStyle = theme.pathMortar;
     ctx.fillRect(x + (w ? 0 : 2), y + (n ? 0 : 2), ts - (w ? 0 : 2) - (e ? 0 : 2), ts - (n ? 0 : 2) - (s ? 0 : 2));
@@ -384,7 +386,7 @@ function drawPathDecor(
       ctx.fillRect(x + st.ox + 2, y + st.oy + st.sh - 2, st.sw - 4, 1.5);
       ctx.globalAlpha = 1;
     }
-  } else if (level.id === 2) {
+  } else if (biomeId === 2) {
     // Cobalt mosaic flagstones
     ctx.fillStyle = theme.pathMortar;
     ctx.fillRect(x, y, ts, ts);
@@ -818,6 +820,7 @@ function drawAutoTiledWall(
   ctx: CanvasRenderingContext2D,
   level: ParsedLevel,
   theme: BiomeTheme,
+  biomeId: number,
   r: number,
   c: number,
   x: number,
@@ -889,7 +892,7 @@ function drawAutoTiledWall(
 
     // Biome-specific wall face ornaments
     const orn = hash01(r, c, 331);
-    if (level.id === 1 && orn > 0.36) {
+    if (biomeId === 1 && orn > 0.36) {
       // Hanging forest moss vines
       const vx = x + 6 + orn * 16;
       const vl = 5 + hash01(r, c, 347) * (faceH - 5);
@@ -901,7 +904,7 @@ function drawAutoTiledWall(
         ctx.fillStyle = theme.wallOrnament;
         ctx.fillRect(vx + 8, fy, 2.5, Math.max(4, vl - 3));
       }
-    } else if (level.id === 2 && orn > 0.42) {
+    } else if (biomeId === 2 && orn > 0.42) {
       // Carved cobalt geometric trim / glowing glyph slit
       ctx.fillStyle = theme.wallOrnament;
       ctx.fillRect(x + 6, fy + 3, ts - 12, 2);
@@ -909,7 +912,7 @@ function drawAutoTiledWall(
       ctx.globalAlpha = 0.65;
       ctx.fillRect(x + ts * 0.5 - 2, fy + 5, 4, 5);
       ctx.globalAlpha = 1;
-    } else if (level.id === 3 && orn > 0.38) {
+    } else if (biomeId === 3 && orn > 0.38) {
       // Forged iron rivets & crimson trim
       ctx.fillStyle = theme.wallOrnament;
       ctx.fillRect(x, fy + 1, ts, 2);
@@ -1513,7 +1516,8 @@ export function renderLevelMap(
   arenaCleared: boolean,
 ): void {
   const ts = level.tileSize;
-  const theme = getTheme(level.id);
+  const biomeId = level.biomeId ?? (((Math.max(1, level.id) - 1) % 3) + 1);
+  const theme = getTheme(biomeId);
 
   const startCol = Math.max(0, Math.floor(camX / ts) - 1);
   const endCol = Math.min(level.width - 1, Math.ceil((camX + viewW) / ts) + 1);
@@ -1532,7 +1536,7 @@ export function renderLevelMap(
       if (tile === 'hazard') {
         drawHazardTile(ctx, level, theme, r, c, x, y, ts, worldTime);
       } else {
-        drawFloorTile(ctx, level, theme, r, c, x, y, ts, worldTime);
+        drawFloorTile(ctx, level, theme, biomeId, r, c, x, y, ts, worldTime);
         if (tile === 'boost') {
           drawBoostPad(ctx, theme, x, y, ts, worldTime);
         }
@@ -1554,7 +1558,7 @@ export function renderLevelMap(
     const y = r * ts;
     for (let c = startCol; c <= endCol; c++) {
       if (level.tiles[r][c] !== 'wall') continue;
-      drawAutoTiledWall(ctx, level, theme, r, c, c * ts, y, ts);
+      drawAutoTiledWall(ctx, level, theme, biomeId, r, c, c * ts, y, ts);
     }
   }
 
@@ -1596,7 +1600,7 @@ export function renderLevelMap(
       continue;
     }
     visibleProps.push(prop);
-    drawProp(ctx, theme, level.id, prop, ts, worldTime);
+    drawProp(ctx, theme, biomeId, prop, ts, worldTime);
   }
 
   // Pass 6: Soft additive radial light halos for glowing props (no shadowBlur)
@@ -1609,7 +1613,7 @@ export function renderLevelMap(
   }
 
   // Pass 7: Floating deterministic biome ambient motes
-  drawAmbientMotes(ctx, theme, level.id, camX, camY, viewW, viewH, worldTime);
+  drawAmbientMotes(ctx, theme, biomeId, camX, camY, viewW, viewH, worldTime);
 
   ctx.restore();
 }

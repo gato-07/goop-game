@@ -265,7 +265,7 @@ export async function submitBestScore(input: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         score: Math.max(0, Math.floor(input.score)),
-        arena: Math.max(1, Math.min(3, Math.floor(input.arena))),
+        arena: Math.max(1, Math.min(999, Math.floor(input.arena))),
         outcome: input.outcome,
       }),
     });

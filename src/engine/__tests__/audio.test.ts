@@ -1,0 +1,384 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SoundEngine } from '../audio';
+
+interface ParamEvent {
+  method: 'setValueAtTime' | 'linearRampToValueAtTime' | 'exponentialRampToValueAtTime';
+  value: number;
+  time: number;
+}
+
+class MockAudioParam {
+  public value = 0;
+  public readonly events: ParamEvent[] = [];
+
+  setValueAtTime(value: number, startTime: number): this {
+    this.value = value;
+    this.events.push({ method: 'setValueAtTime', value, time: startTime });
+    return this;
+  }
+
+  linearRampToValueAtTime(value: number, endTime: number): this {
+    this.value = value;
+    this.events.push({ method: 'linearRampToValueAtTime', value, time: endTime });
+    return this;
+  }
+
+  exponentialRampToValueAtTime(value: number, endTime: number): this {
+    this.value = value;
+    this.events.push({ method: 'exponentialRampToValueAtTime', value, time: endTime });
+    return this;
+  }
+}
+
+class MockAudioNode {
+  public connectedTo: unknown[] = [];
+  public disconnectCount = 0;
+
+  connect(destination: unknown): unknown {
+    this.connectedTo.push(destination);
+    return destination;
+  }
+
+  disconnect(): void {
+    this.disconnectCount += 1;
+  }
+}
+
+class MockGainNode extends MockAudioNode {
+  public readonly gain = new MockAudioParam();
+}
+
+class MockBiquadFilterNode extends MockAudioNode {
+  public type: BiquadFilterType = 'lowpass';
+  public readonly frequency = new MockAudioParam();
+  public readonly Q = new MockAudioParam();
+}
+
+class MockOscillatorNode extends MockAudioNode {
+  public type: OscillatorType = 'sine';
+  public readonly frequency = new MockAudioParam();
+  public startTime: number | null = null;
+  public stopTime: number | null = null;
+  public onended: (() => void) | null = null;
+
+  start(when = 0): void {
+    this.startTime = when;
+  }
+
+  stop(when = 0): void {
+    this.stopTime = when;
+  }
+
+  triggerEnded(): void {
+    this.onended?.();
+  }
+}
+
+class MockAudioBuffer {
+  private readonly channels: Float32Array[];
+
+  constructor(
+    public readonly numberOfChannels: number,
+    public readonly length: number,
+    public readonly sampleRate: number,
+  ) {
+    this.channels = Array.from({ length: numberOfChannels }, () => new Float32Array(length));
+  }
+
+  get duration(): number {
+    return this.length / this.sampleRate;
+  }
+
+  getChannelData(channel: number): Float32Array {
+    return this.channels[channel] ?? new Float32Array(this.length);
+  }
+}
+
+class MockAudioBufferSourceNode extends MockAudioNode {
+  public buffer: MockAudioBuffer | null = null;
+  public loop = false;
+  public startTime: number | null = null;
+  public startOffset: number | null = null;
+  public stopTime: number | null = null;
+  public onended: (() => void) | null = null;
+
+  start(when = 0, offset = 0): void {
+    this.startTime = when;
+    this.startOffset = offset;
+  }
+
+  stop(when = 0): void {
+    this.stopTime = when;
+  }
+
+  triggerEnded(): void {
+    this.onended?.();
+  }
+}
+
+class MockDynamicsCompressorNode extends MockAudioNode {
+  public readonly threshold = new MockAudioParam();
+  public readonly knee = new MockAudioParam();
+  public readonly ratio = new MockAudioParam();
+  public readonly attack = new MockAudioParam();
+  public readonly release = new MockAudioParam();
+}
+
+class MockAudioContext {
+  public static instances: MockAudioContext[] = [];
+
+  public readonly sampleRate = 44100;
+  public state: AudioContextState = 'running';
+  public currentTime = 1.0;
+  public readonly destination = new MockAudioNode();
+
+  public readonly oscillators: MockOscillatorNode[] = [];
+  public readonly filters: MockBiquadFilterNode[] = [];
+  public readonly bufferSources: MockAudioBufferSourceNode[] = [];
+  public readonly gains: MockGainNode[] = [];
+  public readonly compressors: MockDynamicsCompressorNode[] = [];
+
+  constructor() {
+    MockAudioContext.instances.push(this);
+  }
+
+  createGain(): MockGainNode {
+    const node = new MockGainNode();
+    this.gains.push(node);
+    return node;
+  }
+
+  createDynamicsCompressor(): MockDynamicsCompressorNode {
+    const node = new MockDynamicsCompressorNode();
+    this.compressors.push(node);
+    return node;
+  }
+
+  createOscillator(): MockOscillatorNode {
+    const node = new MockOscillatorNode();
+    this.oscillators.push(node);
+    return node;
+  }
+
+  createBiquadFilter(): MockBiquadFilterNode {
+    const node = new MockBiquadFilterNode();
+    this.filters.push(node);
+    return node;
+  }
+
+  createBuffer(numberOfChannels: number, length: number, sampleRate: number): MockAudioBuffer {
+    return new MockAudioBuffer(numberOfChannels, length, sampleRate);
+  }
+
+  createBufferSource(): MockAudioBufferSourceNode {
+    const node = new MockAudioBufferSourceNode();
+    this.bufferSources.push(node);
+    return node;
+  }
+
+  resume(): Promise<void> {
+    this.state = 'running';
+    return Promise.resolve();
+  }
+
+  resetRecordedNodes(): void {
+    this.oscillators.length = 0;
+    this.filters.length = 0;
+    this.bufferSources.length = 0;
+    this.gains.length = 0;
+    this.compressors.length = 0;
+  }
+}
+
+function assertAudioSafetyInvariants(ctx: MockAudioContext): void {
+  const allParams: MockAudioParam[] = [
+    ...ctx.oscillators.map((o) => o.frequency),
+    ...ctx.filters.flatMap((f) => [f.frequency, f.Q]),
+    ...ctx.gains.map((g) => g.gain),
+  ];
+
+  for (const param of allParams) {
+    for (const event of param.events) {
+      if (event.method === 'exponentialRampToValueAtTime') {
+        expect(event.value).toBeGreaterThan(0);
+      }
+      expect(Number.isFinite(event.value)).toBe(true);
+      expect(Number.isFinite(event.time)).toBe(true);
+    }
+  }
+
+  const freqParams = [
+    ...ctx.oscillators.map((o) => o.frequency),
+    ...ctx.filters.map((f) => f.frequency),
+  ];
+  for (const freq of freqParams) {
+    for (const event of freq.events) {
+      expect(Number.isFinite(event.value)).toBe(true);
+      expect(event.value).toBeGreaterThanOrEqual(30);
+    }
+  }
+
+  for (const osc of ctx.oscillators) {
+    expect(osc.startTime).not.toBeNull();
+    expect(osc.stopTime).not.toBeNull();
+    expect(osc.stopTime as number).toBeGreaterThan(osc.startTime as number);
+  }
+
+  for (const src of ctx.bufferSources) {
+    expect(src.startTime).not.toBeNull();
+    expect(src.stopTime).not.toBeNull();
+    expect(src.stopTime as number).toBeGreaterThan(src.startTime as number);
+  }
+}
+
+describe('SoundEngine sword & whip synthesis', () => {
+  const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+
+  beforeEach(() => {
+    MockAudioContext.instances = [];
+    vi.spyOn(Math, 'random').mockReturnValue(0.25);
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: {
+        AudioContext: MockAudioContext,
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (originalWindowDescriptor) {
+      Object.defineProperty(globalThis, 'window', originalWindowDescriptor);
+    } else {
+      Reflect.deleteProperty(globalThis, 'window');
+    }
+  });
+
+  it('plays crisp metallic high-frequency sword slashes with combo 3 ringing longest', () => {
+    const engine = new SoundEngine();
+
+    engine.playSlash(1);
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+
+    // Combo 1: 6 ring partials (5 inharmonic + 1 detuned pair) + 1 strike click = 7 high-freq oscs
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(7);
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(1);
+    for (const osc of ctx.oscillators) {
+      const startFreq = osc.frequency.events[0]?.value ?? 0;
+      expect(startFreq).toBeGreaterThanOrEqual(1200);
+    }
+    const combo1MaxStop = Math.max(...ctx.oscillators.map((o) => o.stopTime ?? 0));
+    assertAudioSafetyInvariants(ctx);
+
+    // Ensure onended disconnects every node for combo 1.
+    for (const osc of ctx.oscillators) osc.triggerEnded();
+    for (const src of ctx.bufferSources) src.triggerEnded();
+    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+    for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+    ctx.resetRecordedNodes();
+    ctx.currentTime = 2.0;
+    engine.playSlash(2);
+
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(7);
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(1);
+    for (const osc of ctx.oscillators) {
+      const startFreq = osc.frequency.events[0]?.value ?? 0;
+      expect(startFreq).toBeGreaterThanOrEqual(1200);
+    }
+    const combo2MaxStop = Math.max(...ctx.oscillators.map((o) => o.stopTime ?? 0));
+    expect(combo2MaxStop - 2.0).toBeGreaterThan(combo1MaxStop - 1.0);
+    assertAudioSafetyInvariants(ctx);
+
+    ctx.resetRecordedNodes();
+    ctx.currentTime = 3.0;
+    engine.playSlash(3);
+
+    // Combo 3: 2 metallic rings (12 oscs) + strike click = 13 high-freq oscs + fuller noise
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(13);
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(2);
+    for (const osc of ctx.oscillators) {
+      const startFreq = osc.frequency.events[0]?.value ?? 0;
+      expect(startFreq).toBeGreaterThanOrEqual(1200);
+    }
+    const combo3MaxStop = Math.max(...ctx.oscillators.map((o) => o.stopTime ?? 0));
+    expect(combo3MaxStop - 3.0).toBeGreaterThan(combo1MaxStop - 1.0);
+    expect(combo3MaxStop - 3.0).toBeGreaterThan(combo2MaxStop - 2.0);
+    assertAudioSafetyInvariants(ctx);
+  });
+
+  it('plays multi-stage WAPUSH!! whip with rising sweep and delayed crack/tail bursts', () => {
+    const engine = new SoundEngine();
+
+    engine.playWhip();
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+
+    // Stage 1 rising sweep oscillator (190 -> 880 Hz)
+    const risingSweepOsc = ctx.oscillators.find((osc) => {
+      const first = osc.frequency.events[0];
+      const last = osc.frequency.events[osc.frequency.events.length - 1];
+      return first !== undefined && last !== undefined && last.value > first.value;
+    });
+    expect(risingSweepOsc).toBeDefined();
+    expect(risingSweepOsc?.frequency.events[0]?.value).toBeLessThan(300);
+    expect(risingSweepOsc?.frequency.events[risingSweepOsc.frequency.events.length - 1]?.value).toBeGreaterThan(700);
+
+    // Stage 2 punch pop oscillator starts after ctx.currentTime (delay: 0.082s)
+    const delayedOscs = ctx.oscillators.filter((osc) => (osc.startTime ?? 0) > ctx.currentTime);
+    expect(delayedOscs.length).toBeGreaterThanOrEqual(1);
+
+    // Stage 1 noise + Stage 2 delayed crack/snap noises + Stage 3 delayed air-wash/sizzle noises
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(5);
+    const delayedNoises = ctx.bufferSources.filter((src) => (src.startTime ?? 0) > ctx.currentTime);
+    expect(delayedNoises.length).toBeGreaterThanOrEqual(4);
+
+    // Verify crack stage (~0.082s) and tail stage (~0.095s) are distinctly staggered.
+    const crackNoises = delayedNoises.filter(
+      (src) => Math.abs((src.startTime ?? 0) - (ctx.currentTime + 0.082)) < 0.005,
+    );
+    const tailNoises = delayedNoises.filter(
+      (src) => Math.abs((src.startTime ?? 0) - (ctx.currentTime + 0.095)) < 0.005,
+    );
+    expect(crackNoises.length).toBeGreaterThanOrEqual(2);
+    expect(tailNoises.length).toBeGreaterThanOrEqual(2);
+
+    assertAudioSafetyInvariants(ctx);
+
+    for (const osc of ctx.oscillators) osc.triggerEnded();
+    for (const src of ctx.bufferSources) src.triggerEnded();
+    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+    for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it('creates zero audio nodes when muted for playSlash and playWhip', () => {
+    const engine = new SoundEngine();
+    expect(engine.toggleMute()).toBe(true);
+
+    engine.playSlash(1);
+    engine.playSlash(2);
+    engine.playSlash(3);
+    engine.playWhip();
+
+    expect(MockAudioContext.instances.length).toBe(0);
+
+    // Also ensure muting an already-initialized engine creates zero additional nodes.
+    expect(engine.toggleMute()).toBe(false);
+    engine.playSlash(1);
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+    ctx.resetRecordedNodes();
+
+    expect(engine.toggleMute()).toBe(true);
+    engine.playSlash(2);
+    engine.playSlash(3);
+    engine.playWhip();
+
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
+});

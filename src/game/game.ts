@@ -28,6 +28,8 @@ import { Pickup } from '../entities/pickup';
 import { Player, type AttackEvent } from '../entities/player';
 import { LEVELS, parseLevel } from '../levels/levels';
 import { BuildMenuController } from '../render/buildMenu';
+import { renderLevelMap } from '../render/mapRenderer';
+import { TitleMenuController } from '../render/titleMenu';
 import { ELEMENT_CATALOG, PlayerBuild, type ComputedStats } from '../systems/stats';
 
 interface HitEnemyOptions {
@@ -52,6 +54,7 @@ export class Game {
   private readonly camera: Camera;
   private readonly build = new PlayerBuild();
   private readonly buildMenu = new BuildMenuController();
+  private readonly titleMenu = new TitleMenuController();
 
   private mode: GameMode = 'title';
   private levelIndex = 0;
@@ -79,13 +82,26 @@ export class Game {
   private waveBannerTimer = 0;
   private nearAltar = false;
 
-  // Raw keyboard event queue routed exclusively while mode === 'upgrade'
+  // Raw keyboard event queues routed exclusively while mode === 'upgrade' or 'title'
   private upgradeKeyQueue: string[] = [];
+  private titleKeyQueue: string[] = [];
 
   private readonly onUpgradeKeyDown = (e: KeyboardEvent): void => {
-    if (this.mode !== 'upgrade') return;
+    if (this.mode !== 'upgrade' && this.mode !== 'title') return;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
       e.preventDefault();
+    }
+    if (this.mode === 'title') {
+      if (
+        e.repeat &&
+        ['Escape', 'Backspace', 'Enter', 'Space', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyS', 'Tab'].includes(
+          e.code,
+        )
+      ) {
+        return;
+      }
+      this.titleKeyQueue.push(e.code);
+      return;
     }
     if (e.repeat && ['Escape', 'KeyI', 'KeyE', 'KeyP', 'Enter', 'Space', 'KeyQ', 'Tab'].includes(e.code)) {
       return;
@@ -123,6 +139,7 @@ export class Game {
   stop(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.onUpgradeKeyDown);
+    this.canvas.style.cursor = 'default';
     this.input.detach();
   }
 
@@ -232,12 +249,8 @@ export class Game {
     }
 
     if (this.mode === 'title') {
-      if (this.input.isPressed('confirm')) {
-        this.loadLevel(0, true);
-        this.mode = 'playing';
-      }
+      this.updateTitleMenu();
       this.input.consumeQueued();
-      this.input.consumeClick();
       return;
     }
 
@@ -654,6 +667,45 @@ export class Game {
     );
 
     this.input.consumeQueued();
+  }
+
+  private updateTitleMenu(): void {
+    if (this.input.hasMouseMoved) {
+      const hovering = this.titleMenu.updateHover(
+        this.input.mouseX,
+        this.input.mouseY,
+        this.width,
+        this.height,
+      );
+      this.canvas.style.cursor = hovering ? 'pointer' : 'default';
+    }
+
+    const applyTitleResult = (res: ReturnType<TitleMenuController['handleKey']>): void => {
+      if (res.sound === 'confirm') {
+        this.sound.playCheckpoint();
+      } else if (res.sound === 'switch') {
+        this.sound.playWeaponSwitch();
+      }
+      if (res.action === 'start') {
+        this.loadLevel(0, true);
+        this.titleMenu.reset();
+        this.titleKeyQueue = [];
+        this.canvas.style.cursor = 'default';
+        this.mode = 'playing';
+      }
+    };
+
+    while (this.titleKeyQueue.length > 0 && this.mode === 'title') {
+      const code = this.titleKeyQueue.shift()!;
+      const res = this.titleMenu.handleKey(code);
+      applyTitleResult(res);
+    }
+
+    const click = this.input.consumeClick();
+    if (click && this.mode === 'title') {
+      const res = this.titleMenu.handleClick(click.x, click.y, this.width, this.height);
+      applyTitleResult(res);
+    }
   }
 
   private updateUpgradeMenu(): void {
@@ -1097,7 +1149,16 @@ export class Game {
     const camY = Math.round(this.camera.y + this.camera.offsetY);
     ctx.translate(-camX, -camY);
 
-    this.renderFloorAndDecor(ctx, camX, camY);
+    renderLevelMap(
+      ctx,
+      this.level,
+      camX,
+      camY,
+      this.width,
+      this.height,
+      this.worldTime,
+      this.arenaCleared,
+    );
 
     // Y-sorted pass for pickups, enemies, and player
     const drawables: Array<{ sortY: number; draw: () => void }> = [];
@@ -1182,12 +1243,14 @@ export class Game {
     ctx.fillRect(0, 0, this.width, this.height);
 
     // HUD & overlays
-    this.renderHUD(ctx);
+    if (this.mode !== 'title') {
+      this.renderHUD(ctx);
+    }
 
     if (this.mode === 'upgrade') {
       this.buildMenu.render(ctx, this.width, this.height, this.build, this.player.hp, this.comboCount);
     } else if (this.mode === 'title') {
-      this.renderTitleOverlay(ctx);
+      this.titleMenu.render(ctx, this.width, this.height, this.worldTime);
     } else if (this.mode === 'paused') {
       this.renderCenterBanner(ctx, 'PAUSA', 'Enter / Espacio para continuar  ·  R para reiniciar arena');
     } else if (this.mode === 'level_clear') {
@@ -1208,164 +1271,6 @@ export class Game {
         '¡VICTORIA TOTAL!',
         `Has vencido al Rey Gloom  ·  Puntaje final: ${this.score}  ·  Espacio para jugar de nuevo`,
       );
-    }
-  }
-
-  private renderFloorAndDecor(ctx: CanvasRenderingContext2D, camX: number, camY: number): void {
-    const ts = this.level.tileSize;
-    const pal = this.level.palette;
-    const startCol = Math.max(0, Math.floor(camX / ts) - 1);
-    const endCol = Math.min(this.level.width - 1, Math.ceil((camX + this.width) / ts) + 1);
-    const startRow = Math.max(0, Math.floor(camY / ts) - 1);
-    const endRow = Math.min(this.level.height - 1, Math.ceil((camY + this.height) / ts) + 1);
-
-    for (let r = startRow; r <= endRow; r++) {
-      for (let c = startCol; c <= endCol; c++) {
-        const tile = this.level.tiles[r][c];
-        const x = c * ts;
-        const y = r * ts;
-
-        if (tile === 'wall') {
-          // 3/4 raised wall front + top cap + accent edge
-          ctx.fillStyle = pal.wallFront;
-          ctx.fillRect(x, y, ts, ts);
-          ctx.fillStyle = pal.wallTop;
-          ctx.fillRect(x, y, ts, ts - 10);
-          ctx.fillStyle = pal.wallAccent;
-          ctx.fillRect(x, y + ts - 12, ts, 2.5);
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-          ctx.fillRect(x + 2, y + 2, ts - 4, 3);
-          ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(x + 0.5, y + 0.5, ts - 1, ts - 1);
-          continue;
-        }
-
-        // Patterned biome floor tile
-        const alt = (r + c) % 2 === 1;
-        ctx.fillStyle = alt ? pal.floorAlt : pal.floorBase;
-        ctx.fillRect(x, y, ts, ts);
-
-        // Deterministic subtle cracks/moss speckles
-        const hash = (r * 73856093) ^ (c * 19349663);
-        const mod = Math.abs(hash) % 7;
-        ctx.fillStyle = pal.floorDetail;
-        if (mod === 0) {
-          ctx.fillRect(x + 6, y + 8, 6, 2);
-          ctx.fillRect(x + 12, y + 10, 4, 2);
-        } else if (mod === 2) {
-          ctx.beginPath();
-          ctx.arc(x + 24, y + 22, 3, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (mod === 4) {
-          ctx.fillRect(x + 8, y + 24, 9, 2);
-        }
-
-        // Soft drop shadow cast south from walls above
-        if (r > 0 && this.level.tiles[r - 1][c] === 'wall') {
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-          ctx.fillRect(x, y, ts, 9);
-        }
-
-        if (tile === 'hazard') {
-          const pulse = 0.65 + Math.sin(this.worldTime * 3.5 + c * 0.7 + r * 0.9) * 0.25;
-          ctx.fillStyle = pal.hazardBase;
-          ctx.fillRect(x, y, ts, ts);
-          ctx.fillStyle = pal.hazardGlow;
-          ctx.globalAlpha = 0.35 * pulse;
-          ctx.fillRect(x + 2, y + 2, ts - 4, ts - 4);
-          const bx = x + 10 + ((c * 13) % 16);
-          const by = y + 10 + Math.sin(this.worldTime * 4 + c + r) * 6 + 6;
-          ctx.globalAlpha = 0.75 * pulse;
-          ctx.beginPath();
-          ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-        } else if (tile === 'boost') {
-          const pulse = 0.6 + Math.sin(this.worldTime * 6 + c + r) * 0.4;
-          ctx.save();
-          ctx.translate(x + ts * 0.5, y + ts * 0.5);
-          ctx.fillStyle = 'rgba(16, 185, 129, 0.22)';
-          ctx.beginPath();
-          ctx.arc(0, 0, 14, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = `rgba(52, 211, 153, ${(0.55 + 0.4 * pulse).toFixed(3)})`;
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(0, 0, 11 + pulse * 2.5, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.fillStyle = '#a7f3d0';
-          ctx.beginPath();
-          ctx.moveTo(0, -6);
-          ctx.lineTo(6, 0);
-          ctx.lineTo(0, 6);
-          ctx.lineTo(-6, 0);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        } else if (tile === 'altar') {
-          const pulse = 0.75 + Math.sin(this.worldTime * 4.2) * 0.25;
-          ctx.save();
-          ctx.translate(x + ts * 0.5, y + ts * 0.5);
-          const glow = ctx.createRadialGradient(0, 0, 3, 0, 0, 26);
-          glow.addColorStop(0, `rgba(250, 204, 21, ${(0.42 * pulse).toFixed(3)})`);
-          glow.addColorStop(0.55, 'rgba(56, 189, 248, 0.16)');
-          glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-          ctx.fillStyle = glow;
-          ctx.beginPath();
-          ctx.arc(0, 0, 26, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Stone sanctuary pedestal
-          ctx.fillStyle = '#334155';
-          ctx.strokeStyle = '#fbbf24';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.roundRect(-13, -13, 26, 26, 6);
-          ctx.fill();
-          ctx.stroke();
-
-          // Floating rune crystal
-          ctx.fillStyle = '#fde047';
-          ctx.beginPath();
-          ctx.moveTo(0, -8);
-          ctx.lineTo(6, 0);
-          ctx.lineTo(0, 8);
-          ctx.lineTo(-6, 0);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        } else if (tile === 'portal') {
-          const open = this.arenaCleared;
-          const pulse = 0.8 + Math.sin(this.worldTime * (open ? 6.5 : 2.2)) * 0.2;
-          ctx.save();
-          ctx.translate(x + ts * 0.5, y + ts * 0.5);
-          const pGlow = ctx.createRadialGradient(0, 0, 2, 0, 0, open ? 28 * pulse : 18);
-          pGlow.addColorStop(0, open ? 'rgba(254, 240, 138, 0.78)' : 'rgba(148, 163, 184, 0.25)');
-          pGlow.addColorStop(0.6, open ? 'rgba(245, 158, 11, 0.35)' : 'rgba(71, 85, 105, 0.12)');
-          pGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-          ctx.fillStyle = pGlow;
-          ctx.beginPath();
-          ctx.arc(0, 0, open ? 28 * pulse : 18, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.strokeStyle = open ? '#facc15' : '#64748b';
-          ctx.lineWidth = 3.5;
-          ctx.beginPath();
-          ctx.arc(0, 0, 14, 0, Math.PI * 2);
-          ctx.stroke();
-
-          if (open) {
-            ctx.rotate(this.worldTime * 3.5);
-            ctx.strokeStyle = '#fef9c3';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(0, 0, 9, 0, Math.PI * 1.3);
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
-      }
     }
   }
 
@@ -1572,53 +1477,6 @@ export class Game {
       14,
       this.height - 10,
     );
-    ctx.restore();
-  }
-
-  private renderTitleOverlay(ctx: CanvasRenderingContext2D): void {
-    ctx.save();
-    ctx.fillStyle = 'rgba(9, 13, 24, 0.8)';
-    ctx.fillRect(0, 0, this.width, this.height);
-
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#fbbf24';
-    ctx.font = '900 66px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText('GOOP', this.width * 0.5, 162);
-
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '700 18px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(
-      'Acción Cenital · 3 arenas con oleadas · Altar A+B (Ramas, Reliquias y Elementos)',
-      this.width * 0.5,
-      202,
-    );
-
-    ctx.fillStyle = 'rgba(30, 41, 59, 0.88)';
-    ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.roundRect(this.width * 0.5 - 340, 228, 680, 178, 14);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 13.5px ui-sans-serif, system-ui, sans-serif';
-    const lines = [
-      'WASD / Flechas  :  Movimiento 8 direcciones (vista cenital)',
-      'Ratón / Movimiento  :  Apuntado 360°      ·      Shift / Espacio  :  Dash evasivo',
-      'J / X / Clic Izq  :  Hoja Goop (combo x3) o Látigo Goop (CRIT punta + Parry)',
-      'K / C / Clic Der  :  Disparo Goop 360°      ·      Q / 1 / 2  :  Cambiar arma',
-      'I / E  :  Altar de Evolución (Ramas A, Reliquias B, Infusiones Elementales)',
-    ];
-    lines.forEach((line, i) => {
-      ctx.fillText(line, this.width * 0.5, 260 + i * 29);
-    });
-
-    const pulse = 0.75 + Math.sin(this.worldTime * 5) * 0.25;
-    ctx.globalAlpha = pulse;
-    ctx.fillStyle = '#fde047';
-    ctx.font = '800 22px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText('PULSA ESPACIO O ENTER PARA COMENZAR', this.width * 0.5, 448);
     ctx.restore();
   }
 

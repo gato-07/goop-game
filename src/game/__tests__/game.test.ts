@@ -30,19 +30,91 @@ function createMockInput(
 }
 
 describe('Top-down Arenas', () => {
-  it('parses all 3 arenas (36x26) with walls, spawns, altars, portals, waves, and boss wave', () => {
+  it('parses all 3 arenas (52x36) with full perimeter, decor, props, reachable spawns, altars, portals, waves, and boss wave', () => {
     expect(LEVELS).toHaveLength(3);
     for (const def of LEVELS) {
+      expect(def.grid).toHaveLength(36);
+      for (const row of def.grid) {
+        expect(row).toHaveLength(52);
+      }
+
       const parsed = parseLevel(def);
-      expect(parsed.width).toBe(36);
-      expect(parsed.height).toBe(26);
+      expect(parsed.width).toBe(52);
+      expect(parsed.height).toBe(36);
       expect(parsed.tiles[0].every((t) => t === 'wall')).toBe(true);
       expect(parsed.tiles[parsed.height - 1].every((t) => t === 'wall')).toBe(true);
+      expect(parsed.tiles.every((row) => row[0] === 'wall' && row[parsed.width - 1] === 'wall')).toBe(
+        true,
+      );
+      expect(parsed.props.length).toBeGreaterThan(0);
+      expect(parsed.decor.some((row) => row.some((d) => d !== 'none'))).toBe(true);
       expect(parsed.playerSpawn.x).toBeGreaterThan(0);
       expect(parsed.playerSpawn.y).toBeGreaterThan(0);
       expect(parsed.altarPoints.length).toBeGreaterThanOrEqual(1);
       expect(parsed.portalRect).not.toBeNull();
       expect(parsed.waves.length).toBeGreaterThanOrEqual(3);
+
+      // BFS walkability reachability avoiding walls and hazards
+      const ts = parsed.tileSize;
+      const toCell = (x: number, y: number): { r: number; c: number } => ({
+        r: Math.floor(y / ts),
+        c: Math.floor(x / ts),
+      });
+      const isWalkable = (r: number, c: number): boolean => {
+        if (r < 0 || c < 0 || r >= parsed.height || c >= parsed.width) return false;
+        const tile = parsed.tiles[r][c];
+        return tile !== 'wall' && tile !== 'hazard';
+      };
+
+      const start = toCell(parsed.playerSpawn.x + 12, parsed.playerSpawn.y + 12);
+      expect(isWalkable(start.r, start.c)).toBe(true);
+
+      const visited = new Set<string>();
+      const queue: { r: number; c: number }[] = [start];
+      const key = (r: number, c: number): string => `${r},${c}`;
+      visited.add(key(start.r, start.c));
+
+      const dirs = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const [dr, dc] of dirs) {
+          const nr = cur.r + dr;
+          const nc = cur.c + dc;
+          const nk = key(nr, nc);
+          if (!visited.has(nk) && isWalkable(nr, nc)) {
+            visited.add(nk);
+            queue.push({ r: nr, c: nc });
+          }
+        }
+      }
+
+      const altarCell = toCell(parsed.altarPoints[0].x, parsed.altarPoints[0].y);
+      expect(isWalkable(altarCell.r, altarCell.c)).toBe(true);
+      expect(visited.has(key(altarCell.r, altarCell.c))).toBe(true);
+
+      const portalCell = toCell(
+        parsed.portalRect!.x + parsed.portalRect!.w * 0.5,
+        parsed.portalRect!.y + parsed.portalRect!.h * 0.5,
+      );
+      expect(isWalkable(portalCell.r, portalCell.c)).toBe(true);
+      expect(visited.has(key(portalCell.r, portalCell.c))).toBe(true);
+
+      for (const enemy of parsed.enemies) {
+        const ec = toCell(enemy.x, enemy.y);
+        expect(isWalkable(ec.r, ec.c)).toBe(true);
+        expect(visited.has(key(ec.r, ec.c))).toBe(true);
+      }
+
+      for (const pickup of parsed.pickups) {
+        const pc = toCell(pickup.x, pickup.y);
+        expect(isWalkable(pc.r, pc.c)).toBe(true);
+        expect(visited.has(key(pc.r, pc.c))).toBe(true);
+      }
     }
 
     const arena3 = parseLevel(LEVELS[2]);

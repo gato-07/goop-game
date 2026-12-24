@@ -58,6 +58,27 @@ interface WetNoiseOptions {
   delay?: number;
 }
 
+interface ToneBurstOptions {
+  freqStart: number;
+  freqEnd: number;
+  duration: number;
+  oscType?: OscillatorType;
+  gainPeak?: number;
+  attack?: number;
+  delay?: number;
+}
+
+interface MetallicRingOptions {
+  baseFreq: number;
+  duration: number;
+  gainPeak?: number;
+  attack?: number;
+  delay?: number;
+  detuneHz?: number;
+  partials?: readonly number[];
+  decayRatio?: number;
+}
+
 export class SoundEngine {
   private static readonly MIN_FREQ = 30;
   private static readonly EPSILON_GAIN = 0.0001;
@@ -156,7 +177,7 @@ export class SoundEngine {
     attack: number,
   ): void {
     const dur = Math.max(0.015, duration);
-    const atk = Math.min(Math.max(0.002, attack), dur * 0.45);
+    const atk = Math.min(Math.max(0.001, attack), dur * 0.45);
     gain.gain.setValueAtTime(SoundEngine.EPSILON_GAIN, start);
     gain.gain.linearRampToValueAtTime(this.clampGain(peak), start + atk);
     gain.gain.exponentialRampToValueAtTime(SoundEngine.EPSILON_GAIN, start + dur);
@@ -381,6 +402,95 @@ export class SoundEngine {
     source.stop(start + dur + 0.025);
   }
 
+  private playToneBurst(ctx: AudioContext, opts: ToneBurstOptions): void {
+    const start = ctx.currentTime + (opts.delay ?? 0);
+    const dur = Math.max(0.015, opts.duration);
+    const stopTime = start + dur + 0.02;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = opts.oscType ?? 'triangle';
+    osc.frequency.setValueAtTime(this.clampFreq(opts.freqStart, ctx), start);
+    osc.frequency.exponentialRampToValueAtTime(this.clampFreq(opts.freqEnd, ctx), start + dur);
+
+    this.scheduleEnvelope(gain, start, dur, opts.gainPeak ?? 0.2, opts.attack ?? 0.0015);
+
+    osc.connect(gain);
+    gain.connect(this.getOutput(ctx));
+
+    osc.onended = () => {
+      this.disconnectNodes([osc, gain]);
+    };
+
+    osc.start(start);
+    osc.stop(stopTime);
+  }
+
+  private playMetallicRing(ctx: AudioContext, opts: MetallicRingOptions): void {
+    const start = ctx.currentTime + (opts.delay ?? 0);
+    const dur = Math.max(0.04, opts.duration);
+    const peak = opts.gainPeak ?? 0.18;
+    const attack = opts.attack ?? 0.0025;
+    const detuneHz = opts.detuneHz ?? 9;
+    const partials = opts.partials ?? [1.0, 1.503, 2.38, 3.17, 4.46];
+    const partialWeights = [1.0, 0.62, 0.44, 0.28, 0.16];
+    const decayRatio = opts.decayRatio ?? 0.78;
+
+    const output = this.getOutput(ctx);
+
+    for (let i = 0; i < partials.length; i++) {
+      const ratio = partials[i] ?? 1.0;
+      const weight = partialWeights[i] ?? Math.pow(0.6, i);
+      const partialDur = Math.max(0.04, dur * Math.pow(decayRatio, i));
+      const freq = this.clampFreq(opts.baseFreq * ratio, ctx);
+      const endFreq = this.clampFreq(freq * 0.997, ctx);
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = i === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, start + partialDur);
+
+      this.scheduleEnvelope(gain, start, partialDur, peak * weight, attack);
+
+      osc.connect(gain);
+      gain.connect(output);
+
+      osc.onended = () => {
+        this.disconnectNodes([osc, gain]);
+      };
+
+      osc.start(start);
+      osc.stop(start + partialDur + 0.03);
+    }
+
+    // Close detuned beating pair for forged-steel shimmer.
+    const pairDur = Math.max(0.04, dur * 0.96);
+    const pairFreq = this.clampFreq(opts.baseFreq + detuneHz, ctx);
+    const pairEndFreq = this.clampFreq(pairFreq * 0.997, ctx);
+
+    const pairOsc = ctx.createOscillator();
+    const pairGain = ctx.createGain();
+
+    pairOsc.type = 'sine';
+    pairOsc.frequency.setValueAtTime(pairFreq, start);
+    pairOsc.frequency.exponentialRampToValueAtTime(pairEndFreq, start + pairDur);
+
+    this.scheduleEnvelope(pairGain, start, pairDur, peak * 0.52, attack);
+
+    pairOsc.connect(pairGain);
+    pairGain.connect(output);
+
+    pairOsc.onended = () => {
+      this.disconnectNodes([pairOsc, pairGain]);
+    };
+
+    pairOsc.start(start);
+    pairOsc.stop(start + pairDur + 0.03);
+  }
+
   toggleMute(): boolean {
     this.muted = !this.muted;
     return this.muted;
@@ -526,134 +636,130 @@ export class SoundEngine {
     if (!ctx) return;
 
     if (comboStep === 3) {
-      this.playFormantSweep(ctx, {
-        freqStart: 540,
-        freqEnd: 110,
-        filterStart: 2150,
-        filterMid: 680,
-        filterEnd: 260,
-        midRatio: 0.38,
-        filterType: 'lowpass',
-        q: 10.5,
-        oscType: 'sawtooth',
-        duration: 0.21,
-        gainPeak: 0.17,
-        wobbleRate: 24,
-        wobbleDepth: 38,
-      });
-      this.playWobbleBubble(ctx, {
-        freqStart: 165,
-        freqEnd: 58,
-        duration: 0.24,
-        lfoRate: 22,
-        lfoRateEnd: 11,
-        lfoDepth: 28,
-        oscType: 'triangle',
-        filterFreq: 520,
-        filterQ: 9,
+      // Heavy resonant finisher: "CLIIIIN!!"
+      this.playWetNoise(ctx, {
+        filterStart: 1800,
+        filterMid: 4800,
+        filterEnd: 2200,
+        midRatio: 0.35,
+        filterType: 'bandpass',
+        q: 2.2,
+        duration: 0.072,
         gainPeak: 0.22,
-        delay: 0.015,
+        attack: 0.002,
       });
       this.playWetNoise(ctx, {
-        filterStart: 1100,
-        filterEnd: 260,
-        filterType: 'bandpass',
-        q: 6.5,
-        duration: 0.2,
+        filterStart: 2800,
+        filterEnd: 6400,
+        filterType: 'highpass',
+        q: 1.2,
+        duration: 0.058,
+        gainPeak: 0.19,
+        attack: 0.0015,
+        delay: 0.004,
+      });
+      this.playToneBurst(ctx, {
+        freqStart: 4500,
+        freqEnd: 2400,
+        duration: 0.028,
+        oscType: 'triangle',
         gainPeak: 0.25,
-        attack: 0.004,
-        delay: 0.01,
+        attack: 0.0015,
+        delay: 0.003,
       });
-      this.playWetNoise(ctx, {
-        filterStart: 2900,
-        filterMid: 1300,
-        filterEnd: 620,
-        midRatio: 0.4,
-        filterType: 'bandpass',
-        q: 10,
-        duration: 0.15,
-        gainPeak: 0.16,
+      this.playMetallicRing(ctx, {
+        baseFreq: 1318.5,
+        duration: 0.38,
+        gainPeak: 0.22,
         attack: 0.003,
-        delay: 0.02,
+        delay: 0.005,
+        detuneHz: 7.5,
+        decayRatio: 0.82,
       });
-      this.playBubbleCascade(ctx, {
-        count: 4,
-        baseFreq: 260,
-        freqStep: 135,
-        chirpRatio: 2.0,
-        popDuration: 0.042,
-        spacing: 0.032,
-        oscType: 'sine',
-        gainPeak: 0.11,
-        delay: 0.035,
+      this.playMetallicRing(ctx, {
+        baseFreq: 2637,
+        duration: 0.34,
+        gainPeak: 0.13,
+        attack: 0.0035,
+        delay: 0.007,
+        detuneHz: 10.5,
+        decayRatio: 0.76,
       });
     } else if (comboStep === 2) {
+      // Brighter, higher-pitched steel slash: "CLIN!"
       this.playWetNoise(ctx, {
         filterStart: 2600,
-        filterMid: 920,
-        filterEnd: 1550,
-        midRatio: 0.5,
+        filterEnd: 6200,
+        filterType: 'highpass',
+        q: 1.2,
+        duration: 0.052,
+        gainPeak: 0.17,
+        attack: 0.0015,
+      });
+      this.playWetNoise(ctx, {
+        filterStart: 4400,
+        filterEnd: 2300,
         filterType: 'bandpass',
-        q: 9,
-        duration: 0.125,
-        gainPeak: 0.19,
-        attack: 0.004,
-      });
-      this.playFormantSweep(ctx, {
-        freqStart: 480,
-        freqEnd: 175,
-        filterStart: 1850,
-        filterEnd: 460,
-        filterType: 'lowpass',
-        q: 10.5,
-        oscType: 'sawtooth',
-        duration: 0.135,
+        q: 5,
+        duration: 0.038,
         gainPeak: 0.14,
-        wobbleRate: 30,
-        wobbleDepth: 32,
+        attack: 0.0015,
+        delay: 0.003,
       });
-      this.playBubbleCascade(ctx, {
-        count: 3,
-        baseFreq: 420,
-        freqStep: 145,
-        chirpRatio: 1.85,
-        popDuration: 0.034,
-        spacing: 0.028,
-        gainPeak: 0.085,
-        delay: 0.02,
+      this.playToneBurst(ctx, {
+        freqStart: 4700,
+        freqEnd: 2650,
+        duration: 0.025,
+        oscType: 'triangle',
+        gainPeak: 0.22,
+        attack: 0.0015,
+        delay: 0.002,
+      });
+      this.playMetallicRing(ctx, {
+        baseFreq: 2093,
+        duration: 0.25,
+        gainPeak: 0.2,
+        attack: 0.0025,
+        delay: 0.004,
+        detuneHz: 9.5,
       });
     } else {
+      // Agile crisp high steel slash: "clin!"
       this.playWetNoise(ctx, {
-        filterStart: 2050,
-        filterEnd: 680,
-        filterType: 'bandpass',
-        q: 8.5,
-        duration: 0.11,
-        gainPeak: 0.17,
-        attack: 0.004,
-      });
-      this.playFormantSweep(ctx, {
-        freqStart: 390,
-        freqEnd: 155,
-        filterStart: 1480,
-        filterEnd: 420,
-        filterType: 'bandpass',
-        q: 9.5,
-        oscType: 'sawtooth',
-        duration: 0.12,
+        filterStart: 2200,
+        filterEnd: 5200,
+        filterType: 'highpass',
+        q: 1.2,
+        duration: 0.045,
         gainPeak: 0.14,
-        wobbleRate: 26,
-        wobbleDepth: 22,
+        attack: 0.0015,
       });
-      this.playBubbleCascade(ctx, {
-        count: 2,
-        baseFreq: 360,
-        freqStep: 130,
-        chirpRatio: 1.8,
-        popDuration: 0.032,
-        spacing: 0.03,
-        gainPeak: 0.075,
-        delay: 0.018,
+      this.playWetNoise(ctx, {
+        filterStart: 3600,
+        filterEnd: 1900,
+        filterType: 'bandpass',
+        q: 4.5,
+        duration: 0.032,
+        gainPeak: 0.12,
+        attack: 0.0015,
+        delay: 0.003,
+      });
+      this.playToneBurst(ctx, {
+        freqStart: 4200,
+        freqEnd: 2400,
+        duration: 0.025,
+        oscType: 'triangle',
+        gainPeak: 0.2,
+        attack: 0.0015,
+        delay: 0.002,
+      });
+      this.playMetallicRing(ctx, {
+        baseFreq: 1760,
+        duration: 0.22,
+        gainPeak: 0.18,
+        attack: 0.0025,
+        delay: 0.004,
+        detuneHz: 8.5,
       });
     }
   }
@@ -1170,93 +1276,84 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    // 1. Elastic slime-tendril stretch ("schwip")
+    // Stage 1 — "WA-" (0.000s–0.095s): fast rising whip-arc acceleration sweep
     this.playFormantSweep(ctx, {
-      freqStart: 170,
-      freqEnd: 620,
+      freqStart: 190,
+      freqEnd: 880,
       filterStart: 380,
-      filterMid: 1200,
-      filterEnd: 2150,
-      midRatio: 0.5,
-      filterType: 'lowpass',
-      q: 10,
+      filterMid: 1500,
+      filterEnd: 2700,
+      midRatio: 0.52,
+      filterType: 'bandpass',
+      q: 4,
       oscType: 'sawtooth',
-      duration: 0.115,
-      gainPeak: 0.14,
-      wobbleRate: 26,
-      wobbleDepth: 30,
+      duration: 0.095,
+      gainPeak: 0.18,
+      attack: 0.008,
     });
     this.playWetNoise(ctx, {
-      filterStart: 500,
-      filterEnd: 2600,
+      filterStart: 450,
+      filterEnd: 2800,
       filterType: 'bandpass',
-      q: 9.5,
-      duration: 0.115,
-      gainPeak: 0.16,
+      q: 2.8,
+      duration: 0.095,
+      gainPeak: 0.24,
       attack: 0.008,
     });
 
-    // 2. Sharp wet crack/snap ("THWACK")
-    this.playWetNoise(ctx, {
-      filterStart: 4200,
-      filterEnd: 1400,
-      filterType: 'bandpass',
-      q: 12,
-      duration: 0.048,
-      gainPeak: 0.28,
-      attack: 0.002,
-      delay: 0.105,
-    });
-    this.playFormantSweep(ctx, {
-      freqStart: 1100,
-      freqEnd: 160,
-      filterStart: 3200,
-      filterEnd: 520,
-      filterType: 'bandpass',
-      q: 8.5,
+    // Stage 2 — "-PU-" (delay: 0.082s): explosive supersonic whip crack/snap
+    this.playToneBurst(ctx, {
+      freqStart: 520,
+      freqEnd: 95,
+      duration: 0.05,
       oscType: 'triangle',
-      duration: 0.06,
-      gainPeak: 0.18,
-      attack: 0.002,
-      delay: 0.105,
+      gainPeak: 0.3,
+      attack: 0.0015,
+      delay: 0.082,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 5800,
+      filterEnd: 2100,
+      filterType: 'bandpass',
+      q: 1.8,
+      duration: 0.042,
+      gainPeak: 0.42,
+      attack: 0.0015,
+      delay: 0.082,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 3200,
+      filterEnd: 1800,
+      filterType: 'highpass',
+      q: 1.2,
+      duration: 0.035,
+      gainPeak: 0.32,
+      attack: 0.0015,
+      delay: 0.082,
     });
 
-    // 3. Wet retract suction ("schlorp") + droplets
-    this.playFormantSweep(ctx, {
-      freqStart: 440,
-      freqEnd: 140,
-      filterStart: 1700,
-      filterMid: 380,
-      filterEnd: 920,
-      midRatio: 0.55,
-      filterType: 'lowpass',
-      q: 12,
-      oscType: 'sawtooth',
-      duration: 0.15,
-      gainPeak: 0.14,
-      wobbleRate: 28,
-      wobbleDepth: 34,
-      delay: 0.125,
+    // Stage 3 — "-SHH!!" (delay: 0.095s): energetic pressurized air-wash hiss tail
+    this.playWetNoise(ctx, {
+      filterStart: 4800,
+      filterMid: 3100,
+      filterEnd: 1350,
+      midRatio: 0.45,
+      filterType: 'bandpass',
+      q: 1.6,
+      duration: 0.185,
+      gainPeak: 0.28,
+      attack: 0.004,
+      delay: 0.095,
     });
     this.playWetNoise(ctx, {
-      filterStart: 1600,
-      filterEnd: 460,
-      filterType: 'bandpass',
-      q: 11,
-      duration: 0.12,
-      gainPeak: 0.15,
+      filterStart: 4200,
+      filterEnd: 2200,
+      filterType: 'highpass',
+      q: 1.1,
+      duration: 0.15,
+      gainPeak: 0.18,
       attack: 0.004,
-      delay: 0.125,
-    });
-    this.playBubbleCascade(ctx, {
-      count: 3,
-      baseFreq: 420,
-      freqStep: 190,
-      chirpRatio: 1.95,
-      popDuration: 0.034,
-      spacing: 0.03,
-      gainPeak: 0.09,
-      delay: 0.13,
+      delay: 0.095,
     });
   }
 

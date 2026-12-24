@@ -18,6 +18,26 @@ export type ElementType = 'none' | 'acid' | 'magma' | 'cryo' | 'voltaic';
 
 export type TileType = 'floor' | 'wall' | 'hazard' | 'boost' | 'altar' | 'portal';
 
+export type FloorDecor = 'none' | 'path' | 'moss' | 'cracked' | 'rune' | 'puddle';
+
+export type MapPropKind =
+  | 'brazier'
+  | 'mushroom'
+  | 'crystal'
+  | 'bones'
+  | 'pillar'
+  | 'fern'
+  | 'lantern';
+
+export interface MapProp {
+  kind: MapPropKind;
+  x: number;
+  y: number;
+  col: number;
+  row: number;
+  variant: number;
+}
+
 export type EnemyKind = 'crawler' | 'jumper' | 'spitter' | 'charger' | 'boss';
 
 export type PickupKind = 'orb' | 'heart' | 'energy';
@@ -78,6 +98,8 @@ export interface ParsedLevel {
   height: number;
   tileSize: number;
   tiles: TileType[][];
+  decor: FloorDecor[][];
+  props: MapProp[];
   playerSpawn: Vec2;
   enemies: EnemySpawn[];
   pickups: PickupSpawn[];

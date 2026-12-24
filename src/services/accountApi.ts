@@ -48,6 +48,31 @@ export interface SubmitScoreResult {
   error?: string;
 }
 
+export interface RunTelemetryPayload {
+  enemiesKilled: number;
+  bossesKilled: number;
+  orbsCollected: number;
+  remainingHp: number;
+  maxCombo: number;
+  durationMs: number;
+}
+
+export interface StartRunResult {
+  ok: boolean;
+  runId: string | null;
+  runSeed: number | null;
+  runToken: string | null;
+  startedAt: number | null;
+  error?: string;
+}
+
+export interface CheckpointRunResult {
+  ok: boolean;
+  runToken: string | null;
+  arenasCleared: number | null;
+  error?: string;
+}
+
 const CACHE_KEY = 'goop_cached_profile_v1';
 
 export function readCachedProfile(): CachedProfile | null {
@@ -138,6 +163,8 @@ export async function fetchSession(): Promise<SessionResult> {
       const authenticated = Boolean(data.authenticated && user);
       if (authenticated && user) {
         writeCachedProfile({ username: user.username, bestScore: user.bestScore });
+      } else {
+        clearCachedProfile();
       }
       return { ok: true, authenticated, user: authenticated ? user : null };
     }
@@ -254,10 +281,117 @@ export async function fetchLeaderboard(limit = 50): Promise<LeaderboardResult> {
   }
 }
 
+function safeNonNegativeInt(value: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : 0;
+}
+
+function sanitizeTelemetry(t: RunTelemetryPayload): RunTelemetryPayload {
+  return {
+    enemiesKilled: safeNonNegativeInt(t.enemiesKilled),
+    bossesKilled: safeNonNegativeInt(t.bossesKilled),
+    orbsCollected: safeNonNegativeInt(t.orbsCollected),
+    remainingHp: safeNonNegativeInt(t.remainingHp),
+    maxCombo: safeNonNegativeInt(t.maxCombo),
+    durationMs: safeNonNegativeInt(t.durationMs),
+  };
+}
+
+export async function startVerifiedRun(): Promise<StartRunResult> {
+  try {
+    const { status, data } = await fetchJson('/api/runs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'start' }),
+    });
+    if (status >= 200 && status < 300 && data && data.ok === true) {
+      const runId = typeof data.runId === 'string' && data.runId ? data.runId : null;
+      const runSeed =
+        typeof data.runSeed === 'number' && Number.isFinite(data.runSeed) ? data.runSeed : null;
+      const runToken = typeof data.runToken === 'string' && data.runToken ? data.runToken : null;
+      const startedAt =
+        typeof data.startedAt === 'number' && Number.isFinite(data.startedAt)
+          ? data.startedAt
+          : null;
+      if (runId && runSeed !== null && runToken && startedAt !== null) {
+        return { ok: true, runId, runSeed, runToken, startedAt };
+      }
+    }
+    return {
+      ok: false,
+      runId: null,
+      runSeed: null,
+      runToken: null,
+      startedAt: null,
+      error:
+        typeof data?.error === 'string'
+          ? data.error
+          : 'No se pudo iniciar la partida verificada.',
+    };
+  } catch {
+    return {
+      ok: false,
+      runId: null,
+      runSeed: null,
+      runToken: null,
+      startedAt: null,
+      error: 'Sin conexión para iniciar la partida.',
+    };
+  }
+}
+
+export async function checkpointVerifiedArena(input: {
+  runToken: string;
+  clearedArena: number;
+  telemetry: RunTelemetryPayload;
+}): Promise<CheckpointRunResult> {
+  try {
+    const { status, data } = await fetchJson('/api/runs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'checkpoint',
+        runToken: input.runToken,
+        clearedArena: input.clearedArena,
+        telemetry: sanitizeTelemetry(input.telemetry),
+      }),
+    });
+    if (status >= 200 && status < 300 && data && data.ok === true) {
+      const runToken = typeof data.runToken === 'string' && data.runToken ? data.runToken : null;
+      const arenasCleared =
+        typeof data.arenasCleared === 'number' && Number.isFinite(data.arenasCleared)
+          ? data.arenasCleared
+          : null;
+      if (runToken && arenasCleared !== null) {
+        return { ok: true, runToken, arenasCleared };
+      }
+    }
+    return {
+      ok: false,
+      runToken: null,
+      arenasCleared: null,
+      error:
+        typeof data?.error === 'string'
+          ? data.error
+          : 'No se pudo registrar el progreso de la partida.',
+    };
+  } catch {
+    return {
+      ok: false,
+      runToken: null,
+      arenasCleared: null,
+      error: 'Sin conexión para registrar el progreso.',
+    };
+  }
+}
+
 export async function submitBestScore(input: {
   score: number;
   arena: number;
   outcome: 'gameover' | 'victory';
+  runToken: string;
+  telemetry: RunTelemetryPayload;
 }): Promise<SubmitScoreResult> {
   try {
     const { status, data } = await fetchJson('/api/scores', {
@@ -267,6 +401,8 @@ export async function submitBestScore(input: {
         score: Math.max(0, Math.floor(input.score)),
         arena: Math.max(1, Math.min(999, Math.floor(input.arena))),
         outcome: input.outcome,
+        runToken: input.runToken,
+        telemetry: sanitizeTelemetry(input.telemetry),
       }),
     });
     if (status >= 200 && status < 300 && data && data.ok === true) {

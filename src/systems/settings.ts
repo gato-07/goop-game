@@ -3,6 +3,7 @@ export type TouchControlsMode = 'auto' | 'on' | 'off';
 export interface GameSettings {
   volume: number;
   touchControlsMode: TouchControlsMode;
+  pcAutoAim: boolean;
 }
 
 export const SETTINGS_STORAGE_KEY = 'goop.settings.v1';
@@ -10,6 +11,7 @@ export const SETTINGS_STORAGE_KEY = 'goop.settings.v1';
 export const DEFAULT_GAME_SETTINGS: Readonly<GameSettings> = {
   volume: 1,
   touchControlsMode: 'auto',
+  pcAutoAim: false,
 };
 
 const TOUCH_CONTROLS_MODES: readonly TouchControlsMode[] = ['auto', 'on', 'off'];
@@ -90,8 +92,12 @@ export function loadGameSettings(): GameSettings {
     const touchControlsMode = isTouchControlsMode(record.touchControlsMode)
       ? record.touchControlsMode
       : DEFAULT_GAME_SETTINGS.touchControlsMode;
+    const pcAutoAim =
+      typeof record.pcAutoAim === 'boolean'
+        ? record.pcAutoAim
+        : DEFAULT_GAME_SETTINGS.pcAutoAim;
 
-    return { volume, touchControlsMode };
+    return { volume, touchControlsMode, pcAutoAim };
   } catch {
     return { ...DEFAULT_GAME_SETTINGS };
   }
@@ -106,6 +112,10 @@ export function saveGameSettings(settings: GameSettings): void {
     touchControlsMode: isTouchControlsMode(settings.touchControlsMode)
       ? settings.touchControlsMode
       : DEFAULT_GAME_SETTINGS.touchControlsMode,
+    pcAutoAim:
+      typeof settings.pcAutoAim === 'boolean'
+        ? settings.pcAutoAim
+        : DEFAULT_GAME_SETTINGS.pcAutoAim,
   };
 
   try {

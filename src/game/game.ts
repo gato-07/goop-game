@@ -54,13 +54,16 @@ import {
   type TitleUserStatus,
 } from '../render/titleMenu';
 import {
+  checkpointVerifiedArena,
   clearCachedProfile,
   fetchLeaderboard,
   fetchSession,
   logoutAccount,
   readCachedProfile,
+  startVerifiedRun,
   submitBestScore,
   writeCachedProfile,
+  type RunTelemetryPayload,
 } from '../services/accountApi';
 import {
   ARENA_AUTO_REVIVE_HP_RATIO,
@@ -216,6 +219,15 @@ export class Game {
     | 'error' = 'idle';
   private runScoreRank: number | null = null;
   private runSubmitted = false;
+  private verifiedRunToken: string | null = null;
+  private verifiedRunSessionSeq = 0;
+  private verifiedRunPromise: Promise<void> | null = null;
+  private verifiedCheckpointPromise: Promise<void> | null = null;
+  private arenaEnemiesKilled = 0;
+  private arenaBossesKilled = 0;
+  private arenaOrbsCollected = 0;
+  private arenaMaxCombo = 0;
+  private arenaStartedAtMs = Date.now();
 
   private mode: GameMode = 'title';
   private arenaNumber = 1;
@@ -759,7 +771,7 @@ export class Game {
     }
 
     if (msg.type === 'input_frame' && this.coopStarted) {
-      if (msg.seq >= slot.lastInputSeq) {
+      if (msg.seq > slot.lastInputSeq) {
         slot.lastInputSeq = msg.seq;
         applyRemoteInputFrame(slot.input, msg.moveX, msg.moveY, msg.aimAngle, msg.actions);
       }
@@ -1031,7 +1043,10 @@ export class Game {
       this.runScoreStatus = 'idle';
       this.runScoreRank = null;
       this.runSubmitted = false;
+      this.resetVerifiedSoloRun();
       this.runSeed = ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1;
+    } else {
+      this.resetArenaTelemetry();
     }
 
     const playerCount = this.getActivePlayerCount();
@@ -1252,7 +1267,8 @@ export class Game {
   }
 
   private updateTouchAutoAim(): void {
-    if (!this.input.touchMode) {
+    const pcAutoAim = this.settings.pcAutoAim;
+    if (!this.input.touchMode && !pcAutoAim) {
       this.input.setVirtualAim(null);
       return;
     }
@@ -1288,6 +1304,13 @@ export class Game {
       this.input.setVirtualAim(
         Math.atan2(nearestY - this.player.centerY, nearestX - this.player.centerX),
       );
+    } else if (pcAutoAim && !this.input.touchMode) {
+      const moveVec = this.input.getMoveVector();
+      if (moveVec.x !== 0 || moveVec.y !== 0) {
+        this.input.setVirtualAim(Math.atan2(moveVec.y, moveVec.x));
+      } else {
+        this.input.setVirtualAim(this.player.aimAngle);
+      }
     } else {
       this.input.setVirtualAim(null);
     }
@@ -1385,6 +1408,8 @@ export class Game {
           this.mode = 'playing';
           if (this.coopRole === 'host') {
             this.coopTransport.broadcast({ type: 'restart_run', runSeed: this.runSeed });
+          } else if (this.coopRole === 'solo') {
+            this.beginVerifiedSoloRun();
           }
           this.input.consumeQueued();
           return;
@@ -1421,6 +1446,8 @@ export class Game {
         this.mode = 'playing';
         if (this.coopRole === 'host') {
           this.coopTransport.broadcast({ type: 'restart_run', runSeed: this.runSeed });
+        } else if (this.coopRole === 'solo') {
+          this.beginVerifiedSoloRun();
         }
       }
       this.input.consumeQueued();
@@ -1864,6 +1891,7 @@ export class Game {
           } else {
             const orbVal = getOrbPickupValue(this.arenaNumber);
             this.build.addOrbs(orbVal);
+            this.arenaOrbsCollected += 1;
             this.score += 50;
             this.particles.burst(pickup.x, pickup.y, 8, '#facc15', 30, 130);
             this.particles.addText(pickup.x, pickup.y - 8, `+${orbVal} ORB`, '#fde047', 0.9);
@@ -1976,6 +2004,8 @@ export class Game {
           this.coopPortalCountdown = 0;
         }
       } else if (rectsOverlap(pRect, this.level.portalRect)) {
+        const clearedArena = this.arenaNumber;
+        const checkpointTelemetry = this.buildArenaTelemetry();
         this.score += getArenaClearScoreBonus(this.arenaNumber, this.player.hp);
         const clearOrbs = getArenaClearOrbBonus(this.arenaNumber);
         this.build.addOrbs(clearOrbs);
@@ -1986,6 +2016,7 @@ export class Game {
           30,
           '#facc15',
         );
+        this.queueSoloArenaCheckpoint(clearedArena, checkpointTelemetry);
         this.mode = 'upgrade';
         this.upgradeKeyQueue = [];
         this.input.consumeClick();
@@ -2603,6 +2634,67 @@ export class Game {
     }
   }
 
+  private resetArenaTelemetry(): void {
+    this.arenaEnemiesKilled = 0;
+    this.arenaBossesKilled = 0;
+    this.arenaOrbsCollected = 0;
+    this.arenaMaxCombo = 0;
+    this.arenaStartedAtMs = Date.now();
+  }
+
+  private resetVerifiedSoloRun(): void {
+    this.verifiedRunSessionSeq += 1;
+    this.verifiedRunToken = null;
+    this.verifiedRunPromise = null;
+    this.verifiedCheckpointPromise = null;
+    this.resetArenaTelemetry();
+  }
+
+  private buildArenaTelemetry(): RunTelemetryPayload {
+    return {
+      enemiesKilled: Math.max(0, Math.floor(this.arenaEnemiesKilled)),
+      bossesKilled: Math.max(0, Math.floor(this.arenaBossesKilled)),
+      orbsCollected: Math.max(0, Math.floor(this.arenaOrbsCollected)),
+      remainingHp: Math.max(0, Math.round(this.player?.hp ?? 0)),
+      maxCombo: Math.max(0, Math.floor(this.arenaMaxCombo)),
+      durationMs: Math.max(0, Math.floor(Date.now() - this.arenaStartedAtMs)),
+    };
+  }
+
+  private beginVerifiedSoloRun(): void {
+    this.resetVerifiedSoloRun();
+    if (this.coopRole !== 'solo' || !this.userStatus.authenticated) return;
+    const seq = this.verifiedRunSessionSeq;
+    this.verifiedRunPromise = startVerifiedRun()
+      .then((res) => {
+        if (seq !== this.verifiedRunSessionSeq) return;
+        this.verifiedRunToken = res.ok && res.runToken ? res.runToken : null;
+      })
+      .catch(() => {
+        if (seq !== this.verifiedRunSessionSeq) return;
+        this.verifiedRunToken = null;
+      });
+  }
+
+  private queueSoloArenaCheckpoint(clearedArena: number, telemetry: RunTelemetryPayload): void {
+    if (this.coopRole !== 'solo' || !this.userStatus.authenticated) return;
+    const seq = this.verifiedRunSessionSeq;
+    const prevStart = this.verifiedRunPromise;
+    const prevCp = this.verifiedCheckpointPromise;
+    this.verifiedCheckpointPromise = (async () => {
+      if (prevStart) await prevStart;
+      if (prevCp) await prevCp;
+      if (seq !== this.verifiedRunSessionSeq || !this.verifiedRunToken) return;
+      const res = await checkpointVerifiedArena({
+        runToken: this.verifiedRunToken,
+        clearedArena,
+        telemetry,
+      });
+      if (seq !== this.verifiedRunSessionSeq) return;
+      this.verifiedRunToken = res.ok && res.runToken ? res.runToken : null;
+    })();
+  }
+
   private enterEndState(outcome: 'gameover' | 'victory'): void {
     this.endScreen.reset();
     this.coopLocalPaused = false;
@@ -2623,28 +2715,47 @@ export class Game {
     this.runScoreRank = null;
     const submittedScore = this.score;
     const submittedArena = this.arenaNumber;
+    const submittedUsername = this.userStatus.username;
+    const finalTelemetry = this.buildArenaTelemetry();
+    const pendingStart = this.verifiedRunPromise;
+    const pendingCheckpoint = this.verifiedCheckpointPromise;
+    const seq = this.verifiedRunSessionSeq;
 
-    void submitBestScore({
-      score: submittedScore,
-      arena: submittedArena,
-      outcome,
-    }).then((res) => {
+    void (async () => {
+      if (pendingStart) await pendingStart;
+      if (pendingCheckpoint) await pendingCheckpoint;
+      if (seq !== this.verifiedRunSessionSeq) return;
+
+      const runToken = this.verifiedRunToken;
+      this.verifiedRunToken = null;
+      if (!runToken) {
+        this.runScoreStatus = 'error';
+        return;
+      }
+
+      const res = await submitBestScore({
+        score: submittedScore,
+        arena: submittedArena,
+        outcome,
+        runToken,
+        telemetry: finalTelemetry,
+      });
+      if (seq !== this.verifiedRunSessionSeq) return;
       if (!res.ok) {
         this.runScoreStatus = 'error';
         return;
       }
       this.runScoreRank = res.rank;
-      const currentUsername = this.userStatus.username;
-      if (currentUsername) {
+      if (submittedUsername && this.userStatus.username === submittedUsername) {
         const nextBest = Math.max(this.userStatus.bestScore, res.bestScore);
         this.userStatus = {
           ...this.userStatus,
           bestScore: nextBest,
         };
-        writeCachedProfile({ username: currentUsername, bestScore: nextBest });
+        writeCachedProfile({ username: submittedUsername, bestScore: nextBest });
       }
       this.runScoreStatus = res.updated ? 'saved_new_record' : 'saved_no_record';
-    });
+    })();
   }
 
   private getEndScoreStatusLine(): string {
@@ -2692,6 +2803,7 @@ export class Game {
         this.titleKeyQueue = [];
         this.canvas.style.cursor = 'default';
         this.mode = 'playing';
+        this.beginVerifiedSoloRun();
       } else if (res.action === 'open_coop') {
         this.coopModal?.open(this.getDefaultCoopName());
       } else if (res.action === 'open_leaderboard' || res.action === 'refresh_leaderboard') {
@@ -2699,6 +2811,7 @@ export class Game {
       } else if (res.action === 'open_auth') {
         this.authModal?.open('login', this.userStatus.username ?? undefined);
       } else if (res.action === 'logout') {
+        this.resetVerifiedSoloRun();
         clearCachedProfile();
         this.userStatus = {
           authenticated: false,
@@ -2806,6 +2919,16 @@ export class Game {
         changed = true;
       }
       this.touchControls?.setDisplayMode(change.touchControlsMode);
+    }
+    if (change.pcAutoAim !== undefined) {
+      const nextAutoAim = Boolean(change.pcAutoAim);
+      if (nextAutoAim !== this.settings.pcAutoAim) {
+        this.settings = { ...this.settings, pcAutoAim: nextAutoAim };
+        changed = true;
+      }
+      if (!nextAutoAim && !this.input.touchMode) {
+        this.input.setVirtualAim(null);
+      }
     }
     if (changed) {
       saveGameSettings(this.settings);
@@ -3904,6 +4027,9 @@ export class Game {
     const isHeavy = Boolean(opts.isHeavy || roll.isCrit);
     const killed = enemy.takeDamage(roll.damage, opts.knockX, opts.knockY);
     this.comboCount += 1;
+    if (this.comboCount > this.arenaMaxCombo) {
+      this.arenaMaxCombo = this.comboCount;
+    }
     this.comboTimer = 2.6;
 
     const appliedElement: ElementType =
@@ -4056,6 +4182,10 @@ export class Game {
     const bonus = Math.min(3, 1 + Math.floor(this.comboCount / 4) * 0.5);
     const pts = Math.round(enemy.scoreValue * bonus);
     this.score += pts;
+    this.arenaEnemiesKilled += 1;
+    if (enemy.kind === 'boss') {
+      this.arenaBossesKilled += 1;
+    }
     this.sound.playEnemyDefeat();
     this.particles.burst(enemy.centerX, enemy.centerY, enemy.kind === 'boss' ? 40 : 18, '#f43f5e');
     this.particles.addText(enemy.centerX, enemy.centerY - 16, `+${pts}`, '#fde047', 1.15);

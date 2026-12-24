@@ -118,25 +118,49 @@ describe('settings store & helpers', () => {
     removeStorage();
 
     expect(loadGameSettings()).toEqual(DEFAULT_GAME_SETTINGS);
+    expect(DEFAULT_GAME_SETTINGS.pcAutoAim).toBe(false);
     expect(() =>
-      saveGameSettings({ volume: 0.4, touchControlsMode: 'on' }),
+      saveGameSettings({ volume: 0.4, touchControlsMode: 'on', pcAutoAim: true }),
     ).not.toThrow();
   });
 
-  it('saves and loads validated settings with mocked localStorage', () => {
+  it('saves and loads validated settings including pcAutoAim with mocked localStorage', () => {
     const storage = new MockStorage();
     installMockStorage(storage);
 
     expect(loadGameSettings()).toEqual(DEFAULT_GAME_SETTINGS);
 
-    saveGameSettings({ volume: 0.654, touchControlsMode: 'on' });
+    saveGameSettings({ volume: 0.654, touchControlsMode: 'on', pcAutoAim: true });
     expect(storage.getItem(SETTINGS_STORAGE_KEY)).toBe(
-      JSON.stringify({ volume: 0.65, touchControlsMode: 'on' }),
+      JSON.stringify({ volume: 0.65, touchControlsMode: 'on', pcAutoAim: true }),
     );
-    expect(loadGameSettings()).toEqual({ volume: 0.65, touchControlsMode: 'on' });
+    expect(loadGameSettings()).toEqual({
+      volume: 0.65,
+      touchControlsMode: 'on',
+      pcAutoAim: true,
+    });
 
-    saveGameSettings({ volume: 2.5, touchControlsMode: 'off' });
-    expect(loadGameSettings()).toEqual({ volume: 1, touchControlsMode: 'off' });
+    saveGameSettings({ volume: 2.5, touchControlsMode: 'off', pcAutoAim: false });
+    expect(loadGameSettings()).toEqual({
+      volume: 1,
+      touchControlsMode: 'off',
+      pcAutoAim: false,
+    });
+  });
+
+  it('remains backwards compatible with legacy JSON missing pcAutoAim', () => {
+    const storage = new MockStorage();
+    installMockStorage(storage);
+
+    storage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({ volume: 0.45, touchControlsMode: 'on' }),
+    );
+    expect(loadGameSettings()).toEqual({
+      volume: 0.45,
+      touchControlsMode: 'on',
+      pcAutoAim: false,
+    });
   });
 
   it('recovers gracefully from invalid JSON, invalid field types, and storage exceptions', () => {
@@ -148,22 +172,30 @@ describe('settings store & helpers', () => {
 
     storage.setItem(
       SETTINGS_STORAGE_KEY,
-      JSON.stringify({ volume: -3, touchControlsMode: 'invalid-mode' }),
+      JSON.stringify({ volume: -3, touchControlsMode: 'invalid-mode', pcAutoAim: 'yes' }),
     );
-    expect(loadGameSettings()).toEqual({ volume: 0, touchControlsMode: 'auto' });
+    expect(loadGameSettings()).toEqual({
+      volume: 0,
+      touchControlsMode: 'auto',
+      pcAutoAim: false,
+    });
 
     storage.setItem(
       SETTINGS_STORAGE_KEY,
-      JSON.stringify({ volume: 'loud', touchControlsMode: 'off' }),
+      JSON.stringify({ volume: 'loud', touchControlsMode: 'off', pcAutoAim: true }),
     );
-    expect(loadGameSettings()).toEqual({ volume: 1, touchControlsMode: 'off' });
+    expect(loadGameSettings()).toEqual({
+      volume: 1,
+      touchControlsMode: 'off',
+      pcAutoAim: true,
+    });
 
     storage.throwOnGet = true;
     expect(loadGameSettings()).toEqual(DEFAULT_GAME_SETTINGS);
 
     storage.throwOnSet = true;
     expect(() =>
-      saveGameSettings({ volume: 0.3, touchControlsMode: 'on' }),
+      saveGameSettings({ volume: 0.3, touchControlsMode: 'on', pcAutoAim: true }),
     ).not.toThrow();
   });
 });

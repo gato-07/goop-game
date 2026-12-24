@@ -9,9 +9,26 @@ import {
   verifyPassword,
   verifySessionToken,
 } from './_lib/crypto.js';
-import { isSameOriginPost, jsonResponse, parseJsonBody } from './_lib/http.js';
+import {
+  getClientIp,
+  isSameOriginPost,
+  jsonResponse,
+  parseJsonBody,
+} from './_lib/http.js';
+import { checkRateLimit } from './_lib/rateLimit.js';
 import { createSheetUser, fetchUserByKey } from './_lib/sheetsClient.js';
 import { validatePassword, validateUsername } from './_lib/validation.js';
+
+const AUTH_RATE_LIMIT = 12;
+const AUTH_USER_LOGIN_RATE_LIMIT = 8;
+const AUTH_RATE_WINDOW_MS = 60_000;
+// Static valid scrypt hash used when a login username does not exist to equalize verification timing
+const DUMMY_SCRYPT_HASH =
+  'scrypt$9f8e7d6c5b4a39281706f5e4d3c2b1a0$' +
+  'd41d8cd98f00b204e9800998ecf8427e' +
+  '7f5a3b9c1d2e4f6a8b0c2d4e6f8a0b2c' +
+  '3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b' +
+  '5c7d9e1f3a5b7c9d1e3f5a7b9c1d3e5f';
 
 function getSessionSecret(): string | null {
   const val = process.env.SESSION_SECRET?.trim();
@@ -103,6 +120,20 @@ export async function POST(request: Request): Promise<Response> {
     return jsonResponse({ ok: false, error: 'Acción no válida.' }, 400);
   }
 
+  const rate = checkRateLimit(
+    'auth',
+    getClientIp(request),
+    AUTH_RATE_LIMIT,
+    AUTH_RATE_WINDOW_MS,
+  );
+  if (!rate.allowed) {
+    return jsonResponse(
+      { ok: false, error: 'Demasiados intentos. Intenta más tarde.' },
+      429,
+      { 'Retry-After': String(rate.retryAfterSec) },
+    );
+  }
+
   const userRes = validateUsername(body.username);
   if (!userRes.ok) {
     return jsonResponse({ ok: false, error: userRes.error }, 400);
@@ -146,8 +177,26 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     // Login
+    const userRate = checkRateLimit(
+      'auth_user',
+      userRes.usernameKey,
+      AUTH_USER_LOGIN_RATE_LIMIT,
+      AUTH_RATE_WINDOW_MS,
+    );
+    if (!userRate.allowed) {
+      return jsonResponse(
+        { ok: false, error: 'Demasiados intentos. Intenta más tarde.' },
+        429,
+        { 'Retry-After': String(userRate.retryAfterSec) },
+      );
+    }
+
     const existing = await fetchUserByKey(userRes.usernameKey);
-    if (!existing || !verifyPassword(passRes.password, existing.passwordHash)) {
+    if (!existing) {
+      verifyPassword(passRes.password, DUMMY_SCRYPT_HASH);
+      return jsonResponse({ ok: false, error: 'Usuario o contraseña incorrectos.' }, 401);
+    }
+    if (!verifyPassword(passRes.password, existing.passwordHash)) {
       return jsonResponse({ ok: false, error: 'Usuario o contraseña incorrectos.' }, 401);
     }
 

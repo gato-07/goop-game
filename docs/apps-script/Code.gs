@@ -27,6 +27,10 @@ const HEADERS = [
   'createdAt',
   'updatedAt',
 ];
+const MAX_SCORE = 10000000;
+const MAX_BODY_CHARS = 16384;
+const RUN_ID_CACHE_TTL_SECONDS = 21600;
+const RUN_ID_RE = /^[0-9a-fA-F]{16,64}$/;
 
 function jsonOut(payload) {
   return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(
@@ -46,7 +50,7 @@ function timingSafeEqual(a, b) {
 
 function sanitizeSheetText(value) {
   const str = String(value || '');
-  if (/^[=+\-@\t\r]/.test(str)) {
+  if (/^[=+\-@\t\r\n]/.test(str)) {
     return "'" + str;
   }
   return str;
@@ -129,6 +133,9 @@ function doPost(e) {
     if (!e || !e.postData || !e.postData.contents) {
       return jsonOut({ ok: false, error: 'invalid_payload' });
     }
+    if (e.postData.contents.length > MAX_BODY_CHARS) {
+      return jsonOut({ ok: false, error: 'payload_too_large' });
+    }
 
     let body;
     try {
@@ -188,16 +195,13 @@ function doPost(e) {
           return jsonOut({ ok: false, error: 'username_taken' });
         }
         const nowIso = new Date().toISOString();
-        sheet.appendRow([
-          username,
-          sanitizeSheetText(usernameKey),
-          passwordHash,
-          0,
-          1,
-          'none',
-          nowIso,
-          nowIso,
-        ]);
+        const nextRow = Math.max(2, sheet.getLastRow() + 1);
+        sheet.getRange(nextRow, 1, 1, 3).setNumberFormat('@');
+        sheet
+          .getRange(nextRow, 1, 1, HEADERS.length)
+          .setValues([
+            [username, sanitizeSheetText(usernameKey), passwordHash, 0, 1, 'none', nowIso, nowIso],
+          ]);
         return jsonOut({
           ok: true,
           user: {
@@ -214,11 +218,36 @@ function doPost(e) {
 
     if (action === 'submitBest') {
       const usernameKey = String(body.usernameKey || '').trim().toLowerCase();
-      const score = Number(body.score);
-      const arena = Number(body.arena);
+      const validScore =
+        typeof body.score === 'number' &&
+        isFinite(body.score) &&
+        Math.floor(body.score) === body.score;
+      const validArena =
+        typeof body.arena === 'number' &&
+        isFinite(body.arena) &&
+        Math.floor(body.arena) === body.arena;
+      const score = validScore ? body.score : NaN;
+      const arena = validArena ? body.arena : NaN;
       const outcome = body.outcome === 'victory' ? 'victory' : body.outcome === 'gameover' ? 'gameover' : '';
-      if (!usernameKey || !isFinite(score) || score < 0 || !isFinite(arena) || arena < 1 || arena > 999 || !outcome) {
+      if (
+        !usernameKey ||
+        !validScore ||
+        score < 0 ||
+        score > MAX_SCORE ||
+        !validArena ||
+        arena < 1 ||
+        arena > 999 ||
+        !outcome
+      ) {
         return jsonOut({ ok: false, error: 'invalid_payload' });
+      }
+      let cleanRunId = '';
+      if (body.runId !== undefined && body.runId !== null && body.runId !== '') {
+        const trimmedRunId = String(body.runId).trim();
+        if (!RUN_ID_RE.test(trimmedRunId)) {
+          return jsonOut({ ok: false, error: 'invalid_run_id' });
+        }
+        cleanRunId = trimmedRunId.toLowerCase();
       }
       const cleanScore = Math.floor(score);
       const cleanArena = Math.floor(arena);
@@ -232,6 +261,15 @@ function doPost(e) {
         });
         if (!found) {
           return jsonOut({ ok: false, error: 'user_not_found' });
+        }
+
+        if (cleanRunId) {
+          const cache = CacheService.getScriptCache();
+          const cacheKey = 'used_run_' + cleanRunId;
+          if (cache.get(cacheKey)) {
+            return jsonOut({ ok: false, error: 'run_already_submitted' });
+          }
+          cache.put(cacheKey, '1', RUN_ID_CACHE_TTL_SECONDS);
         }
 
         let updated = false;

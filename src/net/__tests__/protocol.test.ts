@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ACTION_MASK,
   MAX_COOP_PLAYERS,
@@ -88,6 +88,48 @@ describe('protocol room code helpers', () => {
       expect(code).toHaveLength(ROOM_CODE_LENGTH);
       expect(code).not.toMatch(/[0O1I]/);
       expect(isValidRoomCode(code)).toBe(true);
+    }
+    expect(generateRoomCode(() => 0)).toBe('AAAAA');
+    expect(generateRoomCode(() => 0.9999999)).toBe('99999');
+  });
+
+  it('generateRoomCode uses globalThis.crypto.getRandomValues by default', () => {
+    const getRandomValuesSpy = vi.spyOn(globalThis.crypto, 'getRandomValues');
+    try {
+      for (let i = 0; i < 10; i++) {
+        const code = generateRoomCode();
+        expect(code).toHaveLength(ROOM_CODE_LENGTH);
+        expect(code).not.toMatch(/[0O1I]/);
+        expect(isValidRoomCode(code)).toBe(true);
+      }
+      expect(getRandomValuesSpy).toHaveBeenCalledTimes(10);
+
+      getRandomValuesSpy.mockImplementation((arr) => {
+        const view = arr as Uint32Array;
+        view[0] = 0;
+        view[1] = 1;
+        view[2] = 31;
+        view[3] = 32;
+        view[4] = 33;
+        return arr;
+      });
+      expect(generateRoomCode()).toBe('AB9AB');
+    } finally {
+      getRandomValuesSpy.mockRestore();
+    }
+  });
+
+  it('generateRoomCode falls back to Math.random when crypto is unavailable', () => {
+    const originalCrypto = globalThis.crypto;
+    const mathRandomSpy = vi.spyOn(Math, 'random').mockReturnValue(0);
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+    try {
+      const code = generateRoomCode();
+      expect(code).toBe('AAAAA');
+      expect(mathRandomSpy).toHaveBeenCalledTimes(ROOM_CODE_LENGTH);
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { value: originalCrypto, configurable: true });
+      mathRandomSpy.mockRestore();
     }
   });
 

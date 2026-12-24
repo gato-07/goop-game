@@ -109,8 +109,18 @@ export async function submitSheetBestScore(input: {
   score: number;
   arena: number;
   outcome: RunOutcome;
+  runId?: string;
 }): Promise<SheetSubmitBestResponse> {
-  return callAppsScript<SheetSubmitBestResponse>('submitBest', input);
+  const payload: Record<string, unknown> = {
+    usernameKey: input.usernameKey,
+    score: input.score,
+    arena: input.arena,
+    outcome: input.outcome,
+  };
+  if (input.runId) {
+    payload.runId = input.runId;
+  }
+  return callAppsScript<SheetSubmitBestResponse>('submitBest', payload);
 }
 
 export async function fetchLeaderboard(limit: number): Promise<SheetLeaderboardEntry[]> {

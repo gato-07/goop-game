@@ -158,29 +158,49 @@ export class CoopPeerTransport {
     if (this.role === 'host') {
       const conn = this.connections.get(peerId);
       if (conn && conn.open) {
-        conn.send(msg);
+        try {
+          conn.send(msg);
+        } catch {
+          this.disconnectPeer(peerId);
+        }
       }
       return;
     }
 
     if (this.role === 'client' && this.hostConn && this.hostConn.open) {
       if (this.hostConn.peer === peerId) {
-        this.hostConn.send(msg);
+        try {
+          this.hostConn.send(msg);
+        } catch {
+          // Ignore send errors on closing host connection.
+        }
       }
     }
   }
 
   public sendToHost(msg: NetMessage): void {
     if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send(msg);
+      try {
+        this.hostConn.send(msg);
+      } catch {
+        // Ignore send errors on closing host connection.
+      }
     }
   }
 
   public broadcast(msg: NetMessage, excludePeerId?: string): void {
+    const failedPeers: string[] = [];
     for (const [peerId, conn] of this.connections.entries()) {
       if (peerId !== excludePeerId && conn.open) {
-        conn.send(msg);
+        try {
+          conn.send(msg);
+        } catch {
+          failedPeers.push(peerId);
+        }
       }
+    }
+    for (const peerId of failedPeers) {
+      this.disconnectPeer(peerId);
     }
   }
 
@@ -250,7 +270,7 @@ export class CoopPeerTransport {
     });
 
     peer.on('connection', (conn: DataConnection) => {
-      if (this.sessionSeq !== seq) {
+      if (this.sessionSeq !== seq || this.connections.size >= 6) {
         try {
           conn.close();
         } catch {
@@ -258,6 +278,9 @@ export class CoopPeerTransport {
         }
         return;
       }
+
+      let windowStart = Date.now();
+      let msgCount = 0;
 
       const registerOpen = () => {
         if (this.sessionSeq !== seq) return;
@@ -273,6 +296,15 @@ export class CoopPeerTransport {
 
       conn.on('data', (data: unknown) => {
         if (this.sessionSeq !== seq) return;
+        const now = Date.now();
+        if (now - windowStart >= 1000) {
+          windowStart = now;
+          msgCount = 0;
+        }
+        msgCount += 1;
+        if (msgCount > 80) {
+          return;
+        }
         if (isNetMessage(data)) {
           this.callbacks.onMessage?.(conn.peer, data);
         }

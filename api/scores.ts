@@ -3,9 +3,24 @@ import {
   parseCookie,
   verifySessionToken,
 } from './_lib/crypto.js';
-import { isSameOriginPost, jsonResponse, parseJsonBody } from './_lib/http.js';
+import {
+  getClientIp,
+  isSameOriginPost,
+  jsonResponse,
+  parseJsonBody,
+} from './_lib/http.js';
+import { checkRateLimit } from './_lib/rateLimit.js';
+import { consumeRunId, releaseConsumedRunId, verifyRunToken } from './_lib/runToken.js';
+import {
+  validateTelemetry,
+  verifyFinalScoreSubmission,
+} from './_lib/scoreVerifier.js';
 import { fetchLeaderboard, submitSheetBestScore } from './_lib/sheetsClient.js';
 import { validateScorePayload } from './_lib/validation.js';
+
+const SCORES_RATE_LIMIT = 15;
+const SCORES_RATE_WINDOW_MS = 60_000;
+const MAX_RUN_TOKEN_LENGTH = 2048;
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
@@ -28,7 +43,7 @@ export async function GET(request: Request): Promise<Response> {
     return jsonResponse(
       { ok: true, entries },
       200,
-      { 'Cache-Control': 's-maxage=10, stale-while-revalidate=30' },
+      { 'Cache-Control': 'public, s-maxage=10, stale-while-revalidate=30' },
     );
   } catch {
     return jsonResponse({ ok: false, error: 'No se pudo cargar la tabla de puntajes.' }, 502);
@@ -38,6 +53,20 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   if (!isSameOriginPost(request)) {
     return jsonResponse({ ok: false, error: 'Origen no permitido.' }, 403);
+  }
+
+  const rate = checkRateLimit(
+    'scores',
+    getClientIp(request),
+    SCORES_RATE_LIMIT,
+    SCORES_RATE_WINDOW_MS,
+  );
+  if (!rate.allowed) {
+    return jsonResponse(
+      { ok: false, error: 'Demasiadas solicitudes. Intenta más tarde.' },
+      429,
+      { 'Retry-After': String(rate.retryAfterSec) },
+    );
   }
 
   const sessionSecret = process.env.SESSION_SECRET?.trim();
@@ -52,23 +81,65 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const body = await parseJsonBody(request);
+  if (!body) {
+    return jsonResponse({ ok: false, error: 'Solicitud JSON inválida.' }, 400);
+  }
+
   const valid = validateScorePayload(body);
   if (!valid.ok) {
     return jsonResponse({ ok: false, error: valid.error }, 400);
   }
 
+  const telemetryRes = validateTelemetry(body.telemetry);
+  if (!telemetryRes.ok) {
+    return jsonResponse({ ok: false, error: telemetryRes.error }, 400);
+  }
+
+  const rawRunToken = body.runToken;
+  if (
+    typeof rawRunToken !== 'string' ||
+    rawRunToken.length === 0 ||
+    rawRunToken.length > MAX_RUN_TOKEN_LENGTH
+  ) {
+    return jsonResponse({ ok: false, error: 'Token de partida requerido.' }, 403);
+  }
+
+  const runToken = verifyRunToken(rawRunToken, sessionSecret);
+  if (!runToken || runToken.k !== session.k) {
+    return jsonResponse({ ok: false, error: 'Token de partida inválido.' }, 403);
+  }
+
+  const verified = verifyFinalScoreSubmission(runToken, {
+    score: valid.score,
+    arena: valid.arena,
+    outcome: valid.outcome,
+    telemetry: telemetryRes.telemetry,
+  });
+  if (!verified.ok) {
+    return jsonResponse({ ok: false, error: verified.error }, 422);
+  }
+
+  if (!consumeRunId(runToken.rid)) {
+    return jsonResponse({ ok: false, error: 'Esta partida ya fue registrada.' }, 409);
+  }
+
   try {
     const result = await submitSheetBestScore({
       usernameKey: session.k,
-      score: valid.score,
+      score: verified.verifiedScore,
       arena: valid.arena,
       outcome: valid.outcome,
+      runId: runToken.rid,
     });
 
     if (!result.ok) {
       if (result.error === 'user_not_found') {
         return jsonResponse({ ok: false, error: 'Usuario no encontrado.' }, 404);
       }
+      if (result.error === 'run_already_submitted') {
+        return jsonResponse({ ok: false, error: 'Esta partida ya fue registrada.' }, 409);
+      }
+      releaseConsumedRunId(runToken.rid);
       return jsonResponse({ ok: false, error: 'No se pudo guardar el puntaje.' }, 502);
     }
 
@@ -81,6 +152,7 @@ export async function POST(request: Request): Promise<Response> {
       rank: typeof result.rank === 'number' ? result.rank : null,
     });
   } catch {
+    releaseConsumedRunId(runToken.rid);
     return jsonResponse({ ok: false, error: 'No se pudo guardar el puntaje.' }, 502);
   }
 }

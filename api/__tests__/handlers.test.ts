@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as authGet, POST as authPost } from '../auth.js';
+import { POST as runsPost } from '../runs.js';
 import { GET as scoresGet, POST as scoresPost } from '../scores.js';
 import {
   SESSION_COOKIE_NAME,
   createSessionToken,
   hashPassword,
 } from '../_lib/crypto.js';
+import { resetRateLimitsForTest } from '../_lib/rateLimit.js';
+import { resetConsumedRunsForTest } from '../_lib/runToken.js';
+import { MIN_ARENA_CLEAR_MS } from '../_lib/scoreVerifier.js';
 
 const TEST_URL = 'https://script.example.invalid/macros/s/SECRET_DEPLOYMENT/exec';
 const TEST_APPS_SECRET = 'apps-secret-value-never-leak-9999';
@@ -16,15 +20,20 @@ describe('Vercel API handlers (/api/auth & /api/scores)', () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-24T20:00:00.000Z'));
     process.env.APPS_SCRIPT_WEBAPP_URL = TEST_URL;
     process.env.APPS_SCRIPT_SECRET = TEST_APPS_SECRET;
     process.env.SESSION_SECRET = TEST_SESSION_SECRET;
+    resetRateLimitsForTest();
+    resetConsumedRunsForTest();
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
   });
 
   afterEach(() => {
     process.env = { ...originalEnv };
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -155,7 +164,7 @@ describe('Vercel API handlers (/api/auth & /api/scores)', () => {
 
     const res = await scoresGet(new Request('https://goop.vercel.app/api/scores?limit=10'));
     expect(res.status).toBe(200);
-    expect(res.headers.get('cache-control')).toContain('s-maxage=10');
+    expect(res.headers.get('cache-control')).toBe('public, s-maxage=10, stale-while-revalidate=30');
     const text = await res.text();
     expect(text).not.toContain('passwordHash');
     expect(text).not.toContain('must$notleak');
@@ -181,8 +190,86 @@ describe('Vercel API handlers (/api/auth & /api/scores)', () => {
     );
     expect(unauth.status).toBe(401);
 
-    // Valid cookie -> forwards cookie's usernameKey ('caski') ignoring body.username ('other')
+    // Valid cookie -> full verified-run flow (start -> checkpoint 1 -> checkpoint 2 -> submitBest arena 3)
     const token = createSessionToken('Caski', 'caski', TEST_SESSION_SECRET);
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    };
+
+    const startRes = await runsPost(
+      new Request('https://goop.vercel.app/api/runs', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ action: 'start' }),
+      }),
+    );
+    expect(startRes.status).toBe(200);
+    const startJson = (await startRes.json()) as {
+      ok: boolean;
+      runId: string;
+      runSeed: number;
+      runToken: string;
+      startedAt: number;
+    };
+    expect(startJson.ok).toBe(true);
+    expect(startJson.runId).toMatch(/^[0-9a-f]{32}$/);
+    expect(startJson.runSeed).toBeGreaterThan(0);
+
+    // Advance clock past Arena 1 clear minimum and checkpoint Arena 1
+    vi.advanceTimersByTime(MIN_ARENA_CLEAR_MS + 1000);
+    const cp1Res = await runsPost(
+      new Request('https://goop.vercel.app/api/runs', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          action: 'checkpoint',
+          runToken: startJson.runToken,
+          clearedArena: 1,
+          telemetry: {
+            enemiesKilled: 10,
+            bossesKilled: 0,
+            orbsCollected: 5,
+            remainingHp: 220,
+            maxCombo: 4,
+            durationMs: MIN_ARENA_CLEAR_MS + 1000,
+          },
+        }),
+      }),
+    );
+    expect(cp1Res.status).toBe(200);
+    const cp1Json = (await cp1Res.json()) as { ok: boolean; runToken: string; arenasCleared: number };
+    expect(cp1Json.ok).toBe(true);
+    expect(cp1Json.arenasCleared).toBe(1);
+
+    // Advance clock past Arena 2 clear minimum and checkpoint Arena 2
+    vi.advanceTimersByTime(MIN_ARENA_CLEAR_MS + 1000);
+    const cp2Res = await runsPost(
+      new Request('https://goop.vercel.app/api/runs', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          action: 'checkpoint',
+          runToken: cp1Json.runToken,
+          clearedArena: 2,
+          telemetry: {
+            enemiesKilled: 12,
+            bossesKilled: 0,
+            orbsCollected: 6,
+            remainingHp: 200,
+            maxCombo: 5,
+            durationMs: MIN_ARENA_CLEAR_MS + 1000,
+          },
+        }),
+      }),
+    );
+    expect(cp2Res.status).toBe(200);
+    const cp2Json = (await cp2Res.json()) as { ok: boolean; runToken: string; arenasCleared: number };
+    expect(cp2Json.ok).toBe(true);
+    expect(cp2Json.arenasCleared).toBe(2);
+
+    // Submit final Arena 3 victory using cookie usernameKey ('caski') ignoring body.username ('other')
+    vi.advanceTimersByTime(MIN_ARENA_CLEAR_MS + 1000);
     let forwardedBody: Record<string, unknown> | null = null;
     fetchMock.mockImplementationOnce(async (_input, init) => {
       forwardedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -202,17 +289,29 @@ describe('Vercel API handlers (/api/auth & /api/scores)', () => {
     const authRes = await scoresPost(
       new Request('https://goop.vercel.app/api/scores', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
-        },
-        body: JSON.stringify({ username: 'other', score: 2400, arena: 3, outcome: 'victory' }),
+        headers: authHeaders,
+        body: JSON.stringify({
+          username: 'other',
+          score: 2400,
+          arena: 3,
+          outcome: 'victory',
+          runToken: cp2Json.runToken,
+          telemetry: {
+            enemiesKilled: 15,
+            bossesKilled: 1,
+            orbsCollected: 8,
+            remainingHp: 180,
+            maxCombo: 6,
+            durationMs: MIN_ARENA_CLEAR_MS + 1000,
+          },
+        }),
       }),
     );
     expect(authRes.status).toBe(200);
     expect(forwardedBody).not.toBeNull();
     expect(forwardedBody!['usernameKey']).toBe('caski');
     expect(forwardedBody!['action']).toBe('submitBest');
+    expect(forwardedBody!['runId']).toBe(startJson.runId);
     expect(await authRes.json()).toEqual({
       ok: true,
       updated: true,

@@ -1,4 +1,9 @@
 import {
+  getControlsHitRects,
+  getControlsPanelLayout,
+  renderControlsPanel,
+} from './controlsPanel';
+import {
   type SettingsChange,
   type SettingsControlId,
   type SettingsHitRect,
@@ -11,12 +16,13 @@ import {
   stepVolume,
 } from './settingsPanel';
 
-export type TitleScreenView = 'main' | 'leaderboard' | 'settings';
+export type TitleScreenView = 'main' | 'leaderboard' | 'settings' | 'controls';
 export type TitleMenuAction =
   | 'none'
   | 'start'
   | 'open_coop'
   | 'open_leaderboard'
+  | 'open_controls'
   | 'open_settings'
   | 'open_auth'
   | 'logout'
@@ -33,6 +39,7 @@ export type TitleButtonId =
   | 'start'
   | 'coop'
   | 'leaderboard'
+  | 'controls'
   | 'settings'
   | 'auth'
   | 'refresh'
@@ -91,8 +98,8 @@ interface DecorativeParticle {
 const DEFAULT_VIEW_W = 960;
 const DEFAULT_VIEW_H = 540;
 const FONT_FAMILY = '"Inter", "Segoe UI", system-ui, sans-serif';
-const MAIN_MENU_COUNT = 4;
-const SETTINGS_ROW_COUNT = 3;
+const MAIN_MENU_COUNT = 5;
+const SETTINGS_ROW_COUNT = 4;
 const SETTINGS_Y_OFFSET = 16;
 const LEADERBOARD_MAX_ENTRIES = 50;
 
@@ -166,6 +173,7 @@ function isSettingsControlId(id: TitleButtonId | null): id is SettingsControlId 
     id === 'vol_bar' ||
     id === 'vol_up' ||
     id === 'touch_toggle' ||
+    id === 'auto_aim_toggle' ||
     id === 'back'
   );
 }
@@ -195,6 +203,10 @@ export function getTitleHitRects(
     return getSettingsControlRects(viewW, viewH, SETTINGS_Y_OFFSET);
   }
 
+  if (view === 'controls') {
+    return getControlsHitRects(viewW, viewH, SETTINGS_Y_OFFSET);
+  }
+
   if (view === 'leaderboard') {
     const panel = getLeaderboardPanelLayout(viewW, viewH);
     const innerW = panel.w - 44;
@@ -218,12 +230,12 @@ export function getTitleHitRects(
   }
 
   const btnW = Math.min(320, Math.max(200, viewW - 48));
-  const btnH = viewH < 400 ? 36 : 44;
-  const gap = viewH < 400 ? 7 : 10;
+  const btnH = viewH < 400 ? 30 : 40;
+  const gap = viewH < 400 ? 5 : 8;
   const groupH = btnH * MAIN_MENU_COUNT + gap * (MAIN_MENU_COUNT - 1);
   const btnX = Math.floor((viewW - btnW) / 2);
   const minStartY = viewH < 400 ? 110 : viewH * 0.34;
-  const bottomReserve = viewH < 400 ? 38 : 72;
+  const bottomReserve = viewH < 400 ? 34 : 72;
   const startY = Math.round(
     Math.max(minStartY, Math.min(viewH * 0.41, viewH - groupH - bottomReserve)),
   );
@@ -237,7 +249,8 @@ export function getTitleHitRects(
     { id: 'start', x: btnX, y: startY, w: btnW, h: btnH },
     { id: 'coop', x: btnX, y: startY + btnH + gap, w: btnW, h: btnH },
     { id: 'leaderboard', x: btnX, y: startY + (btnH + gap) * 2, w: btnW, h: btnH },
-    { id: 'settings', x: btnX, y: startY + (btnH + gap) * 3, w: btnW, h: btnH },
+    { id: 'controls', x: btnX, y: startY + (btnH + gap) * 3, w: btnW, h: btnH },
+    { id: 'settings', x: btnX, y: startY + (btnH + gap) * 4, w: btnW, h: btnH },
     { id: 'auth', x: authBtnX, y: authBtnY, w: authBtnW, h: authBtnH },
   ];
 }
@@ -253,12 +266,17 @@ export class TitleMenuController {
   private lastViewW = DEFAULT_VIEW_W;
   private lastViewH = DEFAULT_VIEW_H;
   private lastLeaderboardTotal = 0;
-  private lastSettings: SettingsMenuState = { volume: 1, touchControlsMode: 'auto' };
+  private lastSettings: SettingsMenuState = {
+    volume: 1,
+    touchControlsMode: 'auto',
+    pcAutoAim: false,
+  };
 
   public setSettingsState(settings: SettingsMenuState): void {
     this.lastSettings = {
       volume: stepVolume(settings.volume, 0),
       touchControlsMode: settings.touchControlsMode,
+      pcAutoAim: Boolean(settings.pcAutoAim),
     };
   }
 
@@ -286,16 +304,20 @@ export class TitleMenuController {
             this.selectedIndex = 1;
           } else if (rect.id === 'leaderboard') {
             this.selectedIndex = 2;
-          } else if (rect.id === 'settings') {
+          } else if (rect.id === 'controls') {
             this.selectedIndex = 3;
+          } else if (rect.id === 'settings') {
+            this.selectedIndex = 4;
           }
         } else if (this.view === 'settings') {
           if (rect.id === 'vol_down' || rect.id === 'vol_bar' || rect.id === 'vol_up') {
             this.settingsRowIndex = 0;
           } else if (rect.id === 'touch_toggle') {
             this.settingsRowIndex = 1;
-          } else if (rect.id === 'back') {
+          } else if (rect.id === 'auto_aim_toggle') {
             this.settingsRowIndex = 2;
+          } else if (rect.id === 'back') {
+            this.settingsRowIndex = 3;
           }
         }
         return true;
@@ -339,8 +361,14 @@ export class TitleMenuController {
           this.hoveredButtonId = null;
           return { action: 'open_leaderboard', sound: 'switch' };
         }
-        if (rect.id === 'settings') {
+        if (rect.id === 'controls') {
           this.selectedIndex = 3;
+          this.view = 'controls';
+          this.hoveredButtonId = null;
+          return { action: 'open_controls', sound: 'switch' };
+        }
+        if (rect.id === 'settings') {
+          this.selectedIndex = 4;
           this.settingsRowIndex = 0;
           this.view = 'settings';
           this.hoveredButtonId = null;
@@ -376,6 +404,13 @@ export class TitleMenuController {
           this.hoveredButtonId = null;
           return { action: 'back', sound: 'switch' };
         }
+      } else if (this.view === 'controls') {
+        if (rect.id === 'back') {
+          this.view = 'main';
+          this.selectedIndex = 3;
+          this.hoveredButtonId = null;
+          return { action: 'back', sound: 'switch' };
+        }
       } else {
         if (rect.id === 'vol_down') {
           const nextVol = stepVolume(this.lastSettings.volume, -0.1);
@@ -405,9 +440,19 @@ export class TitleMenuController {
             settingsChange: { touchControlsMode: nextMode },
           };
         }
+        if (rect.id === 'auto_aim_toggle') {
+          const nextAutoAim = !Boolean(this.lastSettings.pcAutoAim);
+          this.lastSettings = { ...this.lastSettings, pcAutoAim: nextAutoAim };
+          this.settingsRowIndex = 2;
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { pcAutoAim: nextAutoAim },
+          };
+        }
         if (rect.id === 'back') {
           this.view = 'main';
-          this.selectedIndex = 3;
+          this.selectedIndex = 4;
           this.hoveredButtonId = null;
           return { action: 'back', sound: 'switch' };
         }
@@ -445,6 +490,11 @@ export class TitleMenuController {
             this.view = 'leaderboard';
             this.hoveredButtonId = null;
             return { action: 'open_leaderboard', sound: 'switch' };
+          }
+          if (this.selectedIndex === 3) {
+            this.view = 'controls';
+            this.hoveredButtonId = null;
+            return { action: 'open_controls', sound: 'switch' };
           }
           this.settingsRowIndex = 0;
           this.view = 'settings';
@@ -496,12 +546,28 @@ export class TitleMenuController {
       }
     }
 
+    if (this.view === 'controls') {
+      switch (code) {
+        case 'Escape':
+        case 'Backspace':
+        case 'Enter':
+        case 'Space':
+          this.view = 'main';
+          this.selectedIndex = 3;
+          this.hoveredButtonId = null;
+          return { action: 'back', sound: 'switch' };
+
+        default:
+          return { action: 'none' };
+      }
+    }
+
     // Settings view keyboard handling
     switch (code) {
       case 'Escape':
       case 'Backspace':
         this.view = 'main';
-        this.selectedIndex = 3;
+        this.selectedIndex = 4;
         this.hoveredButtonId = null;
         return { action: 'back', sound: 'switch' };
 
@@ -533,6 +599,15 @@ export class TitleMenuController {
             settingsChange: { touchControlsMode: nextMode },
           };
         }
+        if (this.settingsRowIndex === 2) {
+          const nextAutoAim = !Boolean(this.lastSettings.pcAutoAim);
+          this.lastSettings = { ...this.lastSettings, pcAutoAim: nextAutoAim };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { pcAutoAim: nextAutoAim },
+          };
+        }
         return { action: 'none' };
 
       case 'ArrowRight':
@@ -551,6 +626,15 @@ export class TitleMenuController {
             settingsChange: { touchControlsMode: nextMode },
           };
         }
+        if (this.settingsRowIndex === 2) {
+          const nextAutoAim = !Boolean(this.lastSettings.pcAutoAim);
+          this.lastSettings = { ...this.lastSettings, pcAutoAim: nextAutoAim };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { pcAutoAim: nextAutoAim },
+          };
+        }
         return { action: 'none' };
 
       case 'Enter':
@@ -565,8 +649,17 @@ export class TitleMenuController {
           };
         }
         if (this.settingsRowIndex === 2) {
+          const nextAutoAim = !Boolean(this.lastSettings.pcAutoAim);
+          this.lastSettings = { ...this.lastSettings, pcAutoAim: nextAutoAim };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { pcAutoAim: nextAutoAim },
+          };
+        }
+        if (this.settingsRowIndex === 3) {
           this.view = 'main';
-          this.selectedIndex = 3;
+          this.selectedIndex = 4;
           this.hoveredButtonId = null;
           return { action: 'back', sound: 'switch' };
         }
@@ -614,6 +707,8 @@ export class TitleMenuController {
       this.renderMainView(ctx, viewW, viewH, worldTime, rects, safeUser);
     } else if (this.view === 'leaderboard') {
       this.renderLeaderboardView(ctx, viewW, viewH, rects, safeUser, safeBoard);
+    } else if (this.view === 'controls') {
+      this.renderControlsView(ctx, viewW, viewH, worldTime);
     } else {
       this.renderSettingsView(ctx, viewW, viewH, worldTime);
     }
@@ -700,19 +795,24 @@ export class TitleMenuController {
     if (showSubtitle) {
       const ruleHalfW = Math.min(130, viewW * 0.22);
       const ruleY = logoY + fontSize * 0.56 + floatOffset * 0.4;
-      const ruleGrad = ctx.createLinearGradient(centerX - ruleHalfW, ruleY, centerX + ruleHalfW, ruleY);
+      const ruleGrad = ctx.createLinearGradient(
+        centerX - ruleHalfW,
+        ruleY,
+        centerX + ruleHalfW,
+        ruleY,
+      );
       ruleGrad.addColorStop(0, 'rgba(251, 191, 36, 0)');
       ruleGrad.addColorStop(0.5, 'rgba(251, 191, 36, 0.65)');
       ruleGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
       ctx.fillStyle = ruleGrad;
       ctx.fillRect(centerX - ruleHalfW, ruleY, ruleHalfW * 2, 1.5);
 
-      ctx.font = `500 ${viewW < 520 ? 12 : 14}px ${FONT_FAMILY}`;
+      ctx.font = `500 ${viewW < 520 ? 11.5 : 14}px ${FONT_FAMILY}`;
       ctx.fillStyle = '#cbd5e1';
       ctx.fillText(
         'Acción Cenital · Sobrevive a las oleadas del Gloom',
         centerX,
-        ruleY + (fontSize <= 44 ? 14 : 20),
+        ruleY + (fontSize <= 44 ? 13 : 20),
       );
     }
 
@@ -730,10 +830,16 @@ export class TitleMenuController {
     const startRect = rects[0];
     const coopRect = rects[1];
     const leaderboardRect = rects[2];
-    const settingsRect = rects[3];
-    const authRect = rects[4];
-    const logoSize = viewH < 400 ? 40 : viewH < 440 ? 48 : Math.min(70, Math.max(52, Math.round(viewH * 0.13)));
-    const logoY = Math.max(36, startRect.y - (viewH < 400 ? 54 : 98));
+    const controlsRect = rects[3];
+    const settingsRect = rects[4];
+    const authRect = rects[5];
+    const logoSize =
+      viewH < 400
+        ? 36
+        : viewH < 440
+          ? 46
+          : Math.min(62, Math.max(50, Math.round(viewH * 0.115)));
+    const logoY = Math.max(32, startRect.y - (viewH < 400 ? 58 : 96));
 
     this.renderLogo(ctx, viewW, logoY, logoSize, worldTime, true);
 
@@ -743,11 +849,13 @@ export class TitleMenuController {
     const isStartFocused = this.selectedIndex === 0 || this.hoveredButtonId === 'start';
     const isCoopFocused = this.selectedIndex === 1 || this.hoveredButtonId === 'coop';
     const isBoardFocused = this.selectedIndex === 2 || this.hoveredButtonId === 'leaderboard';
-    const isSettingsFocused = this.selectedIndex === 3 || this.hoveredButtonId === 'settings';
+    const isControlsFocused = this.selectedIndex === 3 || this.hoveredButtonId === 'controls';
+    const isSettingsFocused = this.selectedIndex === 4 || this.hoveredButtonId === 'settings';
 
     this.renderPrimaryButton(ctx, startRect, 'Comenzar partida', isStartFocused, worldTime);
     this.renderCoopButton(ctx, coopRect, 'Cooperativo (1–4)', isCoopFocused, worldTime);
     this.renderSecondaryButton(ctx, leaderboardRect, 'Tabla de puntajes', isBoardFocused);
+    this.renderSecondaryButton(ctx, controlsRect, 'Controles', isControlsFocused);
     this.renderSecondaryButton(ctx, settingsRect, 'Configuraciones', isSettingsFocused);
 
     // Controls reference strip
@@ -1038,6 +1146,27 @@ export class TitleMenuController {
     );
   }
 
+  private renderControlsView(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    worldTime: number,
+  ): void {
+    const panel = getControlsPanelLayout(viewW, viewH, SETTINGS_Y_OFFSET);
+
+    if (panel.y >= 88) {
+      this.renderLogo(ctx, viewW, Math.max(44, panel.y * 0.5), 40, worldTime, false);
+    }
+
+    renderControlsPanel(
+      ctx,
+      viewW,
+      viewH,
+      this.hoveredButtonId === 'back',
+      SETTINGS_Y_OFFSET,
+    );
+  }
+
   private renderSettingsView(
     ctx: CanvasRenderingContext2D,
     viewW: number,
@@ -1109,11 +1238,11 @@ export class TitleMenuController {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
 
-    ctx.font = `700 16px ${FONT_FAMILY}`;
+    ctx.font = `700 ${rect.h <= 32 ? 13 : 16}px ${FONT_FAMILY}`;
     ctx.fillStyle = '#0f172a';
     ctx.fillText('▶', rect.x + 34, midY + 0.5);
 
-    ctx.font = `800 17.5px ${FONT_FAMILY}`;
+    ctx.font = `800 ${rect.h <= 32 ? 15 : 17}px ${FONT_FAMILY}`;
     ctx.fillStyle = '#0b1120';
     ctx.fillText(label, rect.x + rect.w / 2 + 8, midY);
 
@@ -1158,11 +1287,11 @@ export class TitleMenuController {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
 
-    ctx.font = `700 15px ${FONT_FAMILY}`;
+    ctx.font = `700 ${rect.h <= 32 ? 12.5 : 15}px ${FONT_FAMILY}`;
     ctx.fillStyle = focused ? '#ccfbf1' : '#5eead4';
     ctx.fillText('◈', rect.x + 34, midY + 0.5);
 
-    ctx.font = `800 ${rect.h < 40 ? 15 : 16.5}px ${FONT_FAMILY}`;
+    ctx.font = `800 ${rect.h <= 32 ? 14 : rect.h < 40 ? 15 : 16}px ${FONT_FAMILY}`;
     ctx.fillStyle = focused ? '#f0fdfa' : '#ccfbf1';
     ctx.fillText(label, rect.x + rect.w / 2 + 6, midY);
 
@@ -1210,7 +1339,7 @@ export class TitleMenuController {
 
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
-    ctx.font = `700 ${rect.h <= 36 ? 14 : 16.5}px ${FONT_FAMILY}`;
+    ctx.font = `700 ${rect.h <= 36 ? 13.5 : 15.5}px ${FONT_FAMILY}`;
     ctx.fillStyle = focused && !disabled ? '#f0f9ff' : '#e2e8f0';
     ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
 

@@ -1,3 +1,4 @@
+import { getControlsHitRects, renderControlsPanel } from './controlsPanel';
 import {
   type SettingsChange,
   type SettingsControlId,
@@ -10,8 +11,14 @@ import {
   stepVolume,
 } from './settingsPanel';
 
-export type PauseScreenView = 'main' | 'settings';
-export type PauseMenuAction = 'none' | 'resume' | 'open_settings' | 'return_to_menu' | 'back';
+export type PauseScreenView = 'main' | 'settings' | 'controls';
+export type PauseMenuAction =
+  | 'none'
+  | 'resume'
+  | 'open_controls'
+  | 'open_settings'
+  | 'return_to_menu'
+  | 'back';
 
 export interface PauseMenuActionResult {
   action: PauseMenuAction;
@@ -19,7 +26,13 @@ export interface PauseMenuActionResult {
   settingsChange?: SettingsChange;
 }
 
-export type PauseButtonId = 'resume' | 'settings' | 'menu' | 'back' | SettingsControlId;
+export type PauseButtonId =
+  | 'resume'
+  | 'controls'
+  | 'settings'
+  | 'menu'
+  | 'back'
+  | SettingsControlId;
 
 export interface PauseHitRect {
   id: PauseButtonId;
@@ -39,8 +52,8 @@ interface PanelLayout {
 const DEFAULT_VIEW_W = 960;
 const DEFAULT_VIEW_H = 540;
 const FONT_FAMILY = '"Inter", "Segoe UI", system-ui, sans-serif';
-const MAIN_MENU_COUNT = 3;
-const SETTINGS_ROW_COUNT = 3;
+const MAIN_MENU_COUNT = 4;
+const SETTINGS_ROW_COUNT = 4;
 
 function roundedRectPath(
   ctx: CanvasRenderingContext2D,
@@ -91,15 +104,15 @@ function containsPoint(rect: PauseHitRect, x: number, y: number): boolean {
 
 function getMainPanelLayout(viewW: number, viewH: number): PanelLayout {
   const compact = viewH < 400;
-  const btnH = compact ? 40 : 48;
-  const gap = compact ? 10 : 12;
-  const headerArea = compact ? 64 : 84;
-  const bottomPad = compact ? 22 : 30;
+  const btnH = compact ? 36 : 44;
+  const gap = compact ? 8 : 10;
+  const headerArea = compact ? 56 : 78;
+  const bottomPad = compact ? 18 : 26;
   const groupH = btnH * MAIN_MENU_COUNT + gap * (MAIN_MENU_COUNT - 1);
   const w = Math.min(420, Math.max(260, viewW - 40));
   const h = headerArea + groupH + bottomPad;
   const x = Math.floor((viewW - w) / 2);
-  const y = Math.floor(Math.max(20, (viewH - h) / 2 - 12));
+  const y = Math.floor(Math.max(compact ? 16 : 20, (viewH - h) / 2 - (compact ? 8 : 12)));
   return { x, y, w, h };
 }
 
@@ -109,6 +122,7 @@ function isSettingsControlId(id: PauseButtonId | null): id is SettingsControlId 
     id === 'vol_bar' ||
     id === 'vol_up' ||
     id === 'touch_toggle' ||
+    id === 'auto_aim_toggle' ||
     id === 'back'
   );
 }
@@ -121,20 +135,24 @@ export function getPauseHitRects(
   if (view === 'settings') {
     return getSettingsControlRects(viewW, viewH, 0);
   }
+  if (view === 'controls') {
+    return getControlsHitRects(viewW, viewH, 0);
+  }
 
   const compact = viewH < 400;
   const panel = getMainPanelLayout(viewW, viewH);
   const btnW = Math.min(340, Math.max(200, panel.w - 64));
-  const btnH = compact ? 40 : 48;
-  const gap = compact ? 10 : 12;
-  const headerArea = compact ? 64 : 84;
+  const btnH = compact ? 36 : 44;
+  const gap = compact ? 8 : 10;
+  const headerArea = compact ? 56 : 78;
   const btnX = Math.floor((viewW - btnW) / 2);
   const startY = panel.y + headerArea;
 
   return [
     { id: 'resume', x: btnX, y: startY, w: btnW, h: btnH },
-    { id: 'settings', x: btnX, y: startY + btnH + gap, w: btnW, h: btnH },
-    { id: 'menu', x: btnX, y: startY + (btnH + gap) * 2, w: btnW, h: btnH },
+    { id: 'controls', x: btnX, y: startY + btnH + gap, w: btnW, h: btnH },
+    { id: 'settings', x: btnX, y: startY + (btnH + gap) * 2, w: btnW, h: btnH },
+    { id: 'menu', x: btnX, y: startY + (btnH + gap) * 3, w: btnW, h: btnH },
   ];
 }
 
@@ -146,12 +164,17 @@ export class PauseMenuController {
 
   private lastViewW = DEFAULT_VIEW_W;
   private lastViewH = DEFAULT_VIEW_H;
-  private lastSettings: SettingsMenuState = { volume: 1, touchControlsMode: 'auto' };
+  private lastSettings: SettingsMenuState = {
+    volume: 1,
+    touchControlsMode: 'auto',
+    pcAutoAim: false,
+  };
 
   public setSettingsState(settings: SettingsMenuState): void {
     this.lastSettings = {
       volume: stepVolume(settings.volume, 0),
       touchControlsMode: settings.touchControlsMode,
+      pcAutoAim: Boolean(settings.pcAutoAim),
     };
   }
 
@@ -174,18 +197,22 @@ export class PauseMenuController {
         if (this.view === 'main') {
           if (rect.id === 'resume') {
             this.selectedIndex = 0;
-          } else if (rect.id === 'settings') {
+          } else if (rect.id === 'controls') {
             this.selectedIndex = 1;
-          } else if (rect.id === 'menu') {
+          } else if (rect.id === 'settings') {
             this.selectedIndex = 2;
+          } else if (rect.id === 'menu') {
+            this.selectedIndex = 3;
           }
         } else if (this.view === 'settings') {
           if (rect.id === 'vol_down' || rect.id === 'vol_bar' || rect.id === 'vol_up') {
             this.settingsRowIndex = 0;
           } else if (rect.id === 'touch_toggle') {
             this.settingsRowIndex = 1;
-          } else if (rect.id === 'back') {
+          } else if (rect.id === 'auto_aim_toggle') {
             this.settingsRowIndex = 2;
+          } else if (rect.id === 'back') {
+            this.settingsRowIndex = 3;
           }
         }
         return true;
@@ -217,16 +244,29 @@ export class PauseMenuController {
           this.selectedIndex = 0;
           return { action: 'resume', sound: 'confirm' };
         }
-        if (rect.id === 'settings') {
+        if (rect.id === 'controls') {
           this.selectedIndex = 1;
+          this.view = 'controls';
+          this.hoveredButtonId = null;
+          return { action: 'open_controls', sound: 'switch' };
+        }
+        if (rect.id === 'settings') {
+          this.selectedIndex = 2;
           this.settingsRowIndex = 0;
           this.view = 'settings';
           this.hoveredButtonId = null;
           return { action: 'open_settings', sound: 'switch' };
         }
         if (rect.id === 'menu') {
-          this.selectedIndex = 2;
+          this.selectedIndex = 3;
           return { action: 'return_to_menu', sound: 'switch' };
+        }
+      } else if (this.view === 'controls') {
+        if (rect.id === 'back') {
+          this.view = 'main';
+          this.selectedIndex = 1;
+          this.hoveredButtonId = null;
+          return { action: 'back', sound: 'switch' };
         }
       } else {
         if (rect.id === 'vol_down') {
@@ -257,9 +297,19 @@ export class PauseMenuController {
             settingsChange: { touchControlsMode: nextMode },
           };
         }
+        if (rect.id === 'auto_aim_toggle') {
+          const nextAutoAim = !Boolean(this.lastSettings.pcAutoAim);
+          this.lastSettings = { ...this.lastSettings, pcAutoAim: nextAutoAim };
+          this.settingsRowIndex = 2;
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { pcAutoAim: nextAutoAim },
+          };
+        }
         if (rect.id === 'back') {
           this.view = 'main';
-          this.selectedIndex = 1;
+          this.selectedIndex = 2;
           this.hoveredButtonId = null;
           return { action: 'back', sound: 'switch' };
         }
@@ -278,7 +328,7 @@ export class PauseMenuController {
 
         case 'ArrowUp':
         case 'KeyW':
-          this.selectedIndex = (this.selectedIndex + 2) % MAIN_MENU_COUNT;
+          this.selectedIndex = (this.selectedIndex + MAIN_MENU_COUNT - 1) % MAIN_MENU_COUNT;
           return { action: 'none', sound: 'switch' };
 
         case 'ArrowDown':
@@ -293,6 +343,11 @@ export class PauseMenuController {
             return { action: 'resume', sound: 'confirm' };
           }
           if (this.selectedIndex === 1) {
+            this.view = 'controls';
+            this.hoveredButtonId = null;
+            return { action: 'open_controls', sound: 'switch' };
+          }
+          if (this.selectedIndex === 2) {
             this.settingsRowIndex = 0;
             this.view = 'settings';
             this.hoveredButtonId = null;
@@ -305,11 +360,27 @@ export class PauseMenuController {
       }
     }
 
+    if (this.view === 'controls') {
+      switch (code) {
+        case 'Escape':
+        case 'Backspace':
+        case 'Enter':
+        case 'Space':
+          this.view = 'main';
+          this.selectedIndex = 1;
+          this.hoveredButtonId = null;
+          return { action: 'back', sound: 'switch' };
+
+        default:
+          return { action: 'none' };
+      }
+    }
+
     switch (code) {
       case 'Escape':
       case 'Backspace':
         this.view = 'main';
-        this.selectedIndex = 1;
+        this.selectedIndex = 2;
         this.hoveredButtonId = null;
         return { action: 'back', sound: 'switch' };
 
@@ -341,6 +412,15 @@ export class PauseMenuController {
             settingsChange: { touchControlsMode: nextMode },
           };
         }
+        if (this.settingsRowIndex === 2) {
+          const nextAutoAim = !Boolean(this.lastSettings.pcAutoAim);
+          this.lastSettings = { ...this.lastSettings, pcAutoAim: nextAutoAim };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { pcAutoAim: nextAutoAim },
+          };
+        }
         return { action: 'none' };
 
       case 'ArrowRight':
@@ -359,6 +439,15 @@ export class PauseMenuController {
             settingsChange: { touchControlsMode: nextMode },
           };
         }
+        if (this.settingsRowIndex === 2) {
+          const nextAutoAim = !Boolean(this.lastSettings.pcAutoAim);
+          this.lastSettings = { ...this.lastSettings, pcAutoAim: nextAutoAim };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { pcAutoAim: nextAutoAim },
+          };
+        }
         return { action: 'none' };
 
       case 'Enter':
@@ -373,8 +462,17 @@ export class PauseMenuController {
           };
         }
         if (this.settingsRowIndex === 2) {
+          const nextAutoAim = !Boolean(this.lastSettings.pcAutoAim);
+          this.lastSettings = { ...this.lastSettings, pcAutoAim: nextAutoAim };
+          return {
+            action: 'none',
+            sound: 'switch',
+            settingsChange: { pcAutoAim: nextAutoAim },
+          };
+        }
+        if (this.settingsRowIndex === 3) {
           this.view = 'main';
-          this.selectedIndex = 1;
+          this.selectedIndex = 2;
           this.hoveredButtonId = null;
           return { action: 'back', sound: 'switch' };
         }
@@ -406,6 +504,8 @@ export class PauseMenuController {
 
     if (this.view === 'main') {
       this.renderMainView(ctx, viewW, viewH, worldTime, rects);
+    } else if (this.view === 'controls') {
+      this.renderControlsView(ctx, viewW, viewH);
     } else {
       this.renderSettingsView(ctx, viewW, viewH);
     }
@@ -444,8 +544,9 @@ export class PauseMenuController {
   ): void {
     const panel = getMainPanelLayout(viewW, viewH);
     const resumeRect = rects[0];
-    const settingsRect = rects[1];
-    const menuRect = rects[2];
+    const controlsRect = rects[1];
+    const settingsRect = rects[2];
+    const menuRect = rects[3];
     const centerX = viewW / 2;
 
     ctx.save();
@@ -465,15 +566,15 @@ export class PauseMenuController {
     ctx.restore();
 
     const compact = viewH < 400;
-    const titleY = panel.y + (compact ? 28 : 36);
+    const titleY = panel.y + (compact ? 25 : 33);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 ${compact ? 24 : 30}px ${FONT_FAMILY}`;
+    ctx.font = `900 ${compact ? 22 : 28}px ${FONT_FAMILY}`;
     ctx.fillStyle = '#fde68a';
     ctx.fillText('PAUSA', centerX, titleY);
 
     const ruleHalfW = Math.min(110, (panel.w - 64) / 2);
-    const ruleY = panel.y + (compact ? 48 : 62);
+    const ruleY = panel.y + (compact ? 42 : 57);
     const ruleGrad = ctx.createLinearGradient(
       centerX - ruleHalfW,
       ruleY,
@@ -487,14 +588,16 @@ export class PauseMenuController {
     ctx.fillRect(centerX - ruleHalfW, ruleY, ruleHalfW * 2, 1.5);
 
     const isResumeFocused = this.selectedIndex === 0 || this.hoveredButtonId === 'resume';
-    const isSettingsFocused = this.selectedIndex === 1 || this.hoveredButtonId === 'settings';
-    const isMenuFocused = this.selectedIndex === 2 || this.hoveredButtonId === 'menu';
+    const isControlsFocused = this.selectedIndex === 1 || this.hoveredButtonId === 'controls';
+    const isSettingsFocused = this.selectedIndex === 2 || this.hoveredButtonId === 'settings';
+    const isMenuFocused = this.selectedIndex === 3 || this.hoveredButtonId === 'menu';
 
     this.renderPrimaryButton(ctx, resumeRect, 'Resumir', isResumeFocused, worldTime);
+    this.renderSecondaryButton(ctx, controlsRect, 'Controles', isControlsFocused);
     this.renderSecondaryButton(ctx, settingsRect, 'Configuraciones', isSettingsFocused);
     this.renderDangerButton(ctx, menuRect, 'Volver al menú', isMenuFocused);
 
-    const hintY = Math.min(viewH - 18, panel.y + panel.h + 28);
+    const hintY = Math.min(viewH - 16, panel.y + panel.h + (compact ? 22 : 26));
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `500 ${viewW < 640 ? 10 : 11}px ${FONT_FAMILY}`;
@@ -504,6 +607,14 @@ export class PauseMenuController {
       centerX,
       hintY,
     );
+  }
+
+  private renderControlsView(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+  ): void {
+    renderControlsPanel(ctx, viewW, viewH, this.hoveredButtonId === 'back', 0);
   }
 
   private renderSettingsView(
@@ -570,11 +681,11 @@ export class PauseMenuController {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
 
-    ctx.font = `700 15px ${FONT_FAMILY}`;
+    ctx.font = `700 ${rect.h < 40 ? 13 : 15}px ${FONT_FAMILY}`;
     ctx.fillStyle = '#0f172a';
     ctx.fillText('▶', rect.x + 34, midY + 0.5);
 
-    ctx.font = `800 17px ${FONT_FAMILY}`;
+    ctx.font = `800 ${rect.h < 40 ? 15.5 : 17}px ${FONT_FAMILY}`;
     ctx.fillStyle = '#0b1120';
     ctx.fillText(label, rect.x + rect.w / 2 + 8, midY);
 
@@ -607,7 +718,7 @@ export class PauseMenuController {
 
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
-    ctx.font = `700 16px ${FONT_FAMILY}`;
+    ctx.font = `700 ${rect.h < 40 ? 14.5 : 16}px ${FONT_FAMILY}`;
     ctx.fillStyle = focused ? '#f0f9ff' : '#e2e8f0';
     ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
 
@@ -640,7 +751,7 @@ export class PauseMenuController {
 
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
-    ctx.font = `700 16px ${FONT_FAMILY}`;
+    ctx.font = `700 ${rect.h < 40 ? 14.5 : 16}px ${FONT_FAMILY}`;
     ctx.fillStyle = focused ? '#fff1f2' : '#f1d5db';
     ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
 

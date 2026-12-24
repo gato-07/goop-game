@@ -22,10 +22,20 @@ export const ACTION_MASK = {
   weaponWhip: 64,
 } as const;
 
-export function generateRoomCode(rng: () => number = Math.random): string {
+export function generateRoomCode(rng?: () => number): string {
+  if (!rng && typeof globalThis.crypto?.getRandomValues === 'function') {
+    const buf = new Uint32Array(ROOM_CODE_LENGTH);
+    globalThis.crypto.getRandomValues(buf);
+    let code = '';
+    for (let i = 0; i < ROOM_CODE_LENGTH; i++) {
+      code += ROOM_CODE_ALPHABET[buf[i] % ROOM_CODE_ALPHABET.length];
+    }
+    return code;
+  }
+  const nextRandom = rng ?? Math.random;
   let code = '';
   for (let i = 0; i < ROOM_CODE_LENGTH; i++) {
-    const raw = rng();
+    const raw = nextRandom();
     const clamped = Number.isFinite(raw) ? Math.min(0.9999999999, Math.max(0, raw)) : 0;
     const idx = Math.floor(clamped * ROOM_CODE_ALPHABET.length);
     code += ROOM_CODE_ALPHABET[idx];
@@ -277,8 +287,14 @@ function isSlotIndex(v: unknown): v is 0 | 1 | 2 | 3 {
   return v === 0 || v === 1 || v === 2 || v === 3;
 }
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function isSafeString(v: unknown, maxLen = 128): v is string {
+  return typeof v === 'string' && v.length <= maxLen;
+}
+
 function isWeapon(v: unknown): v is MeleeWeapon {
-  return v === 'blade' || v === 'whip';
+  return v === 'blade' || v === 'whip' || v === 'hammer' || v === 'boomerang';
 }
 
 function isElement(v: unknown): v is ElementType {
@@ -326,22 +342,28 @@ function isNetEventPayload(v: unknown): v is NetEventPayload {
         isFiniteNumber(v.x) &&
         isFiniteNumber(v.y) &&
         isFiniteNumber(v.maxRadius) &&
-        typeof v.color === 'string' &&
-        isFiniteNumber(v.life)
+        v.maxRadius >= 0 &&
+        v.maxRadius <= 600 &&
+        isSafeString(v.color, 32) &&
+        isFiniteNumber(v.life) &&
+        v.life >= 0 &&
+        v.life <= 10
       );
     case 'burst':
       return (
         isFiniteNumber(v.x) &&
         isFiniteNumber(v.y) &&
         isFiniteNumber(v.count) &&
-        typeof v.color === 'string'
+        v.count >= 1 &&
+        v.count <= 80 &&
+        isSafeString(v.color, 32)
       );
     case 'text':
       return (
         isFiniteNumber(v.x) &&
         isFiniteNumber(v.y) &&
-        typeof v.text === 'string' &&
-        typeof v.color === 'string'
+        isSafeString(v.text, 64) &&
+        isSafeString(v.color, 32)
       );
     case 'lightning':
       return (
@@ -349,10 +371,10 @@ function isNetEventPayload(v: unknown): v is NetEventPayload {
         isFiniteNumber(v.y1) &&
         isFiniteNumber(v.x2) &&
         isFiniteNumber(v.y2) &&
-        typeof v.color === 'string'
+        isSafeString(v.color, 32)
       );
     case 'banner':
-      return typeof v.text === 'string' && isFiniteNumber(v.duration);
+      return isSafeString(v.text, 128) && isFiniteNumber(v.duration) && v.duration >= 0 && v.duration <= 20;
     case 'shake':
       return isFiniteNumber(v.intensity) && isFiniteNumber(v.duration);
     default:
@@ -366,9 +388,11 @@ function isShopCommandPayload(v: unknown): v is ShopCommandPayload {
   }
   switch (v.command) {
     case 'upgrade_branch':
-      return typeof v.branchId === 'string';
+      return isSafeString(v.branchId, 32);
+    case 'buy_weapon':
+      return isWeapon(v.weapon);
     case 'toggle_relic':
-      return typeof v.relicId === 'string';
+      return isSafeString(v.relicId, 32);
     case 'equip_element':
       return isWeapon(v.weapon) && isElement(v.element);
     case 'set_ready':
@@ -400,27 +424,36 @@ export function isNetMessage(raw: unknown): raw is NetMessage {
 
   switch (raw.type) {
     case 'join_request':
-      return typeof raw.name === 'string';
+      return isSafeString(raw.name, 32);
     case 'join_accepted':
       return (
-        typeof raw.playerId === 'string' &&
+        isSafeString(raw.playerId, 128) &&
         isSlotIndex(raw.slotIndex) &&
-        typeof raw.roomCode === 'string' &&
-        Array.isArray(raw.lobby)
+        isSafeString(raw.roomCode, 16) &&
+        Array.isArray(raw.lobby) &&
+        raw.lobby.length <= MAX_COOP_PLAYERS &&
+        raw.lobby.every(
+          (p) =>
+            isRecord(p) &&
+            isSafeString(p.id, 128) &&
+            isSafeString(p.name, 32) &&
+            (typeof p.nameColor !== 'string' || HEX_COLOR_RE.test(p.nameColor)),
+        )
       );
     case 'join_rejected':
       return (
         (raw.reason === 'room_full' ||
           raw.reason === 'in_progress' ||
           raw.reason === 'invalid_name') &&
-        typeof raw.message === 'string'
+        isSafeString(raw.message, 128)
       );
     case 'lobby_state':
       return (
-        typeof raw.roomCode === 'string' &&
-        typeof raw.hostId === 'string' &&
+        isSafeString(raw.roomCode, 16) &&
+        isSafeString(raw.hostId, 128) &&
         typeof raw.started === 'boolean' &&
-        Array.isArray(raw.players)
+        Array.isArray(raw.players) &&
+        raw.players.length <= MAX_COOP_PLAYERS
       );
     case 'lobby_ready':
       return typeof raw.ready === 'boolean';
@@ -451,10 +484,15 @@ export function isNetMessage(raw: unknown): raw is NetMessage {
         isFiniteNumber(raw.score) &&
         isFiniteNumber(raw.portalCountdown) &&
         Array.isArray(raw.players) &&
+        raw.players.length <= MAX_COOP_PLAYERS &&
         Array.isArray(raw.enemies) &&
+        raw.enemies.length <= 200 &&
         Array.isArray(raw.projectiles) &&
+        raw.projectiles.length <= 300 &&
         Array.isArray(raw.pickups) &&
+        raw.pickups.length <= 200 &&
         Array.isArray(raw.shopReadyIds) &&
+        raw.shopReadyIds.length <= MAX_COOP_PLAYERS &&
         isFiniteNumber(raw.shopTimerSec)
       );
     case 'net_event':

@@ -22,6 +22,11 @@ export interface BuildMenuShopContext {
   clearedArena: number;
   nextArena: number;
   isBetweenArenas: boolean;
+  isCoop?: boolean;
+  readyCount?: number;
+  totalPlayers?: number;
+  localReady?: boolean;
+  readyTimerSec?: number;
 }
 
 export interface BuildMenuActionResult {
@@ -275,8 +280,54 @@ export class BuildMenuController {
       panelY + headerH / 2,
     );
 
-    // Close button
-    const closeW = isBetweenArenas ? 224 : 132;
+    // Close / Ready action button
+    const isCoopShop = Boolean(shopContext?.isCoop);
+    let closeLabel: string;
+    let closeFill: string;
+    let closeStroke: string;
+    let closeStrokeWidth: number;
+    let closeTextColor: string;
+    let closeFontWeight: number;
+
+    if (isCoopShop && shopContext) {
+      const readyCount = shopContext.readyCount ?? 0;
+      const totalPlayers = shopContext.totalPlayers ?? 1;
+      const timerSuffix =
+        shopContext.readyTimerSec !== undefined && shopContext.readyTimerSec > 0
+          ? ` · ${Math.ceil(shopContext.readyTimerSec)}s`
+          : '';
+      if (shopContext.localReady) {
+        closeLabel = `✓ Listo (${readyCount}/${totalPlayers}) · Cancelar [ESC]`;
+        closeFill = 'rgba(22, 163, 74, 0.28)';
+        closeStroke = 'rgba(74, 222, 128, 0.88)';
+        closeStrokeWidth = 1.5;
+        closeTextColor = '#bbf7d0';
+        closeFontWeight = 700;
+      } else {
+        closeLabel = `Marcar Listo (${readyCount}/${totalPlayers}) [ESC]${timerSuffix}`;
+        closeFill = 'rgba(217, 119, 6, 0.28)';
+        closeStroke = 'rgba(251, 191, 36, 0.85)';
+        closeStrokeWidth = 1.5;
+        closeTextColor = '#fde68a';
+        closeFontWeight = 700;
+      }
+    } else {
+      closeLabel =
+        isBetweenArenas && shopContext
+          ? `Continuar → Arena ${shopContext.nextArena} [ESC]`
+          : '[I / E / ESC] Cerrar';
+      closeFill = isBetweenArenas ? 'rgba(217, 119, 6, 0.28)' : 'rgba(30, 41, 59, 0.92)';
+      closeStroke = isBetweenArenas ? 'rgba(251, 191, 36, 0.85)' : 'rgba(148, 163, 184, 0.30)';
+      closeStrokeWidth = isBetweenArenas ? 1.5 : 1;
+      closeTextColor = isBetweenArenas ? '#fde68a' : '#cbd5e1';
+      closeFontWeight = isBetweenArenas ? 700 : 600;
+    }
+
+    const closeW = isCoopShop
+      ? Math.max(244, Math.min(308, Math.ceil(closeLabel.length * 6.5 + 24)))
+      : isBetweenArenas
+        ? 224
+        : 132;
     const closeH = 28;
     const closeX = panelX + panelW - padX - closeW;
     const closeY = panelY + (headerH - closeH) / 2;
@@ -287,20 +338,14 @@ export class BuildMenuController {
       closeW,
       closeH,
       7,
-      isBetweenArenas ? 'rgba(217, 119, 6, 0.28)' : 'rgba(30, 41, 59, 0.92)',
-      isBetweenArenas ? 'rgba(251, 191, 36, 0.85)' : 'rgba(148, 163, 184, 0.30)',
-      isBetweenArenas ? 1.5 : 1,
+      closeFill,
+      closeStroke,
+      closeStrokeWidth,
     );
     ctx.textAlign = 'center';
-    ctx.font = `${isBetweenArenas ? 700 : 600} 11px ${FONT_FAMILY}`;
-    ctx.fillStyle = isBetweenArenas ? '#fde68a' : '#cbd5e1';
-    ctx.fillText(
-      isBetweenArenas && shopContext
-        ? `Continuar → Arena ${shopContext.nextArena} [ESC]`
-        : '[I / E / ESC] Cerrar',
-      closeX + closeW / 2,
-      closeY + closeH / 2,
-    );
+    ctx.font = `${closeFontWeight} 11px ${FONT_FAMILY}`;
+    ctx.fillStyle = closeTextColor;
+    ctx.fillText(closeLabel, closeX + closeW / 2, closeY + closeH / 2);
     this.hitRects.push({ kind: 'close', x: closeX, y: closeY, w: closeW, h: closeH });
 
     // Orbs badge

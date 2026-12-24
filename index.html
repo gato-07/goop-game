@@ -69,6 +69,109 @@
             </button>
           </form>
         </div>
+
+        <div
+          id="coop-modal"
+          class="coop-overlay hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-hidden="true"
+          aria-labelledby="coop-title"
+        >
+          <div class="coop-card">
+            <div class="coop-header">
+              <div>
+                <h2 id="coop-title" class="coop-title">Cooperativo (1–4)</h2>
+                <p class="coop-subtitle">Crea una sala o únete con un código de 5–6 caracteres.</p>
+              </div>
+              <button
+                type="button"
+                id="coop-btn-close"
+                class="coop-close-btn"
+                aria-label="Cerrar sala cooperativa"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div id="coop-entry-view" class="coop-view">
+              <div class="coop-field">
+                <label for="coop-nickname">Nombre en partida</label>
+                <input
+                  id="coop-nickname"
+                  name="coop-nickname"
+                  type="text"
+                  maxlength="18"
+                  placeholder="Tu nombre"
+                  autocomplete="nickname"
+                  spellcheck="false"
+                />
+              </div>
+
+              <button type="button" id="coop-btn-create" class="coop-btn coop-btn-primary">
+                Crear sala (Host)
+              </button>
+
+              <div class="coop-divider" aria-hidden="true">
+                <span>o únete a una sala existente</span>
+              </div>
+
+              <div class="coop-join-row">
+                <div class="coop-field coop-field-grow">
+                  <label for="coop-room-code-input">ID de sala</label>
+                  <input
+                    id="coop-room-code-input"
+                    name="coop-room-code"
+                    type="text"
+                    maxlength="6"
+                    placeholder="Ej: K7M4P"
+                    autocomplete="off"
+                    autocapitalize="characters"
+                    spellcheck="false"
+                    class="coop-code-input"
+                  />
+                </div>
+                <button type="button" id="coop-btn-join" class="coop-btn coop-btn-secondary">
+                  Unirse
+                </button>
+              </div>
+            </div>
+
+            <div id="coop-room-view" class="coop-view hidden">
+              <div class="coop-room-banner">
+                <div class="coop-room-code-block">
+                  <span class="coop-room-code-label">ID de sala</span>
+                  <strong id="coop-room-code-display" class="coop-room-code-value">-----</strong>
+                </div>
+                <div class="coop-copy-actions">
+                  <button type="button" id="coop-btn-copy-code" class="coop-btn coop-btn-chip">
+                    Copiar ID
+                  </button>
+                  <button type="button" id="coop-btn-copy-link" class="coop-btn coop-btn-chip">
+                    Copiar enlace
+                  </button>
+                </div>
+              </div>
+
+              <ul id="coop-player-list" class="coop-player-list" aria-label="Jugadores en sala"></ul>
+
+              <div class="coop-room-footer">
+                <button type="button" id="coop-btn-ready" class="coop-btn coop-btn-ready hidden">
+                  Marcar Listo
+                </button>
+                <button type="button" id="coop-btn-start" class="coop-btn coop-btn-primary hidden">
+                  Iniciar partida
+                </button>
+                <button type="button" id="coop-btn-leave" class="coop-btn coop-btn-danger">
+                  Salir de sala
+                </button>
+              </div>
+            </div>
+
+            <p id="coop-status" class="coop-status" aria-live="polite"></p>
+            <p id="coop-error" class="coop-error" aria-live="polite"></p>
+          </div>
+        </div>
       </div>
 
       <div id="touch-controls" class="touch-controls hidden" aria-hidden="true">

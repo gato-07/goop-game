@@ -162,4 +162,50 @@ describe('endlessWaves', () => {
     expect(arena9BossWave.spawns.some((s) => s.kind === 'bulwark')).toBe(true);
     expect(arena9BossWave.spawns.some((s) => s.kind === 'phantom')).toBe(true);
   });
+
+  it('preserves 100% solo wave parity when playerCount is 1 vs omitted', () => {
+    for (const arena of [1, 2, 3, 4, 6, 9, 12, 25]) {
+      const omitted = generateEndlessWaves(arena, createSeededRng(arena * 73));
+      const explicit1 = generateEndlessWaves(arena, createSeededRng(arena * 73), 1);
+      expect(explicit1).toEqual(omitted);
+    }
+  });
+
+  it('scales co-op wave counts monotonically for 1..4 players without duplicating bosses and respects mobile caps', () => {
+    for (const arena of [1, 2, 3, 4, 6, 9, 12, 25]) {
+      const byPlayers = ([1, 2, 3, 4] as const).map((p) =>
+        generateEndlessWaves(arena, createSeededRng(arena * 97), p),
+      );
+
+      for (let pIdx = 0; pIdx < byPlayers.length; pIdx++) {
+        const waves = byPlayers[pIdx];
+        expect(waves.length).toBe(byPlayers[0].length);
+
+        for (let wIdx = 0; wIdx < waves.length; wIdx++) {
+          const wave = waves[wIdx];
+          const isBossWave = wave.spawns.some((s) => s.kind === 'boss');
+          const cap = isBossWave ? 28 : 26;
+          expect(waveTotal(wave)).toBeLessThanOrEqual(cap);
+
+          for (const group of wave.spawns) {
+            expect(Number.isInteger(group.count)).toBe(true);
+            expect(group.count).toBeGreaterThanOrEqual(1);
+          }
+
+          if (isBossWave) {
+            const bossEntries = wave.spawns.filter((s) => s.kind === 'boss');
+            expect(bossEntries).toHaveLength(1);
+            expect(bossEntries[0].count).toBe(1);
+          }
+
+          if (pIdx > 0) {
+            expect(waveTotal(wave)).toBeGreaterThanOrEqual(waveTotal(byPlayers[pIdx - 1][wIdx]));
+          }
+        }
+      }
+
+      // Arena total should strictly increase from 1p to 4p
+      expect(arenaTotal(byPlayers[3])).toBeGreaterThan(arenaTotal(byPlayers[0]));
+    }
+  });
 });

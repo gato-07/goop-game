@@ -2,6 +2,7 @@ export type TitleScreenView = 'main' | 'leaderboard' | 'settings';
 export type TitleMenuAction =
   | 'none'
   | 'start'
+  | 'open_coop'
   | 'open_leaderboard'
   | 'open_settings'
   | 'open_auth'
@@ -14,7 +15,14 @@ export interface TitleMenuActionResult {
   sound?: 'confirm' | 'switch';
 }
 
-export type TitleButtonId = 'start' | 'leaderboard' | 'settings' | 'auth' | 'refresh' | 'back';
+export type TitleButtonId =
+  | 'start'
+  | 'coop'
+  | 'leaderboard'
+  | 'settings'
+  | 'auth'
+  | 'refresh'
+  | 'back';
 
 export interface TitleHitRect {
   id: TitleButtonId;
@@ -66,7 +74,7 @@ interface DecorativeParticle {
 const DEFAULT_VIEW_W = 960;
 const DEFAULT_VIEW_H = 540;
 const FONT_FAMILY = '"Inter", "Segoe UI", system-ui, sans-serif';
-const MAIN_MENU_COUNT = 3;
+const MAIN_MENU_COUNT = 4;
 
 const PARTICLES: readonly DecorativeParticle[] = Array.from({ length: 22 }, (_, i) => {
   const s = (i * 0.61803398875) % 1;
@@ -177,12 +185,14 @@ export function getTitleHitRects(
   }
 
   const btnW = Math.min(320, Math.max(200, viewW - 48));
-  const btnH = viewH < 400 ? 44 : 50;
-  const gap = viewH < 400 ? 10 : 12;
+  const btnH = viewH < 400 ? 36 : 44;
+  const gap = viewH < 400 ? 7 : 10;
   const groupH = btnH * MAIN_MENU_COUNT + gap * (MAIN_MENU_COUNT - 1);
   const btnX = Math.floor((viewW - btnW) / 2);
+  const minStartY = viewH < 400 ? 110 : viewH * 0.34;
+  const bottomReserve = viewH < 400 ? 38 : 72;
   const startY = Math.round(
-    Math.max(viewH * 0.36, Math.min(viewH * 0.43, viewH - groupH - 78)),
+    Math.max(minStartY, Math.min(viewH * 0.41, viewH - groupH - bottomReserve)),
   );
 
   const authBtnW = 104;
@@ -192,8 +202,9 @@ export function getTitleHitRects(
 
   return [
     { id: 'start', x: btnX, y: startY, w: btnW, h: btnH },
-    { id: 'leaderboard', x: btnX, y: startY + btnH + gap, w: btnW, h: btnH },
-    { id: 'settings', x: btnX, y: startY + (btnH + gap) * 2, w: btnW, h: btnH },
+    { id: 'coop', x: btnX, y: startY + btnH + gap, w: btnW, h: btnH },
+    { id: 'leaderboard', x: btnX, y: startY + (btnH + gap) * 2, w: btnW, h: btnH },
+    { id: 'settings', x: btnX, y: startY + (btnH + gap) * 3, w: btnW, h: btnH },
     { id: 'auth', x: authBtnX, y: authBtnY, w: authBtnW, h: authBtnH },
   ];
 }
@@ -225,10 +236,12 @@ export class TitleMenuController {
         if (this.view === 'main') {
           if (rect.id === 'start') {
             this.selectedIndex = 0;
-          } else if (rect.id === 'leaderboard') {
+          } else if (rect.id === 'coop') {
             this.selectedIndex = 1;
-          } else if (rect.id === 'settings') {
+          } else if (rect.id === 'leaderboard') {
             this.selectedIndex = 2;
+          } else if (rect.id === 'settings') {
+            this.selectedIndex = 3;
           }
         }
         return true;
@@ -260,14 +273,19 @@ export class TitleMenuController {
           this.selectedIndex = 0;
           return { action: 'start', sound: 'confirm' };
         }
-        if (rect.id === 'leaderboard') {
+        if (rect.id === 'coop') {
           this.selectedIndex = 1;
+          this.hoveredButtonId = null;
+          return { action: 'open_coop', sound: 'confirm' };
+        }
+        if (rect.id === 'leaderboard') {
+          this.selectedIndex = 2;
           this.view = 'leaderboard';
           this.hoveredButtonId = null;
           return { action: 'open_leaderboard', sound: 'switch' };
         }
         if (rect.id === 'settings') {
-          this.selectedIndex = 2;
+          this.selectedIndex = 3;
           this.view = 'settings';
           this.hoveredButtonId = null;
           return { action: 'open_settings', sound: 'switch' };
@@ -285,13 +303,13 @@ export class TitleMenuController {
         }
         if (rect.id === 'back') {
           this.view = 'main';
-          this.selectedIndex = 1;
+          this.selectedIndex = 2;
           this.hoveredButtonId = null;
           return { action: 'back', sound: 'switch' };
         }
       } else if (rect.id === 'back') {
         this.view = 'main';
-        this.selectedIndex = 2;
+        this.selectedIndex = 3;
         this.hoveredButtonId = null;
         return { action: 'back', sound: 'switch' };
       }
@@ -320,6 +338,10 @@ export class TitleMenuController {
             return { action: 'start', sound: 'confirm' };
           }
           if (this.selectedIndex === 1) {
+            this.hoveredButtonId = null;
+            return { action: 'open_coop', sound: 'confirm' };
+          }
+          if (this.selectedIndex === 2) {
             this.view = 'leaderboard';
             this.hoveredButtonId = null;
             return { action: 'open_leaderboard', sound: 'switch' };
@@ -338,7 +360,7 @@ export class TitleMenuController {
       case 'Backspace':
       case 'Enter':
       case 'Space': {
-        const restoreIdx = this.view === 'leaderboard' ? 1 : 2;
+        const restoreIdx = this.view === 'leaderboard' ? 2 : 3;
         this.view = 'main';
         this.selectedIndex = restoreIdx;
         this.hoveredButtonId = null;
@@ -480,7 +502,7 @@ export class TitleMenuController {
       ctx.fillText(
         'Acción Cenital · Sobrevive a las oleadas del Gloom',
         centerX,
-        ruleY + 20,
+        ruleY + (fontSize <= 44 ? 14 : 20),
       );
     }
 
@@ -496,11 +518,12 @@ export class TitleMenuController {
     userStatus: TitleUserStatus,
   ): void {
     const startRect = rects[0];
-    const leaderboardRect = rects[1];
-    const settingsRect = rects[2];
-    const authRect = rects[3];
-    const logoSize = viewH < 420 ? 48 : Math.min(72, Math.max(54, Math.round(viewH * 0.135)));
-    const logoY = Math.max(50, startRect.y - (viewH < 420 ? 58 : 102));
+    const coopRect = rects[1];
+    const leaderboardRect = rects[2];
+    const settingsRect = rects[3];
+    const authRect = rects[4];
+    const logoSize = viewH < 400 ? 40 : viewH < 440 ? 48 : Math.min(70, Math.max(52, Math.round(viewH * 0.13)));
+    const logoY = Math.max(36, startRect.y - (viewH < 400 ? 54 : 98));
 
     this.renderLogo(ctx, viewW, logoY, logoSize, worldTime, true);
 
@@ -508,10 +531,12 @@ export class TitleMenuController {
     this.renderUserBadge(ctx, authRect, userStatus);
 
     const isStartFocused = this.selectedIndex === 0 || this.hoveredButtonId === 'start';
-    const isBoardFocused = this.selectedIndex === 1 || this.hoveredButtonId === 'leaderboard';
-    const isSettingsFocused = this.selectedIndex === 2 || this.hoveredButtonId === 'settings';
+    const isCoopFocused = this.selectedIndex === 1 || this.hoveredButtonId === 'coop';
+    const isBoardFocused = this.selectedIndex === 2 || this.hoveredButtonId === 'leaderboard';
+    const isSettingsFocused = this.selectedIndex === 3 || this.hoveredButtonId === 'settings';
 
     this.renderPrimaryButton(ctx, startRect, 'Comenzar partida', isStartFocused, worldTime);
+    this.renderCoopButton(ctx, coopRect, 'Cooperativo (1–4)', isCoopFocused, worldTime);
     this.renderSecondaryButton(ctx, leaderboardRect, 'Tabla de puntajes', isBoardFocused);
     this.renderSecondaryButton(ctx, settingsRect, 'Configuraciones', isSettingsFocused);
 
@@ -898,6 +923,55 @@ export class TitleMenuController {
     ctx.font = `800 17.5px ${FONT_FAMILY}`;
     ctx.fillStyle = '#0b1120';
     ctx.fillText(label, rect.x + rect.w / 2 + 8, midY);
+
+    ctx.restore();
+  }
+
+  private renderCoopButton(
+    ctx: CanvasRenderingContext2D,
+    rect: TitleHitRect,
+    label: string,
+    focused: boolean,
+    worldTime: number,
+  ): void {
+    ctx.save();
+
+    if (focused) {
+      const pulse = 0.8 + 0.2 * Math.sin(worldTime * 4.2);
+      ctx.shadowColor = `rgba(34, 211, 238, ${(0.45 * pulse).toFixed(2)})`;
+      ctx.shadowBlur = 18;
+    } else {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.32)';
+      ctx.shadowBlur = 9;
+    }
+
+    const grad = ctx.createLinearGradient(rect.x, rect.y, rect.x + rect.w, rect.y + rect.h);
+    if (focused) {
+      grad.addColorStop(0, 'rgba(13, 148, 136, 0.94)');
+      grad.addColorStop(0.55, 'rgba(8, 145, 178, 0.94)');
+      grad.addColorStop(1, 'rgba(14, 116, 144, 0.94)');
+    } else {
+      grad.addColorStop(0, 'rgba(15, 42, 52, 0.92)');
+      grad.addColorStop(1, 'rgba(12, 50, 58, 0.92)');
+    }
+
+    const stroke = focused ? 'rgba(103, 232, 249, 0.95)' : 'rgba(45, 212, 191, 0.55)';
+    fillRoundedRect(ctx, rect.x, rect.y, rect.w, rect.h, 12, grad, stroke, focused ? 2 : 1.3);
+
+    ctx.shadowBlur = 0;
+    ctx.shadowColor = 'transparent';
+
+    const midY = rect.y + rect.h / 2;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+
+    ctx.font = `700 15px ${FONT_FAMILY}`;
+    ctx.fillStyle = focused ? '#ccfbf1' : '#5eead4';
+    ctx.fillText('◈', rect.x + 34, midY + 0.5);
+
+    ctx.font = `800 ${rect.h < 40 ? 15 : 16.5}px ${FONT_FAMILY}`;
+    ctx.fillStyle = focused ? '#f0fdfa' : '#ccfbf1';
+    ctx.fillText(label, rect.x + rect.w / 2 + 6, midY);
 
     ctx.restore();
   }

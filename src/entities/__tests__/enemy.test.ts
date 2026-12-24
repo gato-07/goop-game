@@ -543,3 +543,52 @@ describe('Level Markers & Wave Integration', () => {
     expect(bossWave.spawns.some((s) => s.kind === 'boss' && s.count === 1)).toBe(true);
   });
 });
+
+describe('Co-op Multi-Target AI & Player Count', () => {
+  it('selects the nearest player target when passed a Rect[] array', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const level = makeOpenArena(1);
+    const enemy = new Enemy(100, 'crawler', 320, 260, 1);
+
+    const farRight: Rect = { x: 600, y: 248, w: 26, h: 28 };
+    const closeLeft: Rect = { x: 200, y: 248, w: 26, h: 28 };
+
+    enemy.update(0.05, [farRight, closeLeft], level);
+    expect(enemy.vx).toBeLessThan(0);
+    expect(enemy.facing).toBe(-1);
+
+    const closeRight: Rect = { x: 380, y: 248, w: 26, h: 28 };
+    const farLeft: Rect = { x: 80, y: 248, w: 26, h: 28 };
+
+    enemy.update(0.05, [farLeft, closeRight], level);
+    expect(enemy.vx).toBeGreaterThan(0);
+    expect(enemy.facing).toBe(1);
+  });
+
+  it('handles an empty target array [] safely without throwing or producing NaN', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const level = makeOpenArena(1);
+
+    for (const kind of ALL_KINDS) {
+      const enemy = new Enemy(200, kind, 320, 260, 1);
+      for (let i = 0; i < 15; i++) {
+        expect(() => enemy.update(0.05, [], level)).not.toThrow();
+        expect(Number.isFinite(enemy.x)).toBe(true);
+        expect(Number.isFinite(enemy.y)).toBe(true);
+        expect(Number.isFinite(enemy.vx)).toBe(true);
+        expect(Number.isFinite(enemy.vy)).toBe(true);
+      }
+    }
+  });
+
+  it('stores playerCount with default 1 and custom values cleanly', () => {
+    const soloEnemy = new Enemy(301, 'crawler', 300, 300);
+    expect(soloEnemy.playerCount).toBe(1);
+
+    const quadEnemy = new Enemy(302, 'bulwark', 300, 300, 2, 3, 4);
+    expect(quadEnemy.playerCount).toBe(4);
+
+    const clampedEnemy = new Enemy(303, 'spitter', 300, 300, 1, 1, 0);
+    expect(clampedEnemy.playerCount).toBe(1);
+  });
+});

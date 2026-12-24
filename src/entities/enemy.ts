@@ -73,6 +73,7 @@ export class Enemy {
   public readonly kind: EnemyKind;
   public readonly levelId: number;
   public readonly enemyLevel: number;
+  public readonly playerCount: number;
   public x: number;
   public y: number;
   public readonly w: number;
@@ -125,13 +126,15 @@ export class Enemy {
     y: number,
     levelId = 1,
     enemyLevel = 1,
+    playerCount = 1,
   ) {
     this.id = id;
     this.kind = kind;
     this.levelId = levelId;
     this.enemyLevel = Math.max(1, Math.floor(enemyLevel));
+    this.playerCount = Math.max(1, Math.floor(playerCount));
 
-    const scaled = computeEnemyScaledStats(kind, this.enemyLevel);
+    const scaled = computeEnemyScaledStats(kind, this.enemyLevel, this.playerCount);
     this.hp = scaled.maxHp;
     this.maxHp = scaled.maxHp;
     this.contactDamage = scaled.contactDamage;
@@ -359,7 +362,31 @@ export class Enemy {
     return this.dead;
   }
 
-  update(dt: number, playerRect: Rect, level: ParsedLevel): EnemyUpdateOutput {
+  private selectTargetRect(playerOrTargets: Rect | readonly Rect[]): Rect {
+    if (!Array.isArray(playerOrTargets)) {
+      return playerOrTargets as Rect;
+    }
+    if (playerOrTargets.length === 0) {
+      return { x: this.centerX, y: this.centerY, w: 0, h: 0 };
+    }
+    let closest = playerOrTargets[0];
+    let bestDistSq = Infinity;
+    for (let i = 0; i < playerOrTargets.length; i++) {
+      const candidate = playerOrTargets[i];
+      const cx = candidate.x + candidate.w * 0.5;
+      const cy = candidate.y + candidate.h * 0.5;
+      const ddx = cx - this.centerX;
+      const ddy = cy - this.centerY;
+      const distSq = ddx * ddx + ddy * ddy;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        closest = candidate;
+      }
+    }
+    return closest;
+  }
+
+  update(dt: number, playerOrTargets: Rect | readonly Rect[], level: ParsedLevel): EnemyUpdateOutput {
     const projectiles: EnemyProjectileSpawn[] = [];
     let landedShockwave = false;
     if (this.dead) return { projectiles, landedShockwave };
@@ -376,6 +403,7 @@ export class Enemy {
       return { projectiles, landedShockwave };
     }
 
+    const playerRect = this.selectTargetRect(playerOrTargets);
     const playerCx = playerRect.x + playerRect.w * 0.5;
     const playerCy = playerRect.y + playerRect.h * 0.5;
     const dx = playerCx - this.centerX;

@@ -30,9 +30,17 @@ export const ENEMY_BASE_STATS: Record<EnemyKind, {
   boss: { hp: 1200, contactDamage: 48, projectileDamage: 38, scoreValue: 1500 },
 };
 
-export function getArenaEnemyLevelRange(arenaNumber: number): ArenaLevelRange {
+export function normalizePlayerCount(playerCount = 1): 1 | 2 | 3 | 4 {
+  if (!Number.isFinite(playerCount)) return 1;
+  const clamped = Math.max(1, Math.min(4, Math.floor(playerCount)));
+  return clamped as 1 | 2 | 3 | 4;
+}
+
+export function getArenaEnemyLevelRange(arenaNumber: number, playerCount = 1): ArenaLevelRange {
   const a = Math.max(1, Math.floor(arenaNumber));
-  const min = 1 + (a - 1) * 2;
+  const p = normalizePlayerCount(playerCount);
+  const levelBonus = p - 1;
+  const min = 1 + (a - 1) * 2 + levelBonus;
   return { min, max: min + 2 };
 }
 
@@ -40,8 +48,9 @@ export function rollEnemyLevelForArena(
   arenaNumber: number,
   kind: EnemyKind,
   rng: () => number = Math.random,
+  playerCount = 1,
 ): number {
-  const { min, max } = getArenaEnemyLevelRange(arenaNumber);
+  const { min, max } = getArenaEnemyLevelRange(arenaNumber, playerCount);
   if (kind === 'boss') return max + 1;
   const r = rng();
   if (kind === 'bulwark' || kind === 'charger' || kind === 'phantom') {
@@ -50,13 +59,21 @@ export function rollEnemyLevelForArena(
   return r < 0.45 ? min : r < 0.8 ? min + 1 : max;
 }
 
-export function computeEnemyScaledStats(kind: EnemyKind, enemyLevel: number): EnemyScaledStats {
+export function computeEnemyScaledStats(
+  kind: EnemyKind,
+  enemyLevel: number,
+  playerCount = 1,
+): EnemyScaledStats {
   const level = Math.max(1, Math.floor(enemyLevel));
   const delta = level - 1;
   const base = ENEMY_BASE_STATS[kind];
-  const hpMult = 1 + delta * 0.24 + delta * delta * 0.015;
-  const dmgMult = 1 + delta * 0.12;
-  const scoreMult = 1 + delta * 0.2;
+  const p = normalizePlayerCount(playerCount);
+  const coopHpMult = kind === 'boss' ? 1 + (p - 1) * 0.42 : 1 + (p - 1) * 0.3;
+  const coopDmgMult = 1 + (p - 1) * 0.04;
+  const coopScoreMult = 1 + (p - 1) * 0.15;
+  const hpMult = (1 + delta * 0.24 + delta * delta * 0.015) * coopHpMult;
+  const dmgMult = (1 + delta * 0.12) * coopDmgMult;
+  const scoreMult = (1 + delta * 0.2) * coopScoreMult;
   return {
     level,
     maxHp: Math.round(base.hp * hpMult),

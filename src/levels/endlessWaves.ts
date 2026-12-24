@@ -1,4 +1,5 @@
 import type { EnemyKind, WaveDefinition } from '../engine/types';
+import { normalizePlayerCount } from '../systems/scaling';
 
 type NonBossEnemyKind = Exclude<EnemyKind, 'boss'>;
 
@@ -264,9 +265,39 @@ export function getArenaCycle(arenaNumber: number): number {
   return Math.floor((normalizeArena(arenaNumber) - 1) / 3) + 1;
 }
 
+const COOP_MAX_WAVE_ENEMIES = 26;
+const COOP_MAX_BOSS_WAVE_ENEMIES = 28;
+
+function scaleWavesForCoop(waves: WaveDefinition[], playerCount: 2 | 3 | 4): WaveDefinition[] {
+  const mult = 1 + (playerCount - 1) * 0.25;
+  return waves.map((wave) => {
+    const isBossWave = wave.spawns.some((s) => s.kind === 'boss');
+    const maxTotal = isBossWave ? COOP_MAX_BOSS_WAVE_ENEMIES : COOP_MAX_WAVE_ENEMIES;
+    const scaledSpawns = wave.spawns.map((entry) => ({
+      kind: entry.kind,
+      count: entry.kind === 'boss' ? 1 : Math.max(1, Math.round(entry.count * mult)),
+    }));
+    return {
+      delay: wave.delay,
+      spawns: mergeAndCapSpawns(scaledSpawns, maxTotal),
+    };
+  });
+}
+
 export function generateEndlessWaves(
   arenaNumber: number,
   rng: () => number = Math.random,
+  playerCount = 1,
+): WaveDefinition[] {
+  const p = normalizePlayerCount(playerCount);
+  const soloWaves = generateSoloEndlessWaves(arenaNumber, rng);
+  if (p === 1) return soloWaves;
+  return scaleWavesForCoop(soloWaves, p);
+}
+
+function generateSoloEndlessWaves(
+  arenaNumber: number,
+  rng: () => number,
 ): WaveDefinition[] {
   const arena = normalizeArena(arenaNumber);
 

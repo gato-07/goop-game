@@ -1,6 +1,43 @@
-import type { ElementType, Facing } from '../engine/types';
+import type { CoopPlayerPalette, ElementType, Facing } from '../engine/types';
 
 export type WeaponKind = 'blade' | 'whip';
+
+export const COOP_PLAYER_PALETTES: readonly CoopPlayerPalette[] = [
+  {
+    slotIndex: 0,
+    label: 'P1',
+    nameColor: '#4ade80',
+    ringColor: '#4ade80',
+    badgeBg: 'rgba(6, 28, 18, 0.84)',
+  },
+  {
+    slotIndex: 1,
+    label: 'P2',
+    nameColor: '#38bdf8',
+    ringColor: '#38bdf8',
+    badgeBg: 'rgba(7, 25, 38, 0.84)',
+  },
+  {
+    slotIndex: 2,
+    label: 'P3',
+    nameColor: '#f472b6',
+    ringColor: '#f472b6',
+    badgeBg: 'rgba(40, 10, 28, 0.84)',
+  },
+  {
+    slotIndex: 3,
+    label: 'P4',
+    nameColor: '#facc15',
+    ringColor: '#facc15',
+    badgeBg: 'rgba(38, 28, 6, 0.84)',
+  },
+] as const;
+
+export function getCoopPlayerPalette(slotIndex: number): CoopPlayerPalette {
+  const safe = Number.isFinite(slotIndex) ? Math.floor(slotIndex) : 0;
+  const idx = ((safe % COOP_PLAYER_PALETTES.length) + COOP_PLAYER_PALETTES.length) % COOP_PLAYER_PALETTES.length;
+  return COOP_PLAYER_PALETTES[idx];
+}
 
 export interface PlayerRenderState {
   x: number;
@@ -22,6 +59,11 @@ export interface PlayerRenderState {
   comboStep: 0 | 1 | 2 | 3;
   aimAngle?: number;
   activeElement?: ElementType;
+  displayName?: string;
+  nameColor?: string;
+  slotIndex?: number;
+  downed?: boolean;
+  reviveProgress?: number;
 }
 
 const ELEMENT_COLORS: Record<Exclude<ElementType, 'none'>, { core: string; bright: string; aura: string; edge: string }> = {
@@ -916,14 +958,163 @@ function drawWeapon(ctx: CanvasRenderingContext2D, p: PlayerRenderState, runBob:
   ctx.restore();
 }
 
+function drawPillPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+): void {
+  const r = Math.max(0, Math.min(radius, w * 0.5, h * 0.5));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawCoopGroundRing(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  bottomY: number,
+  ringColor: string,
+): void {
+  ctx.save();
+  ctx.fillStyle = ringColor;
+  ctx.globalAlpha = 0.18;
+  ctx.beginPath();
+  ctx.ellipse(cx, bottomY - 3, 18.5, 10.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = ringColor;
+  ctx.globalAlpha = 0.72;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.ellipse(cx, bottomY - 3, 18.5, 10.5, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawDownedOverlay(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  centerY: number,
+  bottomY: number,
+  animTime: number,
+  reviveProgress: number,
+): void {
+  const clampedProgress = Math.max(0, Math.min(1, reviveProgress));
+  const isReviving = clampedProgress > 0;
+  const ringColor = isReviving ? '#4ade80' : '#fb7185';
+  const pulse = 0.5 + 0.5 * Math.sin(animTime * 6);
+  const auraRadius = 25 + pulse * 2.2;
+
+  ctx.save();
+
+  // Pulsing downed aura fill
+  ctx.fillStyle = ringColor;
+  ctx.globalAlpha = 0.1 + pulse * 0.08;
+  ctx.beginPath();
+  ctx.arc(cx, centerY, auraRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pulsing outer ring
+  ctx.strokeStyle = ringColor;
+  ctx.globalAlpha = 0.55 + pulse * 0.3;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, centerY, auraRadius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Circular revive progress arc
+  if (isReviving) {
+    ctx.strokeStyle = '#4ade80';
+    ctx.globalAlpha = 0.96;
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, centerY, 26, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * clampedProgress);
+    ctx.stroke();
+  }
+
+  // Crisp micro-label below the player
+  if (typeof ctx.fillText === 'function') {
+    const label = isReviving ? 'REVIVIR' : 'ABATIDO';
+    ctx.font = '700 9.5px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const textW = typeof ctx.measureText === 'function' ? ctx.measureText(label).width : label.length * 5.8;
+    const pillW = textW + 10;
+    const pillH = 14;
+    const pillX = cx - pillW * 0.5;
+    const pillY = bottomY + 7;
+
+    ctx.globalAlpha = 1;
+    drawPillPath(ctx, pillX, pillY, pillW, pillH, 7);
+    ctx.fillStyle = 'rgba(9, 13, 24, 0.86)';
+    ctx.fill();
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = ringColor;
+    ctx.fillText(label, cx, pillY + pillH * 0.5 + 0.5);
+  }
+
+  ctx.restore();
+}
+
+function drawPlayerNameTag(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  topY: number,
+  displayName: string,
+  nameColor: string,
+): void {
+  if (typeof ctx.fillText !== 'function') return;
+  const trimmed = displayName.trim();
+  if (trimmed.length === 0) return;
+
+  ctx.save();
+  ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const textW =
+    typeof ctx.measureText === 'function' ? ctx.measureText(trimmed).width : trimmed.length * 6.5;
+  const padX = 7;
+  const pillW = textW + padX * 2;
+  const pillH = 16;
+  const pillX = cx - pillW * 0.5;
+  const pillY = topY - pillH - 10;
+
+  drawPillPath(ctx, pillX, pillY, pillW, pillH, 8);
+  ctx.fillStyle = 'rgba(9, 13, 24, 0.82)';
+  ctx.fill();
+  ctx.strokeStyle = nameColor;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = nameColor;
+  ctx.fillText(trimmed, cx, pillY + pillH * 0.5 + 0.5);
+  ctx.restore();
+}
+
 export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRenderState): void {
-  // Preserve invulnerability blink cadence
-  if (p.invulnTimer > 0 && Math.floor(p.invulnTimer * 18) % 2 === 0) {
+  // Preserve invulnerability blink cadence when alive
+  if (!p.downed && p.invulnTimer > 0 && Math.floor(p.invulnTimer * 18) % 2 === 0) {
     return;
   }
 
   const cx = p.x + p.w * 0.5;
   const bottomY = p.y + p.h;
+  const centerY = p.y + p.h * 0.5;
   const speed = Math.hypot(p.vx, p.vy);
   const speedRatio = Math.min(1, speed / 240);
   const runBob =
@@ -931,10 +1122,21 @@ export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRende
   const dashing = p.dashTimer > 0;
   const lean = dashing ? 0.13 : Math.max(-0.05, Math.min(0.07, (p.vx * p.facing) / 3400));
 
+  const palette = p.slotIndex !== undefined ? getCoopPlayerPalette(p.slotIndex) : null;
+  const ringColor = p.nameColor ?? palette?.ringColor;
+  const resolvedNameColor = p.nameColor ?? palette?.nameColor ?? '#f8fafc';
+
+  if (ringColor) {
+    drawCoopGroundRing(ctx, cx, bottomY, ringColor);
+  }
+
   drawAimIndicator(ctx, p, cx, bottomY);
   drawContactShadow(ctx, p, cx, bottomY);
 
   ctx.save();
+  if (p.downed) {
+    ctx.globalAlpha = 0.42;
+  }
   ctx.translate(cx, bottomY);
   ctx.scale(p.facing * p.scaleX, p.scaleY);
   ctx.transform(1, 0, -lean, 1, 0, 0);
@@ -950,4 +1152,12 @@ export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRende
   drawWeapon(ctx, p, runBob);
 
   ctx.restore();
+
+  if (p.downed) {
+    drawDownedOverlay(ctx, cx, centerY, bottomY, p.animTime, p.reviveProgress ?? 0);
+  }
+
+  if (p.displayName && p.displayName.trim().length > 0) {
+    drawPlayerNameTag(ctx, cx, p.y, p.displayName, resolvedNameColor);
+  }
 }

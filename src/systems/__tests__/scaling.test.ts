@@ -4,8 +4,17 @@ import {
   ENEMY_BASE_STATS,
   computeEnemyScaledStats,
   getArenaEnemyLevelRange,
+  normalizePlayerCount,
   rollEnemyLevelForArena,
 } from '../scaling';
+import {
+  ARENA_AUTO_REVIVE_HP_RATIO,
+  REVIVE_DURATION_SEC,
+  REVIVE_HP_RATIO,
+  REVIVE_RADIUS_PX,
+  getCoopOrbShareValue,
+  getOrbPickupValue,
+} from '../economy';
 
 const ALL_KINDS: EnemyKind[] = [
   'crawler',
@@ -103,5 +112,115 @@ describe('Enemy Level & Scaling System', () => {
       projectileDamage: Math.round(34 * (1 + 9 * 0.12)),
       scoreValue: Math.round(200 * (1 + 9 * 0.2)),
     });
+  });
+
+  it('normalizes playerCount to 1..4 with safe fallbacks', () => {
+    expect(normalizePlayerCount()).toBe(1);
+    expect(normalizePlayerCount(1)).toBe(1);
+    expect(normalizePlayerCount(2)).toBe(2);
+    expect(normalizePlayerCount(3)).toBe(3);
+    expect(normalizePlayerCount(4)).toBe(4);
+    expect(normalizePlayerCount(2.9)).toBe(2);
+    expect(normalizePlayerCount(0)).toBe(1);
+    expect(normalizePlayerCount(-5)).toBe(1);
+    expect(normalizePlayerCount(5)).toBe(4);
+    expect(normalizePlayerCount(99)).toBe(4);
+    expect(normalizePlayerCount(Number.NaN)).toBe(1);
+    expect(normalizePlayerCount(Number.POSITIVE_INFINITY)).toBe(1);
+  });
+
+  it('preserves 100% solo parity when playerCount is 1 vs omitted', () => {
+    for (const arena of [1, 2, 3, 6, 10]) {
+      expect(getArenaEnemyLevelRange(arena, 1)).toEqual(getArenaEnemyLevelRange(arena));
+      for (const kind of ALL_KINDS) {
+        expect(rollEnemyLevelForArena(arena, kind, () => 0.2, 1)).toBe(
+          rollEnemyLevelForArena(arena, kind, () => 0.2),
+        );
+        expect(rollEnemyLevelForArena(arena, kind, () => 0.85, 1)).toBe(
+          rollEnemyLevelForArena(arena, kind, () => 0.85),
+        );
+      }
+    }
+    for (const kind of ALL_KINDS) {
+      for (const lv of [1, 4, 9, 15]) {
+        expect(computeEnemyScaledStats(kind, lv, 1)).toEqual(computeEnemyScaledStats(kind, lv));
+      }
+    }
+  });
+
+  it('scales enemy level ranges and rolled levels monotonically for 1..4 players', () => {
+    for (const arena of [1, 3, 7]) {
+      const soloRange = getArenaEnemyLevelRange(arena, 1);
+      for (const p of [1, 2, 3, 4] as const) {
+        expect(getArenaEnemyLevelRange(arena, p)).toEqual({
+          min: soloRange.min + (p - 1),
+          max: soloRange.max + (p - 1),
+        });
+      }
+
+      for (const kind of ALL_KINDS) {
+        const rolled = ([1, 2, 3, 4] as const).map((p) =>
+          rollEnemyLevelForArena(arena, kind, () => 0.5, p),
+        );
+        for (let i = 1; i < rolled.length; i++) {
+          expect(rolled[i]).toBe(rolled[i - 1] + 1);
+        }
+      }
+    }
+  });
+
+  it('scales enemy HP, damage, and score monotonically across 1..4 players with stronger boss HP scaling', () => {
+    for (const kind of ALL_KINDS) {
+      const base = ENEMY_BASE_STATS[kind];
+      for (const lv of [1, 5, 10]) {
+        const samples = ([1, 2, 3, 4] as const).map((p) => computeEnemyScaledStats(kind, lv, p));
+        for (let i = 1; i < samples.length; i++) {
+          expect(samples[i].maxHp).toBeGreaterThan(samples[i - 1].maxHp);
+          expect(samples[i].contactDamage).toBeGreaterThan(samples[i - 1].contactDamage);
+          expect(samples[i].scoreValue).toBeGreaterThan(samples[i - 1].scoreValue);
+          if (base.projectileDamage > 0) {
+            expect(samples[i].projectileDamage).toBeGreaterThan(samples[i - 1].projectileDamage);
+          } else {
+            expect(samples[i].projectileDamage).toBe(0);
+          }
+        }
+      }
+    }
+
+    // Spot-check exact co-op multipliers at Lv.1
+    expect(computeEnemyScaledStats('crawler', 1, 4)).toEqual({
+      level: 1,
+      maxHp: Math.round(130 * 1.9),
+      contactDamage: Math.round(28 * 1.12),
+      projectileDamage: 0,
+      scoreValue: Math.round(100 * 1.45),
+    });
+    expect(computeEnemyScaledStats('boss', 1, 4)).toEqual({
+      level: 1,
+      maxHp: Math.round(1200 * 2.26),
+      contactDamage: Math.round(48 * 1.12),
+      projectileDamage: Math.round(38 * 1.12),
+      scoreValue: Math.round(1500 * 1.45),
+    });
+  });
+
+  it('provides co-op revive constants and balanced shared orb values with 1p parity', () => {
+    expect(REVIVE_DURATION_SEC).toBe(2.5);
+    expect(REVIVE_RADIUS_PX).toBe(54);
+    expect(REVIVE_HP_RATIO).toBe(0.4);
+    expect(ARENA_AUTO_REVIVE_HP_RATIO).toBe(0.5);
+
+    for (const arena of [1, 4, 10, 20]) {
+      const solo = getOrbPickupValue(arena);
+      expect(getCoopOrbShareValue(arena)).toBe(solo);
+      expect(getCoopOrbShareValue(arena, 1)).toBe(solo);
+      const p2 = getCoopOrbShareValue(arena, 2);
+      const p3 = getCoopOrbShareValue(arena, 3);
+      const p4 = getCoopOrbShareValue(arena, 4);
+      expect(p2).toBeLessThanOrEqual(solo);
+      expect(p3).toBeLessThanOrEqual(p2);
+      expect(p4).toBeLessThanOrEqual(p3);
+      expect(p4).toBeGreaterThanOrEqual(2);
+    }
   });
 });

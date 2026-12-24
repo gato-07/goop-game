@@ -80,6 +80,14 @@ export interface WhipFlurryStrikeEvent {
 
 export type SpecialEvent = BladeFanSpecialEvent | WhipFlurryStrikeEvent;
 
+export interface PlayerRenderOptions {
+  displayName?: string;
+  nameColor?: string;
+  slotIndex?: number;
+  downed?: boolean;
+  reviveProgress?: number;
+}
+
 export interface PlayerUpdateOutput {
   attack: AttackEvent | null;
   special: SpecialEvent | null;
@@ -612,7 +620,11 @@ export class Player {
     return out;
   }
 
-  render(ctx: CanvasRenderingContext2D, activeElement: ElementType = 'none'): void {
+  render(
+    ctx: CanvasRenderingContext2D,
+    activeElement: ElementType = 'none',
+    options?: PlayerRenderOptions,
+  ): void {
     renderPlayerSprite(ctx, {
       x: this.x,
       y: this.y,
@@ -633,6 +645,11 @@ export class Player {
       comboStep: this.comboStep,
       aimAngle: this.aimAngle,
       activeElement,
+      displayName: options?.displayName,
+      nameColor: options?.nameColor,
+      slotIndex: options?.slotIndex,
+      downed: options?.downed,
+      reviveProgress: options?.reviveProgress,
     });
   }
 }

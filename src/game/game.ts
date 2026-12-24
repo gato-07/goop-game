@@ -16,6 +16,7 @@ import {
   resolveSoftSeparation,
 } from '../engine/physics';
 import type {
+  CoopRole,
   ElementType,
   GameMode,
   MeleeWeapon,
@@ -25,7 +26,12 @@ import type {
 } from '../engine/types';
 import { Enemy } from '../entities/enemy';
 import { Pickup } from '../entities/pickup';
-import { Player, type AttackEvent, type SpecialEvent } from '../entities/player';
+import {
+  Player,
+  type AttackEvent,
+  type PlayerUpdateOutput,
+  type SpecialEvent,
+} from '../entities/player';
 import { generateEndlessWaves } from '../levels/endlessWaves';
 import {
   createSeededRng,
@@ -51,14 +57,19 @@ import {
   writeCachedProfile,
 } from '../services/accountApi';
 import {
+  ARENA_AUTO_REVIVE_HP_RATIO,
   BETWEEN_ARENA_HEAL_RATIO,
   DETONATION_BASE_DAMAGE,
   ENERGY_PICKUP_AMOUNT,
   HEART_HEAL_AMOUNT,
   PARRY_BASE_DAMAGE,
+  REVIVE_DURATION_SEC,
+  REVIVE_HP_RATIO,
+  REVIVE_RADIUS_PX,
   VAPOR_BASE_DAMAGE,
   getArenaClearOrbBonus,
   getArenaClearScoreBonus,
+  getCoopOrbShareValue,
   getHazardDamage,
   getOrbPickupValue,
   rollEnemyOrbDropCount,
@@ -66,8 +77,40 @@ import {
 import { getArenaEnemyLevelRange, rollEnemyLevelForArena } from '../systems/scaling';
 import { getWeaponSpecialConfig } from '../systems/specials';
 import { ELEMENT_CATALOG, PlayerBuild, type ComputedStats } from '../systems/stats';
+import { SnapshotInterpolator } from '../net/interpolation';
+import { CoopPeerTransport } from '../net/peerTransport';
+import {
+  MAX_COOP_PLAYERS,
+  encodeActionMask,
+  type LobbyPlayerInfo,
+  type NetEnemySnapshot,
+  type NetEventPayload,
+  type NetMessage,
+  type NetPickupSnapshot,
+  type NetPlayerSnapshot,
+  type NetProjectileSnapshot,
+} from '../net/protocol';
+import { getCoopPlayerPalette } from '../render/playerSprite';
 import type { AuthModalController } from '../ui/authModal';
+import { readRoomCodeFromUrl, type CoopLobbyModalController } from '../ui/coopLobbyModal';
 import type { TouchAction, TouchControlsController } from '../ui/touchControls';
+import {
+  applyBuildSnapshot,
+  applyPlayerSnapshotToEntity,
+  applyRemoteInputFrame,
+  applyShopCommandOnBuild,
+  createRemoteInput,
+  detectShopCommand,
+  getCoopSpawnPositions,
+  renderOffscreenAllyArrows,
+  renderSquadHud,
+  sanitizeDisplayName,
+  serializeBuild,
+  toLobbyPlayerInfo,
+  type AllyPointerTarget,
+  type CoopPlayerSlot,
+  type SquadHudEntry,
+} from './coopHelpers';
 
 interface HitEnemyOptions {
   baseDamage: number;
@@ -96,6 +139,31 @@ export class Game {
   private readonly endScreen = new EndScreenController();
   private readonly authModal: AuthModalController | null;
   private readonly touchControls: TouchControlsController | null;
+  private readonly coopModal: CoopLobbyModalController | null;
+  private readonly coopTransport = new CoopPeerTransport();
+  private readonly interpolator = new SnapshotInterpolator();
+
+  private coopRole: CoopRole = 'solo';
+  private coopRoomCode: string | null = null;
+  private coopLocalPlayerId = 'local';
+  private coopSlots: CoopPlayerSlot[] = [];
+  private coopLobbyPlayers: LobbyPlayerInfo[] = [];
+  private coopStarted = false;
+  private coopLocalPaused = false;
+  private coopPortalCountdown = 0;
+  private coopShopTimer = 0;
+  private coopSnapshotAccum = 0;
+  private coopSnapshotTick = 0;
+  private coopInputAccum = 0;
+  private coopInputSeq = 0;
+  private clientLocalReady = false;
+  private clientShopReadyIds: string[] = [];
+  private clientPortalCountdown = 0;
+  private clientShopTimerSec = 0;
+  private clientWaveTotal = 1;
+  private clientEnemyCache = new Map<number, Enemy>();
+  private clientPlayerCache = new Map<string, Player>();
+  private pendingUrlRoomCode: string | null = null;
 
   private readonly onFirstCanvasTouch = (): void => {
     this.sound.unlock();
@@ -153,7 +221,7 @@ export class Game {
   private pauseKeyQueue: string[] = [];
 
   private readonly onUpgradeKeyDown = (e: KeyboardEvent): void => {
-    if (this.authModal?.isOpen()) return;
+    if (this.authModal?.isOpen() || this.coopModal?.isOpen()) return;
     const active = typeof document !== 'undefined' ? document.activeElement : null;
     if (
       active instanceof HTMLElement &&
@@ -164,7 +232,8 @@ export class Game {
     ) {
       return;
     }
-    if (this.mode !== 'upgrade' && this.mode !== 'title' && this.mode !== 'paused') return;
+    const pauseActive = this.mode === 'paused' || this.coopLocalPaused;
+    if (this.mode !== 'upgrade' && this.mode !== 'title' && !pauseActive) return;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
       e.preventDefault();
     }
@@ -180,7 +249,7 @@ export class Game {
       this.titleKeyQueue.push(e.code);
       return;
     }
-    if (this.mode === 'paused') {
+    if (pauseActive) {
       if (
         e.repeat &&
         [
@@ -211,10 +280,13 @@ export class Game {
     canvas: HTMLCanvasElement,
     authModal?: AuthModalController,
     touchControls?: TouchControlsController,
+    coopModal?: CoopLobbyModalController,
   ) {
     this.canvas = canvas;
     this.authModal = authModal ?? null;
     this.touchControls = touchControls ?? null;
+    this.coopModal = coopModal ?? null;
+    this.pendingUrlRoomCode = readRoomCodeFromUrl();
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       throw new Error('Could not initialize 2D canvas context');
@@ -244,8 +316,28 @@ export class Game {
           this.titleKeyQueue = [];
           this.input.consumeClick();
           this.input.consumeQueued();
+          this.maybeOpenPendingRoomFromUrl();
         },
         onGuestContinue: () => {
+          this.titleKeyQueue = [];
+          this.input.consumeClick();
+          this.input.consumeQueued();
+          this.maybeOpenPendingRoomFromUrl();
+        },
+      });
+    }
+
+    if (this.coopModal) {
+      this.coopModal.setCallbacks({
+        onCreateRoom: (nickname) => this.handleCoopCreateRoom(nickname),
+        onJoinRoom: (roomCode, nickname) => this.handleCoopJoinRoom(roomCode, nickname),
+        onToggleReady: () => this.handleCoopToggleReady(),
+        onStartMatch: () => this.handleCoopStartMatch(),
+        onLeaveRoom: () => this.leaveCoopRoom(true),
+        onClose: () => {
+          if (this.coopRole !== 'solo' && !this.coopStarted) {
+            this.leaveCoopRoom(false);
+          }
           this.titleKeyQueue = [];
           this.input.consumeClick();
           this.input.consumeQueued();
@@ -288,8 +380,590 @@ export class Game {
     window.removeEventListener('keydown', this.onUpgradeKeyDown);
     this.canvas.removeEventListener('touchstart', this.onFirstCanvasTouch);
     this.touchControls?.detach();
+    this.leaveCoopRoom(false);
     this.canvas.style.cursor = 'default';
     this.input.detach();
+  }
+
+  private getDefaultCoopName(): string {
+    return this.userStatus.username?.trim() || 'Jugador';
+  }
+
+  private maybeOpenPendingRoomFromUrl(): void {
+    if (!this.pendingUrlRoomCode || !this.coopModal || this.mode !== 'title') return;
+    if (this.authModal?.isOpen()) return;
+    const code = this.pendingUrlRoomCode;
+    this.pendingUrlRoomCode = null;
+    this.coopModal.open(this.getDefaultCoopName(), code);
+  }
+
+  private getActivePlayerCount(): number {
+    if (this.coopRole === 'host') {
+      const connected = this.coopSlots.filter((s) => s.connected).length;
+      return Math.max(1, Math.min(MAX_COOP_PLAYERS, connected));
+    }
+    if (this.coopRole === 'client') {
+      const connected = this.coopLobbyPlayers.filter((p) => p.connected).length;
+      return Math.max(1, Math.min(MAX_COOP_PLAYERS, connected));
+    }
+    return 1;
+  }
+
+  private getLocalDisplayName(): string | undefined {
+    if (this.coopRole !== 'solo') {
+      const localSlot = this.coopSlots.find((s) => s.id === this.coopLocalPlayerId);
+      if (localSlot) return localSlot.name;
+      const lobbyInfo = this.coopLobbyPlayers.find((p) => p.id === this.coopLocalPlayerId);
+      if (lobbyInfo) return lobbyInfo.name;
+    }
+    return this.userStatus.username?.trim() || undefined;
+  }
+
+  private getLocalSlotIndex(): 0 | 1 | 2 | 3 {
+    if (this.coopRole !== 'solo') {
+      const localSlot = this.coopSlots.find((s) => s.id === this.coopLocalPlayerId);
+      if (localSlot) return localSlot.slotIndex;
+      const lobbyInfo = this.coopLobbyPlayers.find((p) => p.id === this.coopLocalPlayerId);
+      if (lobbyInfo) return lobbyInfo.slotIndex;
+    }
+    return 0;
+  }
+
+  private broadcastNetEvent(event: NetEventPayload): void {
+    if (this.coopRole === 'host') {
+      this.coopTransport.broadcast({ type: 'net_event', event });
+    }
+  }
+
+  private leaveCoopRoom(returnToTitle: boolean): void {
+    if (this.coopRole === 'host') {
+      this.coopTransport.broadcast({
+        type: 'player_left',
+        playerId: this.coopLocalPlayerId,
+        reason: 'El anfitrión cerró la sala.',
+      });
+    }
+    this.coopTransport.destroy();
+    this.interpolator.reset();
+    this.coopRole = 'solo';
+    this.coopRoomCode = null;
+    this.coopLocalPlayerId = 'local';
+    this.coopSlots = [];
+    this.coopLobbyPlayers = [];
+    this.coopStarted = false;
+    this.coopLocalPaused = false;
+    this.coopPortalCountdown = 0;
+    this.coopShopTimer = 0;
+    this.coopSnapshotAccum = 0;
+    this.coopInputAccum = 0;
+    this.clientLocalReady = false;
+    this.clientShopReadyIds = [];
+    this.clientPortalCountdown = 0;
+    this.clientShopTimerSec = 0;
+    this.clientEnemyCache.clear();
+    this.clientPlayerCache.clear();
+    if (this.coopModal?.isOpen()) {
+      this.coopModal.showEntry();
+    }
+    if (returnToTitle) {
+      this.coopModal?.close();
+      this.pauseMenu.reset();
+      this.pauseKeyQueue = [];
+      this.titleMenu.reset();
+      this.titleKeyQueue = [];
+      this.canvas.style.cursor = 'default';
+      this.loadArena(1, true);
+      this.mode = 'title';
+    }
+  }
+
+  private syncCoopLobbyModal(): void {
+    if (!this.coopModal || !this.coopRoomCode) return;
+    const players =
+      this.coopRole === 'host'
+        ? this.coopSlots.map(toLobbyPlayerInfo)
+        : this.coopLobbyPlayers;
+    const connected = players.filter((p) => p.connected);
+    const allGuestsReady = connected.every((p) => p.isHost || p.ready);
+    this.coopModal.showRoom({
+      roomCode: this.coopRoomCode,
+      isHost: this.coopRole === 'host',
+      localPlayerId: this.coopLocalPlayerId,
+      players,
+      canStart: this.coopRole === 'host' && connected.length >= 1 && allGuestsReady,
+    });
+  }
+
+  private broadcastLobbyState(): void {
+    if (this.coopRole !== 'host' || !this.coopRoomCode) return;
+    const players = this.coopSlots.map(toLobbyPlayerInfo);
+    this.coopLobbyPlayers = players;
+    this.coopTransport.broadcast({
+      type: 'lobby_state',
+      roomCode: this.coopRoomCode,
+      hostId: this.coopLocalPlayerId,
+      started: this.coopStarted,
+      players,
+    });
+    this.syncCoopLobbyModal();
+  }
+
+  private handleCoopCreateRoom(nickname: string): void {
+    this.leaveCoopRoom(false);
+    this.coopRole = 'host';
+    this.coopModal?.setError('');
+    this.coopModal?.setLoading(true, 'Creando sala P2P...');
+
+    this.coopTransport.hostRoom({
+      onHostReady: (roomCode, peerId) => {
+        this.coopRoomCode = roomCode;
+        this.coopLocalPlayerId = peerId;
+        const hostPalette = getCoopPlayerPalette(0);
+        const hostSlot: CoopPlayerSlot = {
+          id: peerId,
+          slotIndex: 0,
+          name: sanitizeDisplayName(nickname, 0),
+          nameColor: hostPalette.nameColor,
+          isHost: true,
+          connected: true,
+          ready: true,
+          player: this.player,
+          build: this.build,
+          input: this.input,
+          lifeState: 'alive',
+          reviveProgress: 0,
+          lastInputSeq: 0,
+        };
+        this.coopSlots = [hostSlot];
+        this.coopLobbyPlayers = [toLobbyPlayerInfo(hostSlot)];
+        this.coopModal?.setLoading(false, 'Sala creada. Comparte el ID con hasta 3 amigos.');
+        this.syncCoopLobbyModal();
+      },
+      onGuestDisconnected: (peerId) => this.handleHostGuestDisconnected(peerId),
+      onMessage: (fromPeerId, msg) => this.handleHostMessage(fromPeerId, msg),
+      onError: (message) => {
+        this.coopModal?.setLoading(false);
+        this.coopModal?.setError(message);
+        if (!this.coopStarted) {
+          this.leaveCoopRoom(false);
+        }
+      },
+    });
+  }
+
+  private handleCoopJoinRoom(roomCode: string, nickname: string): void {
+    this.leaveCoopRoom(false);
+    this.coopRole = 'client';
+    const cleanName = sanitizeDisplayName(nickname, 1);
+    this.coopModal?.setError('');
+    this.coopModal?.setLoading(true, `Conectando a sala ${roomCode}...`);
+
+    this.coopTransport.joinRoom(roomCode, {
+      onConnectedToHost: (_hostPeerId, myPeerId) => {
+        this.coopLocalPlayerId = myPeerId;
+        this.coopTransport.sendToHost({
+          type: 'join_request',
+          name: cleanName,
+        });
+      },
+      onMessage: (_fromPeerId, msg) => this.handleClientMessage(msg),
+      onDisconnectedFromHost: (reason) => {
+        const wasPlaying = this.coopStarted;
+        this.leaveCoopRoom(wasPlaying);
+        if (wasPlaying) {
+          this.coopModal?.open(this.getDefaultCoopName());
+        }
+        this.coopModal?.setLoading(false);
+        this.coopModal?.setError(reason);
+      },
+      onError: (message) => {
+        this.coopModal?.setLoading(false);
+        this.coopModal?.setError(message);
+        if (!this.coopStarted) {
+          this.leaveCoopRoom(false);
+        }
+      },
+    });
+  }
+
+  private handleCoopToggleReady(): void {
+    if (this.coopRole !== 'client') return;
+    const me = this.coopLobbyPlayers.find((p) => p.id === this.coopLocalPlayerId);
+    const nextReady = !(me?.ready ?? false);
+    this.coopTransport.sendToHost({ type: 'lobby_ready', ready: nextReady });
+  }
+
+  private handleCoopStartMatch(): void {
+    if (this.coopRole !== 'host' || this.coopSlots.length === 0) return;
+    this.coopStarted = true;
+    this.coopLocalPaused = false;
+    this.coopPortalCountdown = 0;
+    this.coopShopTimer = 0;
+    this.loadArena(1, true);
+    const players = this.coopSlots.map(toLobbyPlayerInfo);
+    this.coopLobbyPlayers = players;
+    this.coopTransport.broadcast({
+      type: 'start_run',
+      runSeed: this.runSeed,
+      arenaNumber: 1,
+      players,
+    });
+    this.coopModal?.close();
+    this.titleMenu.reset();
+    this.titleKeyQueue = [];
+    this.canvas.style.cursor = 'default';
+    this.mode = 'playing';
+  }
+
+  private handleHostGuestDisconnected(peerId: string): void {
+    if (this.coopRole !== 'host') return;
+    const idx = this.coopSlots.findIndex((s) => s.id === peerId);
+    if (idx <= 0) return;
+    const slot = this.coopSlots[idx];
+    if (!this.coopStarted) {
+      this.coopSlots.splice(idx, 1);
+      // Re-index slots cleanly in lobby
+      this.coopSlots.forEach((s, i) => {
+        const slotIdx = Math.min(3, i) as 0 | 1 | 2 | 3;
+        s.slotIndex = slotIdx;
+        s.nameColor = getCoopPlayerPalette(slotIdx).nameColor;
+      });
+      this.broadcastLobbyState();
+      return;
+    }
+
+    slot.connected = false;
+    slot.ready = true;
+    slot.lifeState = 'downed';
+    slot.player.hp = 0;
+    this.coopTransport.broadcast({
+      type: 'player_left',
+      playerId: peerId,
+      reason: `${slot.name} salió de la partida`,
+    });
+    this.waveBannerText = `${slot.name} se desconectó`;
+    this.waveBannerTimer = 2.2;
+    this.broadcastNetEvent({ kind: 'banner', text: this.waveBannerText, duration: 2.2 });
+
+    if (this.mode === 'playing') {
+      const anyAlive = this.coopSlots.some((s) => s.connected && s.lifeState === 'alive');
+      if (!anyAlive) {
+        this.enterEndState('gameover');
+      }
+    } else if (this.mode === 'upgrade') {
+      this.checkCoopShopAdvance();
+    }
+  }
+
+  private handleHostMessage(fromPeerId: string, msg: NetMessage): void {
+    if (this.coopRole !== 'host') return;
+
+    if (msg.type === 'join_request') {
+      if (this.coopStarted) {
+        this.coopTransport.sendTo(fromPeerId, {
+          type: 'join_rejected',
+          reason: 'in_progress',
+          message: 'La partida ya está en curso.',
+        });
+        this.coopTransport.disconnectPeer(fromPeerId);
+        return;
+      }
+      if (this.coopSlots.length >= MAX_COOP_PLAYERS) {
+        this.coopTransport.sendTo(fromPeerId, {
+          type: 'join_rejected',
+          reason: 'room_full',
+          message: 'La sala está llena (4/4).',
+        });
+        this.coopTransport.disconnectPeer(fromPeerId);
+        return;
+      }
+      const existing = this.coopSlots.find((s) => s.id === fromPeerId);
+      if (existing) return;
+
+      const slotIndex = Math.min(3, this.coopSlots.length) as 0 | 1 | 2 | 3;
+      const palette = getCoopPlayerPalette(slotIndex);
+      const guestSlot: CoopPlayerSlot = {
+        id: fromPeerId,
+        slotIndex,
+        name: sanitizeDisplayName(msg.name, slotIndex),
+        nameColor: palette.nameColor,
+        isHost: false,
+        connected: true,
+        ready: false,
+        player: new Player(this.level.playerSpawn.x, this.level.playerSpawn.y),
+        build: new PlayerBuild(),
+        input: createRemoteInput(),
+        lifeState: 'alive',
+        reviveProgress: 0,
+        lastInputSeq: 0,
+      };
+      this.coopSlots.push(guestSlot);
+      const lobby = this.coopSlots.map(toLobbyPlayerInfo);
+      this.coopTransport.sendTo(fromPeerId, {
+        type: 'join_accepted',
+        playerId: fromPeerId,
+        slotIndex,
+        roomCode: this.coopRoomCode ?? '',
+        lobby,
+      });
+      this.broadcastLobbyState();
+      return;
+    }
+
+    const slot = this.coopSlots.find((s) => s.id === fromPeerId && s.connected);
+    if (!slot) return;
+
+    if (msg.type === 'lobby_ready' && !this.coopStarted) {
+      slot.ready = Boolean(msg.ready);
+      this.broadcastLobbyState();
+      return;
+    }
+
+    if (msg.type === 'input_frame' && this.coopStarted) {
+      if (msg.seq >= slot.lastInputSeq) {
+        slot.lastInputSeq = msg.seq;
+        applyRemoteInputFrame(slot.input, msg.moveX, msg.moveY, msg.aimAngle, msg.actions);
+      }
+      return;
+    }
+
+    if (msg.type === 'shop_command' && this.mode === 'upgrade') {
+      if (msg.payload.command === 'set_ready') {
+        slot.ready = msg.payload.ready;
+        this.checkCoopShopAdvance();
+        return;
+      }
+      const res = applyShopCommandOnBuild(slot.build, msg.payload);
+      if (res.changed) {
+        slot.player.syncStats(slot.build.getStats(this.comboCount), res.hpDelta);
+      }
+      this.coopTransport.sendTo(fromPeerId, {
+        type: 'shop_state',
+        build: serializeBuild(slot.build),
+      });
+    }
+  }
+
+  private handleClientMessage(msg: NetMessage): void {
+    if (this.coopRole !== 'client') return;
+
+    switch (msg.type) {
+      case 'join_accepted':
+        this.coopLocalPlayerId = msg.playerId;
+        this.coopRoomCode = msg.roomCode;
+        this.coopLobbyPlayers = msg.lobby;
+        this.coopModal?.setLoading(false, 'Conectado. Marca Listo para comenzar.');
+        this.syncCoopLobbyModal();
+        break;
+
+      case 'join_rejected':
+        this.coopModal?.setLoading(false);
+        this.coopModal?.setError(msg.message);
+        this.leaveCoopRoom(false);
+        break;
+
+      case 'lobby_state':
+        this.coopRoomCode = msg.roomCode;
+        this.coopLobbyPlayers = msg.players;
+        if (!this.coopStarted) {
+          this.syncCoopLobbyModal();
+        }
+        break;
+
+      case 'start_run':
+        this.coopStarted = true;
+        this.coopLocalPaused = false;
+        this.coopLobbyPlayers = msg.players;
+        this.runSeed = msg.runSeed;
+        this.clientLocalReady = false;
+        this.clientShopReadyIds = [];
+        this.interpolator.reset();
+        this.loadArenaFromSeedForClient(msg.arenaNumber, msg.runSeed, true);
+        this.coopModal?.close();
+        this.titleMenu.reset();
+        this.titleKeyQueue = [];
+        this.canvas.style.cursor = 'default';
+        this.mode = 'playing';
+        break;
+
+      case 'arena_change':
+        this.runSeed = msg.runSeed;
+        this.clientLocalReady = false;
+        this.clientShopReadyIds = [];
+        this.interpolator.reset();
+        this.loadArenaFromSeedForClient(msg.arenaNumber, msg.runSeed, false);
+        this.mode = 'playing';
+        break;
+
+      case 'restart_run':
+        this.runSeed = msg.runSeed;
+        this.clientLocalReady = false;
+        this.clientShopReadyIds = [];
+        this.interpolator.reset();
+        this.loadArenaFromSeedForClient(1, msg.runSeed, true);
+        this.mode = 'playing';
+        break;
+
+      case 'world_snapshot': {
+        const prevMode = this.mode;
+        this.interpolator.push(msg);
+        this.arenaNumber = msg.arenaNumber;
+        this.waveIndex = msg.waveIndex;
+        this.clientWaveTotal = msg.waveTotal;
+        this.arenaCleared = msg.arenaCleared;
+        this.score = msg.score;
+        this.clientPortalCountdown = msg.portalCountdown;
+        this.clientShopReadyIds = msg.shopReadyIds;
+        this.clientShopTimerSec = msg.shopTimerSec;
+        this.clientLocalReady = msg.shopReadyIds.includes(this.coopLocalPlayerId);
+        if (msg.mode !== prevMode) {
+          if (msg.mode === 'gameover' || msg.mode === 'victory') {
+            this.endScreen.reset();
+            this.coopLocalPaused = false;
+          } else if (msg.mode === 'upgrade') {
+            this.coopLocalPaused = false;
+            this.upgradeKeyQueue = [];
+          }
+          this.mode = msg.mode;
+        }
+        break;
+      }
+
+      case 'shop_state':
+        applyBuildSnapshot(this.build, msg.build);
+        break;
+
+      case 'net_event':
+        this.applyClientNetEvent(msg.event);
+        break;
+
+      case 'player_left':
+        this.waveBannerText = msg.reason;
+        this.waveBannerTimer = 2.2;
+        break;
+
+      case 'return_to_lobby':
+        this.coopStarted = false;
+        this.mode = 'title';
+        this.syncCoopLobbyModal();
+        break;
+    }
+  }
+
+  private loadArenaFromSeedForClient(
+    arenaNumber: number,
+    runSeed: number,
+    resetBuild: boolean,
+  ): void {
+    const safeArena = Math.max(1, Math.floor(arenaNumber));
+    this.arenaNumber = safeArena;
+    this.runSeed = runSeed;
+    if (resetBuild) {
+      this.build.reset();
+      this.buildMenu.reset();
+      this.score = 0;
+    }
+    const playerCount = this.getActivePlayerCount();
+    const arenaSeed = deriveArenaSeed(runSeed, safeArena);
+    const waves = generateEndlessWaves(
+      safeArena,
+      createSeededRng((arenaSeed ^ 0x9e3779b9) >>> 0),
+      playerCount,
+    );
+    this.level = generateProceduralLevel(safeArena, arenaSeed, waves);
+    const range = getArenaEnemyLevelRange(safeArena, playerCount);
+    this.level.enemyLevelRange = range;
+    this.clientWaveTotal = waves.length;
+    this.clientEnemyCache.clear();
+    this.clientPlayerCache.clear();
+    this.particles.clear();
+    this.player = new Player(this.level.playerSpawn.x, this.level.playerSpawn.y);
+    this.waveBannerText = `ARENA ${safeArena} · ${this.level.name.toUpperCase()} (NV. ${range.min}–${range.max})`;
+    this.waveBannerTimer = 2.6;
+    this.camera.snapTo(
+      this.player.centerX,
+      this.player.centerY,
+      this.level.width * this.level.tileSize,
+      this.level.height * this.level.tileSize,
+    );
+  }
+
+  private applyClientNetEvent(ev: NetEventPayload): void {
+    switch (ev.kind) {
+      case 'sfx':
+        if (ev.sound === 'slash') this.sound.playSlash(2);
+        else if (ev.sound === 'whip') this.sound.playWhip();
+        else if (ev.sound === 'shoot') this.sound.playShoot();
+        else if (ev.sound === 'dash') this.sound.playDash();
+        else if (ev.sound === 'bounce') this.sound.playBounce();
+        else if (ev.sound === 'switch') this.sound.playWeaponSwitch();
+        else if (ev.sound === 'enemy_hit') this.sound.playEnemyHit();
+        else if (ev.sound === 'enemy_defeat') this.sound.playEnemyDefeat();
+        else if (ev.sound === 'player_hurt') this.sound.playPlayerHurt();
+        else if (ev.sound === 'level_clear') this.sound.playLevelClear();
+        else if (ev.sound === 'checkpoint') this.sound.playCheckpoint();
+        else if (ev.sound === 'pickup' && ev.pickupKind) this.sound.playPickup(ev.pickupKind);
+        break;
+      case 'slash':
+        this.particles.addSlash({
+          x: ev.x,
+          y: ev.y,
+          radius: ev.radius,
+          angle: ev.angle,
+          arc: ev.arc,
+          comboStep: ev.comboStep,
+          color: ev.color,
+          life: 0.16,
+          maxLife: 0.16,
+        });
+        break;
+      case 'whip':
+        this.particles.addWhip({
+          originX: ev.originX,
+          originY: ev.originY,
+          tipX: ev.tipX,
+          tipY: ev.tipY,
+          facing: ev.facing,
+          color: ev.color,
+          life: 0.18,
+          maxLife: 0.18,
+        });
+        break;
+      case 'ring':
+        this.particles.addRing({
+          x: ev.x,
+          y: ev.y,
+          maxRadius: ev.maxRadius,
+          color: ev.color,
+          life: ev.life,
+          maxLife: ev.life,
+        });
+        break;
+      case 'burst':
+        this.particles.burst(ev.x, ev.y, ev.count, ev.color);
+        break;
+      case 'text':
+        this.particles.addText(ev.x, ev.y, ev.text, ev.color, ev.scale ?? 1);
+        break;
+      case 'lightning':
+        this.particles.addLightningArc({
+          x1: ev.x1,
+          y1: ev.y1,
+          x2: ev.x2,
+          y2: ev.y2,
+          color: ev.color,
+          life: 0.22,
+          maxLife: 0.22,
+        });
+        break;
+      case 'banner':
+        this.waveBannerText = ev.text;
+        this.waveBannerTimer = ev.duration;
+        break;
+      case 'shake':
+        this.camera.shake(ev.intensity, ev.duration);
+        break;
+    }
   }
 
   private loadArena(
@@ -311,14 +985,20 @@ export class Game {
       this.runSeed = ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1;
     }
 
+    const playerCount = this.getActivePlayerCount();
     const arenaSeed = deriveArenaSeed(this.runSeed, safeArena);
-    const waves = generateEndlessWaves(safeArena, createSeededRng((arenaSeed ^ 0x9e3779b9) >>> 0));
+    const waves = generateEndlessWaves(
+      safeArena,
+      createSeededRng((arenaSeed ^ 0x9e3779b9) >>> 0),
+      playerCount,
+    );
     this.level = generateProceduralLevel(safeArena, arenaSeed, waves);
-    const range = getArenaEnemyLevelRange(safeArena);
+    const range = getArenaEnemyLevelRange(safeArena, playerCount);
     this.level.enemyLevelRange = range;
     const biomeId = this.level.biomeId ?? 1;
 
-    this.player = new Player(this.level.playerSpawn.x, this.level.playerSpawn.y);
+    const spawns = getCoopSpawnPositions(this.level.playerSpawn, playerCount);
+    this.player = new Player(spawns[0].x, spawns[0].y);
     const stats = this.build.getStats(0);
     this.player.syncStats(stats, 0);
     if (!resetRun && carryHp !== undefined) {
@@ -332,6 +1012,54 @@ export class Game {
     }
     this.player.energy = this.player.maxEnergy;
 
+    if (this.coopRole === 'host' && this.coopSlots.length > 0) {
+      this.coopPortalCountdown = 0;
+      this.coopShopTimer = 0;
+      let spawnIdx = 0;
+      for (const slot of this.coopSlots) {
+        const sp = spawns[Math.min(spawns.length - 1, spawnIdx++)];
+        if (slot.isHost) {
+          slot.player = this.player;
+          slot.build = this.build;
+          slot.input = this.input;
+          if (!resetRun && slot.lifeState === 'downed') {
+            slot.player.hp = Math.max(1, Math.round(slot.player.maxHp * ARENA_AUTO_REVIVE_HP_RATIO));
+          }
+          slot.lifeState = 'alive';
+          slot.reviveProgress = 0;
+          slot.ready = false;
+        } else {
+          if (resetRun) {
+            slot.build.reset();
+          }
+          const prevSlotHp = slot.player.hp;
+          const prevSlotWeapon = slot.player.activeWeapon;
+          const wasDowned = slot.lifeState === 'downed';
+          slot.player = new Player(sp.x, sp.y);
+          const slotStats = slot.build.getStats(0);
+          slot.player.syncStats(slotStats, 0);
+          if (!resetRun && slot.connected) {
+            if (wasDowned) {
+              slot.player.hp = Math.max(
+                1,
+                Math.round(slot.player.maxHp * ARENA_AUTO_REVIVE_HP_RATIO),
+              );
+            } else {
+              const heal = Math.round(slot.player.maxHp * BETWEEN_ARENA_HEAL_RATIO);
+              slot.player.hp = Math.min(slot.player.maxHp, Math.max(1, prevSlotHp) + heal);
+            }
+            slot.player.activeWeapon = prevSlotWeapon;
+          } else {
+            slot.player.hp = slot.connected ? slot.player.maxHp : 0;
+          }
+          slot.player.energy = slot.player.maxEnergy;
+          slot.lifeState = slot.connected ? 'alive' : 'downed';
+          slot.reviveProgress = 0;
+          slot.ready = !slot.connected;
+        }
+      }
+    }
+
     this.enemies = this.level.enemies.map(
       (e) =>
         new Enemy(
@@ -340,7 +1068,8 @@ export class Game {
           e.x,
           e.y,
           biomeId,
-          rollEnemyLevelForArena(safeArena, e.kind),
+          rollEnemyLevelForArena(safeArena, e.kind, Math.random, playerCount),
+          playerCount,
         ),
     );
     this.pickups = this.level.pickups.map((p) => new Pickup(p.kind, p.x, p.y));
@@ -378,6 +1107,7 @@ export class Game {
     if (!wave) return;
 
     const biomeId = this.level.biomeId ?? 1;
+    const playerCount = this.getActivePlayerCount();
     let containsBoss = false;
     for (const group of wave.spawns) {
       if (group.kind === 'boss') containsBoss = true;
@@ -389,9 +1119,9 @@ export class Game {
           240,
           440,
         );
-        const enemyLevel = rollEnemyLevelForArena(this.arenaNumber, group.kind);
+        const enemyLevel = rollEnemyLevelForArena(this.arenaNumber, group.kind, Math.random, playerCount);
         this.enemies.push(
-          new Enemy(this.nextEntityId++, group.kind, pos.x, pos.y, biomeId, enemyLevel),
+          new Enemy(this.nextEntityId++, group.kind, pos.x, pos.y, biomeId, enemyLevel, playerCount),
         );
         this.particles.addRing({
           x: pos.x,
@@ -400,6 +1130,14 @@ export class Game {
           color: group.kind === 'boss' ? '#f43f5e' : '#c084fc',
           life: 0.45,
           maxLife: 0.45,
+        });
+        this.broadcastNetEvent({
+          kind: 'ring',
+          x: pos.x,
+          y: pos.y,
+          maxRadius: group.kind === 'boss' ? 68 : 30,
+          color: group.kind === 'boss' ? '#f43f5e' : '#c084fc',
+          life: 0.45,
         });
       }
     }
@@ -410,8 +1148,10 @@ export class Game {
       ? '¡REY GLOOM HA APARECIDO!'
       : `OLEADA ${this.waveIndex}/${this.level.waves.length}`;
     this.waveBannerTimer = 2.4;
+    this.broadcastNetEvent({ kind: 'banner', text: this.waveBannerText, duration: 2.4 });
     if (containsBoss) {
       this.camera.shake(9, 0.28);
+      this.broadcastNetEvent({ kind: 'shake', intensity: 9, duration: 0.28 });
     }
   }
 
@@ -422,7 +1162,11 @@ export class Game {
 
   private syncTouchControls(): void {
     if (!this.touchControls) return;
-    const visible = this.mode === 'playing' && !(this.authModal?.isOpen() ?? false);
+    const visible =
+      this.mode === 'playing' &&
+      !this.coopLocalPaused &&
+      !(this.authModal?.isOpen() ?? false) &&
+      !(this.coopModal?.isOpen() ?? false);
     this.touchControls.syncHudState({
       visible,
       weapon: this.player.activeWeapon,
@@ -446,9 +1190,15 @@ export class Game {
       this.input.isPressed('special')
         ? 420
         : 320;
-    let nearest: Enemy | null = null;
+    let nearestX = 0;
+    let nearestY = 0;
+    let found = false;
     let nearestDist = maxRange;
-    for (const enemy of this.enemies) {
+    const enemyList =
+      this.coopRole === 'client'
+        ? Array.from(this.clientEnemyCache.values())
+        : this.enemies;
+    for (const enemy of enemyList) {
       if (enemy.dead) continue;
       const d = Math.hypot(
         enemy.centerX - this.player.centerX,
@@ -456,12 +1206,14 @@ export class Game {
       );
       if (d <= nearestDist) {
         nearestDist = d;
-        nearest = enemy;
+        nearestX = enemy.centerX;
+        nearestY = enemy.centerY;
+        found = true;
       }
     }
-    if (nearest) {
+    if (found) {
       this.input.setVirtualAim(
-        Math.atan2(nearest.centerY - this.player.centerY, nearest.centerX - this.player.centerX),
+        Math.atan2(nearestY - this.player.centerY, nearestX - this.player.centerX),
       );
     } else {
       this.input.setVirtualAim(null);
@@ -477,7 +1229,7 @@ export class Game {
     }
 
     if (this.mode === 'title') {
-      if (this.authModal?.isOpen()) {
+      if (this.authModal?.isOpen() || this.coopModal?.isOpen()) {
         this.titleKeyQueue = [];
         this.canvas.style.cursor = 'default';
         this.input.consumeQueued();
@@ -489,6 +1241,11 @@ export class Game {
       return;
     }
 
+    if (this.coopRole === 'client') {
+      this.updateCoopClient(dt);
+      return;
+    }
+
     if (this.mode === 'paused') {
       this.updatePausedMenu();
       this.input.consumeQueued();
@@ -497,6 +1254,14 @@ export class Game {
 
     if (this.mode === 'upgrade') {
       this.updateUpgradeMenu();
+      if (this.coopRole === 'host') {
+        this.coopShopTimer = Math.max(0, this.coopShopTimer - dt);
+        if (this.coopShopTimer <= 0) {
+          this.advanceCoopArenaFromShop();
+        } else {
+          this.tickHostSnapshotBroadcast(dt);
+        }
+      }
       this.input.consumeQueued();
       return;
     }
@@ -516,6 +1281,9 @@ export class Game {
 
     if (this.mode === 'gameover' || this.mode === 'victory') {
       this.particles.update(dt);
+      if (this.coopRole === 'host') {
+        this.tickHostSnapshotBroadcast(dt);
+      }
       if (!this.input.touchMode && this.input.hasMouseMoved) {
         const hovered = this.endScreen.updateHover(
           this.input.mouseX,
@@ -536,76 +1304,101 @@ export class Game {
           this.canvas.style.cursor = 'default';
           this.loadArena(1, true);
           this.mode = 'playing';
+          if (this.coopRole === 'host') {
+            this.coopTransport.broadcast({ type: 'restart_run', runSeed: this.runSeed });
+          }
           this.input.consumeQueued();
           return;
         }
         if (action === 'menu') {
           this.sound.playCheckpoint();
           this.endScreen.reset();
-          this.titleMenu.reset();
-          this.titleKeyQueue = [];
-          this.canvas.style.cursor = 'default';
-          this.mode = 'title';
+          if (this.coopRole !== 'solo') {
+            this.leaveCoopRoom(true);
+          } else {
+            this.titleMenu.reset();
+            this.titleKeyQueue = [];
+            this.canvas.style.cursor = 'default';
+            this.mode = 'title';
+          }
           this.input.consumeQueued();
           return;
         }
       }
       if (this.input.isPressed('pause')) {
         this.endScreen.reset();
-        this.titleMenu.reset();
-        this.titleKeyQueue = [];
-        this.canvas.style.cursor = 'default';
-        this.mode = 'title';
+        if (this.coopRole !== 'solo') {
+          this.leaveCoopRoom(true);
+        } else {
+          this.titleMenu.reset();
+          this.titleKeyQueue = [];
+          this.canvas.style.cursor = 'default';
+          this.mode = 'title';
+        }
       } else if (this.input.isPressed('confirm') || this.input.isPressed('restart')) {
         this.endScreen.reset();
         this.canvas.style.cursor = 'default';
         this.loadArena(1, true);
         this.mode = 'playing';
+        if (this.coopRole === 'host') {
+          this.coopTransport.broadcast({ type: 'restart_run', runSeed: this.runSeed });
+        }
       }
       this.input.consumeQueued();
       return;
     }
 
     // Playing mode controls (shop opens exclusively after clearing an arena)
-    if (this.shopHintCooldown > 0) {
-      this.shopHintCooldown = Math.max(0, this.shopHintCooldown - dt);
-    }
-    if (this.input.isPressed('menu')) {
-      if (this.shopHintCooldown <= 0) {
-        this.particles.addText(
-          this.player.centerX,
-          this.player.y - 18,
-          'Tienda al completar la arena',
-          '#94a3b8',
-          0.95,
-        );
-        this.shopHintCooldown = 1.4;
+    if (this.coopRole === 'host' && this.coopLocalPaused) {
+      this.updatePausedMenu();
+    } else {
+      if (this.shopHintCooldown > 0) {
+        this.shopHintCooldown = Math.max(0, this.shopHintCooldown - dt);
       }
-    }
-    if (this.input.isPressed('pause')) {
-      this.pauseMenu.reset();
-      this.pauseKeyQueue = [];
-      this.mode = 'paused';
-      this.input.consumeQueued();
+      if (this.input.isPressed('menu')) {
+        if (this.shopHintCooldown <= 0) {
+          this.particles.addText(
+            this.player.centerX,
+            this.player.y - 18,
+            'Tienda al completar la arena',
+            '#94a3b8',
+            0.95,
+          );
+          this.shopHintCooldown = 1.4;
+        }
+      }
+      if (this.input.isPressed('pause')) {
+        this.pauseMenu.reset();
+        this.pauseKeyQueue = [];
+        if (this.coopRole === 'host') {
+          this.coopLocalPaused = true;
+        } else {
+          this.mode = 'paused';
+          this.input.consumeQueued();
+          this.input.consumeClick();
+          return;
+        }
+      }
+      if (this.coopRole === 'solo' && this.input.isPressed('restart')) {
+        this.loadArena(this.arenaNumber, false);
+        this.input.consumeQueued();
+        this.input.consumeClick();
+        return;
+      }
+
+      // Discard clicks when not in upgrade menu (mouse clicks queue melee via InputManager)
       this.input.consumeClick();
-      return;
-    }
-    if (this.input.isPressed('restart')) {
-      this.loadArena(this.arenaNumber, false);
-      this.input.consumeQueued();
-      this.input.consumeClick();
-      return;
     }
 
-    // Discard clicks when not in upgrade menu (mouse clicks queue melee via InputManager)
-    this.input.consumeClick();
-
-    // Hitstop freeze-frame for punchy impacts
-    if (this.hitstopTimer > 0) {
+    // Hitstop freeze-frame for punchy impacts (solo only so co-op network clock stays smooth)
+    if (this.coopRole === 'solo' && this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
       this.particles.update(dt * 0.35);
       this.input.consumeQueued();
       return;
+    }
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
     }
 
     this.build.updateTimers(dt);
@@ -621,133 +1414,82 @@ export class Game {
 
     const stats = this.build.getStats(this.comboCount);
     this.player.syncStats(stats, 0);
-    this.updateTouchAutoAim();
+    const hostSlot = this.coopRole === 'host' ? this.coopSlots[0] : null;
+    const localAlive = !hostSlot || hostSlot.lifeState === 'alive';
 
-    const playerOut = this.player.update(
-      dt,
-      this.input,
-      this.level,
-      stats,
-      this.camera.x,
-      this.camera.y,
-    );
-
-    if (playerOut.switchedWeapon) {
-      this.sound.playWeaponSwitch();
-      const isWhip = playerOut.switchedWeapon === 'whip';
-      const elem = this.build.getWeaponElement(playerOut.switchedWeapon);
-      const label = isWhip ? 'LÁTIGO GOOP' : 'HOJA GOOP';
-      const color = this.getElementAccent(elem) ?? (isWhip ? '#fde047' : '#38bdf8');
-      this.particles.addText(this.player.centerX, this.player.y - 14, label, color, 0.95);
-      this.particles.burst(
-        this.player.centerX,
-        this.player.centerY,
-        8,
-        color,
-        40,
-        140,
-        2,
-        4,
-        0,
-        0.14,
-        0.28,
+    if (localAlive && !this.coopLocalPaused) {
+      this.updateTouchAutoAim();
+      const playerOut = this.player.update(
+        dt,
+        this.input,
+        this.level,
+        stats,
+        this.camera.x,
+        this.camera.y,
       );
+      this.applySlotPlayerOutput(this.player, this.build, stats, playerOut, hostSlot ?? undefined);
+    } else if (hostSlot) {
+      this.player.animTime += dt;
+      this.player.vx = 0;
+      this.player.vy = 0;
     }
 
-    if (playerOut.dashed) {
-      this.sound.playDash();
-      this.camera.shake(3.5, 0.1);
-    }
-    if (this.player.isDashing()) {
-      const dashColor = stats.hasDashOfensivo ? '#fb923c' : '#fbbf24';
-      this.particles.trail(this.player.centerX, this.player.centerY, dashColor, 7);
-
-      // Dash offensive relic collision
-      if (stats.dashDamage > 0) {
-        const pRect = this.player.getRect();
-        for (const enemy of this.enemies) {
-          if (enemy.dead || this.player.dashHitIds.has(enemy.id)) continue;
-          if (rectsOverlap(pRect, enemy.getRect())) {
-            this.player.dashHitIds.add(enemy.id);
-            this.hitEnemy(enemy, stats, {
-              baseDamage: stats.dashDamage,
-              kind: 'dash',
-              weapon: this.player.activeWeapon,
-              knockX: this.player.dashDirX * 260,
-              knockY: this.player.dashDirY * 260,
-              isHeavy: true,
-            });
-          }
+    // Update remote guest slots on Host
+    if (this.coopRole === 'host') {
+      for (let i = 1; i < this.coopSlots.length; i++) {
+        const slot = this.coopSlots[i];
+        if (!slot.connected) continue;
+        slot.build.updateTimers(dt);
+        const slotStats = slot.build.getStats(this.comboCount);
+        slot.player.syncStats(slotStats, 0);
+        if (slot.lifeState === 'downed') {
+          slot.player.animTime += dt;
+          slot.player.vx = 0;
+          slot.player.vy = 0;
+          slot.input.update();
+          slot.input.consumeQueued();
+          continue;
         }
+        slot.input.update();
+        const remoteOut = slot.player.update(dt, slot.input, this.level, slotStats, 0, 0);
+        slot.input.consumeQueued();
+        this.applySlotPlayerOutput(slot.player, slot.build, slotStats, remoteOut, slot);
       }
-    }
-
-    if (playerOut.boosted) {
-      this.sound.playBounce();
-      this.particles.burst(this.player.centerX, this.player.y + this.player.h, 10, '#34d399');
-      this.particles.addText(this.player.centerX, this.player.y - 12, 'IMPULSO!', '#34d399', 0.95);
-    }
-
-    if (playerOut.touchedHazard) {
-      this.damagePlayer(
-        getHazardDamage(this.arenaNumber),
-        this.player.centerX,
-        this.player.centerY,
-        stats.invulnDuration,
-      );
-    }
-
-    // 360° Melee attack
-    if (playerOut.attack) {
-      this.resolveMeleeAttack(playerOut.attack, stats);
-    }
-
-    // Weapon special ability (Blade "Corte Abanico" / Whip "Tormenta de Latigazos")
-    if (playerOut.special) {
-      this.resolveSpecialEvent(playerOut.special, stats);
-    }
-
-    // 360° Goop bolt
-    if (playerOut.shoot) {
-      const s = playerOut.shoot;
-      const elem = this.build.getWeaponElement(this.player.activeWeapon);
-      const color = this.getElementAccent(elem) ?? '#38bdf8';
-      this.sound.playShoot();
-      this.projectiles.push({
-        id: this.nextEntityId++,
-        x: s.x,
-        y: s.y,
-        vx: s.vx,
-        vy: s.vy,
-        radius: 7,
-        damage: s.baseDamage,
-        fromPlayer: true,
-        life: 1.4,
-        maxLife: 1.4,
-        color,
-        gravity: 0,
-        pierce: 0,
-        element: elem,
-        hitIds: new Set(),
-      });
-      this.particles.burst(s.x, s.y, 5, color, 30, 110, 2, 3.5, 0, 0.1, 0.22);
+      this.updateCoopRevives(dt);
     }
 
     // Update enemies, statuses & contact collisions
+    const aliveSlots =
+      this.coopRole === 'host'
+        ? this.coopSlots.filter((s) => s.connected && s.lifeState === 'alive')
+        : [];
     const pRect = this.player.getRect();
+    const targetRects =
+      this.coopRole === 'host'
+        ? aliveSlots.map((s) => s.player.getRect())
+        : [pRect];
+
     for (const enemy of this.enemies) {
       if (enemy.dead) continue;
 
       const statusTicks = enemy.updateStatuses(dt);
       for (const tick of statusTicks) {
         this.particles.addText(enemy.centerX, enemy.y - enemy.jumpZ - 8, tick.label, tick.color, 0.85);
+        this.broadcastNetEvent({
+          kind: 'text',
+          x: enemy.centerX,
+          y: enemy.y - enemy.jumpZ - 8,
+          text: tick.label,
+          color: tick.color,
+          scale: 0.85,
+        });
       }
       if (enemy.dead) {
         this.handleEnemyKilled(enemy, false);
         continue;
       }
 
-      const enemyOut = enemy.update(dt, pRect, this.level);
+      const enemyOut = enemy.update(dt, this.coopRole === 'host' ? targetRects : pRect, this.level);
       if (enemyOut.landedShockwave) {
         this.camera.shake(7, 0.2);
         this.particles.addRing({
@@ -757,6 +1499,14 @@ export class Game {
           color: '#f43f5e',
           life: 0.42,
           maxLife: 0.42,
+        });
+        this.broadcastNetEvent({
+          kind: 'ring',
+          x: enemy.centerX,
+          y: enemy.centerY,
+          maxRadius: 96,
+          color: '#f43f5e',
+          life: 0.42,
         });
       }
 
@@ -779,7 +1529,15 @@ export class Game {
         });
       }
 
-      if (rectsOverlap(pRect, enemy.getRect())) {
+      const eRect = enemy.getRect();
+      if (this.coopRole === 'host') {
+        for (const slot of aliveSlots) {
+          if (rectsOverlap(slot.player.getRect(), eRect)) {
+            const slotStats = slot.build.getStats(this.comboCount);
+            this.damageSlot(slot, enemy.contactDamage, enemy.centerX, enemy.centerY, slotStats.invulnDuration);
+          }
+        }
+      } else if (rectsOverlap(pRect, eRect)) {
         this.damagePlayer(enemy.contactDamage, enemy.centerX, enemy.centerY, stats.invulnDuration);
       }
     }
@@ -872,7 +1630,16 @@ export class Game {
           }
         }
       } else if (!remove && !proj.fromPlayer) {
-        if (circleIntersectsRect(proj.x, proj.y, proj.radius, pRect)) {
+        if (this.coopRole === 'host') {
+          for (const slot of aliveSlots) {
+            if (circleIntersectsRect(proj.x, proj.y, proj.radius, slot.player.getRect())) {
+              const slotStats = slot.build.getStats(this.comboCount);
+              this.damageSlot(slot, proj.damage, proj.x, proj.y, slotStats.invulnDuration);
+              remove = true;
+              break;
+            }
+          }
+        } else if (circleIntersectsRect(proj.x, proj.y, proj.radius, pRect)) {
           this.damagePlayer(proj.damage, proj.x, proj.y, stats.invulnDuration);
           remove = true;
         }
@@ -890,26 +1657,86 @@ export class Game {
     }
 
     // Update pickups with Vampire Survivors magnet pull
+    const pickupTargets =
+      this.coopRole === 'host'
+        ? aliveSlots.map((s) => ({ x: s.player.centerX, y: s.player.centerY }))
+        : null;
+    const playerCount = this.getActivePlayerCount();
+
     for (const pickup of this.pickups) {
       if (pickup.collected) continue;
-      pickup.update(dt, this.player.centerX, this.player.centerY);
-      if (rectsOverlap(pRect, pickup.getRect())) {
+      if (pickupTargets) {
+        pickup.update(dt, pickupTargets);
+      } else {
+        pickup.update(dt, this.player.centerX, this.player.centerY);
+      }
+      const pkRect = pickup.getRect();
+      let collector: Player | null = null;
+      if (this.coopRole === 'host') {
+        for (const slot of aliveSlots) {
+          if (rectsOverlap(slot.player.getRect(), pkRect)) {
+            collector = slot.player;
+            break;
+          }
+        }
+      } else if (rectsOverlap(pRect, pkRect)) {
+        collector = this.player;
+      }
+
+      if (collector) {
         pickup.collected = true;
         this.sound.playPickup(pickup.kind);
+        this.broadcastNetEvent({ kind: 'sfx', sound: 'pickup', pickupKind: pickup.kind });
         if (pickup.kind === 'orb') {
-          const orbVal = getOrbPickupValue(this.arenaNumber);
-          this.build.addOrbs(orbVal);
-          this.score += 50;
-          this.particles.burst(pickup.x, pickup.y, 8, '#facc15', 30, 130);
-          this.particles.addText(pickup.x, pickup.y - 8, `+${orbVal} ORB`, '#fde047', 0.9);
+          if (this.coopRole === 'host') {
+            const orbVal = getCoopOrbShareValue(this.arenaNumber, playerCount);
+            for (const slot of this.coopSlots) {
+              if (slot.connected) {
+                slot.build.addOrbs(orbVal);
+              }
+            }
+            this.score += 50;
+            this.particles.burst(pickup.x, pickup.y, 8, '#facc15', 30, 130);
+            this.particles.addText(pickup.x, pickup.y - 8, `+${orbVal} ORB (Equipo)`, '#fde047', 0.9);
+            this.broadcastNetEvent({
+              kind: 'text',
+              x: pickup.x,
+              y: pickup.y - 8,
+              text: `+${orbVal} ORB`,
+              color: '#fde047',
+              scale: 0.9,
+            });
+          } else {
+            const orbVal = getOrbPickupValue(this.arenaNumber);
+            this.build.addOrbs(orbVal);
+            this.score += 50;
+            this.particles.burst(pickup.x, pickup.y, 8, '#facc15', 30, 130);
+            this.particles.addText(pickup.x, pickup.y - 8, `+${orbVal} ORB`, '#fde047', 0.9);
+          }
         } else if (pickup.kind === 'heart') {
-          this.player.heal(HEART_HEAL_AMOUNT);
+          collector.heal(HEART_HEAL_AMOUNT);
           this.particles.burst(pickup.x, pickup.y, 10, '#fb7185', 30, 150);
           this.particles.addText(pickup.x, pickup.y - 8, `+${HEART_HEAL_AMOUNT} HP`, '#fb7185', 1);
+          this.broadcastNetEvent({
+            kind: 'text',
+            x: pickup.x,
+            y: pickup.y - 8,
+            text: `+${HEART_HEAL_AMOUNT} HP`,
+            color: '#fb7185',
+            scale: 1,
+          });
         } else if (pickup.kind === 'energy') {
-          this.player.gainEnergy(ENERGY_PICKUP_AMOUNT);
+          collector.gainEnergy(ENERGY_PICKUP_AMOUNT);
           this.particles.burst(pickup.x, pickup.y, 10, '#38bdf8', 30, 150);
           this.particles.addText(pickup.x, pickup.y - 8, '+GOOP', '#38bdf8', 1);
+          this.broadcastNetEvent({
+            kind: 'text',
+            x: pickup.x,
+            y: pickup.y - 8,
+            text: '+GOOP',
+            color: '#38bdf8',
+            scale: 1,
+          });
         }
       }
     }
@@ -930,6 +1757,8 @@ export class Game {
         this.waveBannerText = '¡ARENA DESPEJADA! · PORTAL ABIERTO';
         this.waveBannerTimer = 3.2;
         this.sound.playLevelClear();
+        this.broadcastNetEvent({ kind: 'sfx', sound: 'level_clear' });
+        this.broadcastNetEvent({ kind: 'banner', text: this.waveBannerText, duration: 3.2 });
         const burstCenter: Vec2 = this.level.portalRect
           ? {
               x: this.level.portalRect.x + this.level.portalRect.w * 0.5,
@@ -944,6 +1773,14 @@ export class Game {
           color: '#facc15',
           life: 0.6,
           maxLife: 0.6,
+        });
+        this.broadcastNetEvent({
+          kind: 'ring',
+          x: burstCenter.x,
+          y: burstCenter.y,
+          maxRadius: 90,
+          color: '#facc15',
+          life: 0.6,
         });
         // Bonus golden orbs
         for (let i = 0; i < 2; i++) {
@@ -960,22 +1797,46 @@ export class Game {
     }
 
     // Check Exit Portal -> opens Post-Arena Shop before advancing to next infinite arena
-    if (this.arenaCleared && this.level.portalRect && rectsOverlap(pRect, this.level.portalRect)) {
-      this.score += getArenaClearScoreBonus(this.arenaNumber, this.player.hp);
-      const clearOrbs = getArenaClearOrbBonus(this.arenaNumber);
-      this.build.addOrbs(clearOrbs);
-      this.sound.playLevelClear();
-      this.particles.burst(
-        this.level.portalRect.x + this.level.portalRect.w * 0.5,
-        this.level.portalRect.y + this.level.portalRect.h * 0.5,
-        30,
-        '#facc15',
-      );
-      this.mode = 'upgrade';
-      this.upgradeKeyQueue = [];
-      this.input.consumeClick();
-      this.input.consumeQueued();
-      return;
+    if (this.arenaCleared && this.level.portalRect) {
+      if (this.coopRole === 'host') {
+        const aliveNow = this.coopSlots.filter((s) => s.connected && s.lifeState === 'alive');
+        const inPortal = aliveNow.filter((s) =>
+          rectsOverlap(s.player.getRect(), this.level.portalRect!),
+        ).length;
+        if (aliveNow.length > 0 && inPortal === aliveNow.length) {
+          this.enterCoopUpgradeShop();
+          return;
+        }
+        if (inPortal > 0) {
+          if (this.coopPortalCountdown <= 0) {
+            this.coopPortalCountdown = 5.0;
+          } else {
+            this.coopPortalCountdown = Math.max(0, this.coopPortalCountdown - dt);
+            if (this.coopPortalCountdown <= 0) {
+              this.enterCoopUpgradeShop();
+              return;
+            }
+          }
+        } else {
+          this.coopPortalCountdown = 0;
+        }
+      } else if (rectsOverlap(pRect, this.level.portalRect)) {
+        this.score += getArenaClearScoreBonus(this.arenaNumber, this.player.hp);
+        const clearOrbs = getArenaClearOrbBonus(this.arenaNumber);
+        this.build.addOrbs(clearOrbs);
+        this.sound.playLevelClear();
+        this.particles.burst(
+          this.level.portalRect.x + this.level.portalRect.w * 0.5,
+          this.level.portalRect.y + this.level.portalRect.h * 0.5,
+          30,
+          '#facc15',
+        );
+        this.mode = 'upgrade';
+        this.upgradeKeyQueue = [];
+        this.input.consumeClick();
+        this.input.consumeQueued();
+        return;
+      }
     }
 
     this.particles.update(dt);
@@ -989,6 +1850,549 @@ export class Game {
       this.level.height * ts,
     );
 
+    if (this.coopRole === 'host') {
+      this.tickHostSnapshotBroadcast(dt);
+    }
+
+    this.input.consumeQueued();
+  }
+
+  private applySlotPlayerOutput(
+    actor: Player,
+    actorBuild: PlayerBuild,
+    stats: ComputedStats,
+    playerOut: PlayerUpdateOutput,
+    slot?: CoopPlayerSlot,
+  ): void {
+    if (playerOut.switchedWeapon) {
+      this.sound.playWeaponSwitch();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'switch' });
+      const isWhip = playerOut.switchedWeapon === 'whip';
+      const elem = actorBuild.getWeaponElement(playerOut.switchedWeapon);
+      const label = isWhip ? 'LÁTIGO GOOP' : 'HOJA GOOP';
+      const color = this.getElementAccent(elem) ?? (isWhip ? '#fde047' : '#38bdf8');
+      this.particles.addText(actor.centerX, actor.y - 14, label, color, 0.95);
+      this.particles.burst(actor.centerX, actor.centerY, 8, color, 40, 140, 2, 4, 0, 0.14, 0.28);
+      this.broadcastNetEvent({ kind: 'text', x: actor.centerX, y: actor.y - 14, text: label, color, scale: 0.95 });
+    }
+
+    if (playerOut.dashed) {
+      this.sound.playDash();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'dash' });
+      if (!slot || slot.isHost) {
+        this.camera.shake(3.5, 0.1);
+      }
+    }
+    if (actor.isDashing()) {
+      const dashColor = stats.hasDashOfensivo ? '#fb923c' : '#fbbf24';
+      this.particles.trail(actor.centerX, actor.centerY, dashColor, 7);
+
+      if (stats.dashDamage > 0) {
+        const aRect = actor.getRect();
+        for (const enemy of this.enemies) {
+          if (enemy.dead || actor.dashHitIds.has(enemy.id)) continue;
+          if (rectsOverlap(aRect, enemy.getRect())) {
+            actor.dashHitIds.add(enemy.id);
+            this.hitEnemy(enemy, stats, {
+              baseDamage: stats.dashDamage,
+              kind: 'dash',
+              weapon: actor.activeWeapon,
+              knockX: actor.dashDirX * 260,
+              knockY: actor.dashDirY * 260,
+              isHeavy: true,
+            });
+          }
+        }
+      }
+    }
+
+    if (playerOut.boosted) {
+      this.sound.playBounce();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'bounce' });
+      this.particles.burst(actor.centerX, actor.y + actor.h, 10, '#34d399');
+      this.particles.addText(actor.centerX, actor.y - 12, 'IMPULSO!', '#34d399', 0.95);
+    }
+
+    if (playerOut.touchedHazard) {
+      if (slot) {
+        this.damageSlot(slot, getHazardDamage(this.arenaNumber), actor.centerX, actor.centerY, stats.invulnDuration);
+      } else {
+        this.damagePlayer(
+          getHazardDamage(this.arenaNumber),
+          actor.centerX,
+          actor.centerY,
+          stats.invulnDuration,
+        );
+      }
+    }
+
+    if (playerOut.attack) {
+      this.resolveMeleeAttack(playerOut.attack, stats, actor, actorBuild);
+    }
+
+    if (playerOut.special) {
+      this.resolveSpecialEvent(playerOut.special, stats, actor, actorBuild);
+    }
+
+    if (playerOut.shoot) {
+      const s = playerOut.shoot;
+      const elem = actorBuild.getWeaponElement(actor.activeWeapon);
+      const color = this.getElementAccent(elem) ?? '#38bdf8';
+      this.sound.playShoot();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'shoot' });
+      this.projectiles.push({
+        id: this.nextEntityId++,
+        x: s.x,
+        y: s.y,
+        vx: s.vx,
+        vy: s.vy,
+        radius: 7,
+        damage: s.baseDamage,
+        fromPlayer: true,
+        life: 1.4,
+        maxLife: 1.4,
+        color,
+        gravity: 0,
+        pierce: 0,
+        element: elem,
+        hitIds: new Set(),
+      });
+      this.particles.burst(s.x, s.y, 5, color, 30, 110, 2, 3.5, 0, 0.1, 0.22);
+    }
+  }
+
+  private updateCoopRevives(dt: number): void {
+    const aliveSlots = this.coopSlots.filter((s) => s.connected && s.lifeState === 'alive');
+    for (const downed of this.coopSlots) {
+      if (!downed.connected || downed.lifeState !== 'downed') continue;
+      let rescuerNear = false;
+      for (const alive of aliveSlots) {
+        const dist = Math.hypot(
+          alive.player.centerX - downed.player.centerX,
+          alive.player.centerY - downed.player.centerY,
+        );
+        if (dist <= REVIVE_RADIUS_PX) {
+          rescuerNear = true;
+          break;
+        }
+      }
+      if (rescuerNear) {
+        downed.reviveProgress = Math.min(1, downed.reviveProgress + dt / REVIVE_DURATION_SEC);
+        if (downed.reviveProgress >= 1) {
+          downed.lifeState = 'alive';
+          downed.reviveProgress = 0;
+          downed.player.hp = Math.max(1, Math.round(downed.player.maxHp * REVIVE_HP_RATIO));
+          downed.player.invulnTimer = 1.6;
+          this.sound.playCheckpoint();
+          this.broadcastNetEvent({ kind: 'sfx', sound: 'checkpoint' });
+          this.particles.addRing({
+            x: downed.player.centerX,
+            y: downed.player.centerY,
+            maxRadius: 60,
+            color: '#4ade80',
+            life: 0.45,
+            maxLife: 0.45,
+          });
+          this.particles.addText(downed.player.centerX, downed.player.y - 16, '¡REVIVIDO!', '#4ade80', 1.1);
+          this.broadcastNetEvent({
+            kind: 'ring',
+            x: downed.player.centerX,
+            y: downed.player.centerY,
+            maxRadius: 60,
+            color: '#4ade80',
+            life: 0.45,
+          });
+          this.broadcastNetEvent({
+            kind: 'text',
+            x: downed.player.centerX,
+            y: downed.player.y - 16,
+            text: '¡REVIVIDO!',
+            color: '#4ade80',
+            scale: 1.1,
+          });
+        }
+      } else if (downed.reviveProgress > 0) {
+        downed.reviveProgress = Math.max(0, downed.reviveProgress - dt * 0.35);
+      }
+    }
+  }
+
+  private damageSlot(
+    slot: CoopPlayerSlot,
+    amount: number,
+    fromX: number,
+    fromY: number,
+    invulnDuration: number,
+  ): void {
+    if (!slot.connected || slot.lifeState === 'downed') return;
+    const hurt = slot.player.takeDamage(amount, fromX, fromY, invulnDuration);
+    if (!hurt) return;
+    this.sound.playPlayerHurt();
+    this.broadcastNetEvent({ kind: 'sfx', sound: 'player_hurt' });
+    if (slot.isHost) {
+      this.comboCount = 0;
+      this.camera.shake(7.5, 0.18);
+    }
+    this.particles.burst(slot.player.centerX, slot.player.centerY, 14, '#fb7185');
+    this.particles.addText(slot.player.centerX, slot.player.y - 10, `-${amount}`, '#fda4af', 1.1);
+    this.broadcastNetEvent({
+      kind: 'burst',
+      x: slot.player.centerX,
+      y: slot.player.centerY,
+      count: 14,
+      color: '#fb7185',
+    });
+    this.broadcastNetEvent({
+      kind: 'text',
+      x: slot.player.centerX,
+      y: slot.player.y - 10,
+      text: `-${amount}`,
+      color: '#fda4af',
+      scale: 1.1,
+    });
+    if (slot.player.hp <= 0) {
+      slot.player.hp = 0;
+      slot.lifeState = 'downed';
+      slot.reviveProgress = 0;
+      this.particles.addText(slot.player.centerX, slot.player.y - 24, '¡ABATIDO!', '#fb7185', 1.15);
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: slot.player.centerX,
+        y: slot.player.y - 24,
+        text: '¡ABATIDO!',
+        color: '#fb7185',
+        scale: 1.15,
+      });
+      const anyAlive = this.coopSlots.some((s) => s.connected && s.lifeState === 'alive');
+      if (!anyAlive) {
+        this.enterEndState('gameover');
+        this.broadcastWorldSnapshot();
+      }
+    }
+  }
+
+  private enterCoopUpgradeShop(): void {
+    const totalAliveHp = this.coopSlots
+      .filter((s) => s.connected && s.lifeState === 'alive')
+      .reduce((sum, s) => sum + s.player.hp, 0);
+    this.score += getArenaClearScoreBonus(this.arenaNumber, totalAliveHp);
+    const clearOrbs = getArenaClearOrbBonus(this.arenaNumber);
+    for (const slot of this.coopSlots) {
+      if (slot.connected) {
+        slot.build.addOrbs(clearOrbs);
+        slot.ready = false;
+        if (!slot.isHost) {
+          this.coopTransport.sendTo(slot.id, {
+            type: 'shop_state',
+            build: serializeBuild(slot.build),
+          });
+        }
+      } else {
+        slot.ready = true;
+      }
+    }
+    this.sound.playLevelClear();
+    this.broadcastNetEvent({ kind: 'sfx', sound: 'level_clear' });
+    this.coopPortalCountdown = 0;
+    this.coopShopTimer = 45;
+    this.coopLocalPaused = false;
+    this.mode = 'upgrade';
+    this.upgradeKeyQueue = [];
+    this.input.consumeClick();
+    this.input.consumeQueued();
+    this.broadcastWorldSnapshot();
+  }
+
+  private checkCoopShopAdvance(): void {
+    if (this.coopRole !== 'host' || this.mode !== 'upgrade') return;
+    const connected = this.coopSlots.filter((s) => s.connected);
+    if (connected.length > 0 && connected.every((s) => s.ready)) {
+      this.advanceCoopArenaFromShop();
+    } else {
+      this.broadcastWorldSnapshot();
+    }
+  }
+
+  private advanceCoopArenaFromShop(): void {
+    if (this.coopRole !== 'host') return;
+    const prevHp = this.player.hp;
+    const prevWeapon = this.player.activeWeapon;
+    this.loadArena(this.arenaNumber + 1, false, prevHp, prevWeapon);
+    this.mode = 'playing';
+    this.upgradeKeyQueue = [];
+    this.input.consumeClick();
+    this.input.consumeQueued();
+    this.coopTransport.broadcast({
+      type: 'arena_change',
+      arenaNumber: this.arenaNumber,
+      runSeed: this.runSeed,
+    });
+    this.broadcastWorldSnapshot();
+  }
+
+  private tickHostSnapshotBroadcast(dt: number): void {
+    this.coopSnapshotAccum += dt;
+    if (this.coopSnapshotAccum < 0.05) return;
+    this.coopSnapshotAccum = 0;
+    this.broadcastWorldSnapshot();
+  }
+
+  private broadcastWorldSnapshot(): void {
+    if (this.coopRole !== 'host') return;
+    this.coopSnapshotTick += 1;
+    const players: NetPlayerSnapshot[] = this.coopSlots.map((slot) => ({
+      id: slot.id,
+      slotIndex: slot.slotIndex,
+      name: slot.name,
+      nameColor: slot.nameColor,
+      x: Math.round(slot.player.x * 10) / 10,
+      y: Math.round(slot.player.y * 10) / 10,
+      vx: Math.round(slot.player.vx),
+      vy: Math.round(slot.player.vy),
+      hp: Math.round(slot.player.hp),
+      maxHp: Math.round(slot.player.maxHp),
+      energy: Math.round(slot.player.energy),
+      maxEnergy: Math.round(slot.player.maxEnergy),
+      aimAngle: Math.round(slot.player.aimAngle * 1000) / 1000,
+      facing: slot.player.facing,
+      activeWeapon: slot.player.activeWeapon,
+      activeElement: slot.build.getWeaponElement(slot.player.activeWeapon),
+      comboStep: slot.player.comboStep,
+      dashTimer: Math.round(slot.player.dashTimer * 100) / 100,
+      invulnTimer: Math.round(slot.player.invulnTimer * 100) / 100,
+      hurtStunTimer: Math.round(slot.player.hurtStunTimer * 100) / 100,
+      attackVisualTimer: Math.round(slot.player.attackVisualTimer * 100) / 100,
+      specialCooldown: Math.round(slot.player.getSpecialCooldown() * 100) / 100,
+      dashCooldown: Math.round(slot.player.getDashCooldown() * 100) / 100,
+      lifeState: slot.lifeState,
+      reviveProgress: Math.round(slot.reviveProgress * 100) / 100,
+      connected: slot.connected,
+    }));
+
+    const enemies: NetEnemySnapshot[] = this.enemies
+      .filter((e) => !e.dead)
+      .map((e) => ({
+        id: e.id,
+        kind: e.kind,
+        levelId: e.levelId,
+        enemyLevel: e.enemyLevel,
+        x: Math.round(e.x * 10) / 10,
+        y: Math.round(e.y * 10) / 10,
+        vx: Math.round(e.vx),
+        vy: Math.round(e.vy),
+        hp: Math.round(e.hp),
+        maxHp: Math.round(e.maxHp),
+        facing: e.facing,
+        jumpZ: Math.round(e.jumpZ * 10) / 10,
+        hurtFlashTimer: Math.round(e.hurtFlashTimer * 100) / 100,
+        acidTimer: Math.round(e.acidTimer * 100) / 100,
+        burnTimer: Math.round(e.burnTimer * 100) / 100,
+        chillTimer: Math.round(e.chillTimer * 100) / 100,
+        freezeTimer: Math.round(e.freezeTimer * 100) / 100,
+      }));
+
+    const projectiles: NetProjectileSnapshot[] = this.projectiles.map((p) => ({
+      id: p.id,
+      x: Math.round(p.x * 10) / 10,
+      y: Math.round(p.y * 10) / 10,
+      vx: Math.round(p.vx),
+      vy: Math.round(p.vy),
+      radius: p.radius,
+      color: p.color,
+      fromPlayer: p.fromPlayer,
+      shape: p.shape,
+      angle: p.angle,
+      arcWidth: p.arcWidth,
+      life: Math.round(p.life * 100) / 100,
+      maxLife: Math.round(p.maxLife * 100) / 100,
+    }));
+
+    const pickups: NetPickupSnapshot[] = this.pickups
+      .filter((p) => !p.collected)
+      .map((p, idx) => ({
+        id: idx + 1,
+        kind: p.kind,
+        x: Math.round(p.x),
+        y: Math.round(p.y),
+      }));
+
+    const shopReadyIds = this.coopSlots
+      .filter((s) => s.connected && s.ready)
+      .map((s) => s.id);
+
+    this.coopTransport.broadcast({
+      type: 'world_snapshot',
+      tick: this.coopSnapshotTick,
+      mode: this.mode,
+      arenaNumber: this.arenaNumber,
+      waveIndex: this.waveIndex,
+      waveTotal: this.level.waves.length,
+      arenaCleared: this.arenaCleared,
+      score: this.score,
+      portalCountdown: Math.round(this.coopPortalCountdown * 10) / 10,
+      players,
+      enemies,
+      projectiles,
+      pickups,
+      shopReadyIds,
+      shopTimerSec: Math.round(this.coopShopTimer),
+    });
+  }
+
+  private updateCoopClient(dt: number): void {
+    if (this.waveBannerTimer > 0) {
+      this.waveBannerTimer = Math.max(0, this.waveBannerTimer - dt);
+    }
+    this.particles.update(dt);
+
+    const snap = this.interpolator.sample();
+    if (snap) {
+      const seenEnemyIds = new Set<number>();
+      for (const eSnap of snap.enemies) {
+        seenEnemyIds.add(eSnap.id);
+        let enemy = this.clientEnemyCache.get(eSnap.id);
+        if (!enemy) {
+          enemy = new Enemy(
+            eSnap.id,
+            eSnap.kind,
+            eSnap.x,
+            eSnap.y,
+            eSnap.levelId,
+            eSnap.enemyLevel,
+            this.getActivePlayerCount(),
+          );
+          this.clientEnemyCache.set(eSnap.id, enemy);
+        }
+        enemy.x = eSnap.x;
+        enemy.y = eSnap.y;
+        enemy.vx = eSnap.vx;
+        enemy.vy = eSnap.vy;
+        enemy.hp = eSnap.hp;
+        enemy.maxHp = eSnap.maxHp;
+        enemy.facing = eSnap.facing;
+        enemy.jumpZ = eSnap.jumpZ;
+        enemy.hurtFlashTimer = eSnap.hurtFlashTimer;
+        enemy.acidTimer = eSnap.acidTimer;
+        enemy.burnTimer = eSnap.burnTimer;
+        enemy.chillTimer = eSnap.chillTimer;
+        enemy.freezeTimer = eSnap.freezeTimer;
+      }
+      for (const id of Array.from(this.clientEnemyCache.keys())) {
+        if (!seenEnemyIds.has(id)) {
+          this.clientEnemyCache.delete(id);
+        }
+      }
+
+      const localSnap = snap.players.find((p) => p.id === this.coopLocalPlayerId);
+      if (localSnap) {
+        applyPlayerSnapshotToEntity(this.player, localSnap);
+        this.player.animTime += dt;
+        const ts = this.level.tileSize;
+        this.camera.update(
+          dt,
+          this.player.centerX,
+          this.player.centerY,
+          Math.cos(this.player.aimAngle) * 45,
+          Math.sin(this.player.aimAngle) * 35,
+          this.level.width * ts,
+          this.level.height * ts,
+        );
+      }
+    }
+
+    if (this.mode === 'upgrade') {
+      this.updateUpgradeMenu();
+      this.input.consumeQueued();
+      return;
+    }
+
+    if (this.mode === 'gameover' || this.mode === 'victory') {
+      if (!this.input.touchMode && this.input.hasMouseMoved) {
+        const hovered = this.endScreen.updateHover(
+          this.input.mouseX,
+          this.input.mouseY,
+          this.width,
+          this.height,
+        );
+        this.canvas.style.cursor = hovered ? 'pointer' : 'default';
+      } else {
+        this.canvas.style.cursor = 'default';
+      }
+      const click = this.input.consumeClick();
+      if (click) {
+        const action = this.endScreen.handleClick(click.x, click.y, this.width, this.height);
+        if (action === 'menu') {
+          this.sound.playCheckpoint();
+          this.leaveCoopRoom(true);
+          this.input.consumeQueued();
+          return;
+        }
+      }
+      if (this.input.isPressed('pause')) {
+        this.leaveCoopRoom(true);
+      }
+      this.input.consumeQueued();
+      return;
+    }
+
+    if (this.coopLocalPaused) {
+      this.updatePausedMenu();
+      this.input.consumeQueued();
+      return;
+    }
+
+    if (this.input.isPressed('pause')) {
+      this.pauseMenu.reset();
+      this.pauseKeyQueue = [];
+      this.coopLocalPaused = true;
+      this.input.consumeQueued();
+      this.input.consumeClick();
+      return;
+    }
+
+    this.input.consumeClick();
+    this.updateTouchAutoAim();
+
+    const moveVec = this.input.getMoveVector();
+    let aimAngle = this.player.aimAngle;
+    if (this.input.virtualAimAngle !== null) {
+      aimAngle = this.input.virtualAimAngle;
+    } else if (!this.input.touchMode && this.input.hasMouseMoved) {
+      const targetX = this.camera.x + this.input.mouseX;
+      const targetY = this.camera.y + this.input.mouseY;
+      const dx = targetX - this.player.centerX;
+      const dy = targetY - this.player.centerY;
+      if (Math.hypot(dx, dy) > 1) {
+        aimAngle = Math.atan2(dy, dx);
+      }
+    } else if (moveVec.x !== 0 || moveVec.y !== 0) {
+      aimAngle = Math.atan2(moveVec.y, moveVec.x);
+    }
+
+    const actions = encodeActionMask({
+      melee: this.input.isPressed('melee'),
+      shoot: this.input.isPressed('shoot'),
+      dash: this.input.isPressed('dash'),
+      special: this.input.isPressed('special'),
+      switchWeapon: this.input.isPressed('switchWeapon'),
+      weaponBlade: this.input.isPressed('weaponBlade'),
+      weaponWhip: this.input.isPressed('weaponWhip'),
+    });
+
+    this.coopInputAccum += dt;
+    if (actions !== 0 || this.coopInputAccum >= 0.033) {
+      this.coopInputAccum = 0;
+      this.coopInputSeq += 1;
+      this.coopTransport.sendToHost({
+        type: 'input_frame',
+        seq: this.coopInputSeq,
+        moveX: Math.round(moveVec.x * 1000) / 1000,
+        moveY: Math.round(moveVec.y * 1000) / 1000,
+        aimAngle: Math.round(aimAngle * 1000) / 1000,
+        actions,
+      });
+    }
+
     this.input.consumeQueued();
   }
 
@@ -1001,6 +2405,7 @@ export class Game {
         username: res.user.username,
         bestScore: res.user.bestScore,
       };
+      this.maybeOpenPendingRoomFromUrl();
       return;
     }
 
@@ -1012,6 +2417,8 @@ export class Game {
 
     if (this.mode === 'title' && this.authModal) {
       this.authModal.open('login', cached?.username);
+    } else {
+      this.maybeOpenPendingRoomFromUrl();
     }
   }
 
@@ -1037,7 +2444,12 @@ export class Game {
 
   private enterEndState(outcome: 'gameover' | 'victory'): void {
     this.endScreen.reset();
+    this.coopLocalPaused = false;
     this.mode = outcome;
+    if (this.coopRole !== 'solo') {
+      this.runScoreStatus = 'idle';
+      return;
+    }
     if (this.runSubmitted) return;
     this.runSubmitted = true;
 
@@ -1116,6 +2528,8 @@ export class Game {
         this.titleKeyQueue = [];
         this.canvas.style.cursor = 'default';
         this.mode = 'playing';
+      } else if (res.action === 'open_coop') {
+        this.coopModal?.open(this.getDefaultCoopName());
       } else if (res.action === 'open_leaderboard' || res.action === 'refresh_leaderboard') {
         void this.loadLeaderboard();
       } else if (res.action === 'open_auth') {
@@ -1166,21 +2580,31 @@ export class Game {
         this.pauseMenu.reset();
         this.pauseKeyQueue = [];
         this.canvas.style.cursor = 'default';
-        this.mode = 'playing';
+        if (this.coopRole !== 'solo') {
+          this.coopLocalPaused = false;
+        } else {
+          this.mode = 'playing';
+        }
       } else if (res.action === 'return_to_menu') {
-        this.pauseMenu.reset();
-        this.pauseKeyQueue = [];
-        this.titleMenu.reset();
-        this.titleKeyQueue = [];
-        this.canvas.style.cursor = 'default';
-        this.loadArena(1, true);
-        this.mode = 'title';
+        if (this.coopRole !== 'solo') {
+          this.leaveCoopRoom(true);
+        } else {
+          this.pauseMenu.reset();
+          this.pauseKeyQueue = [];
+          this.titleMenu.reset();
+          this.titleKeyQueue = [];
+          this.canvas.style.cursor = 'default';
+          this.loadArena(1, true);
+          this.mode = 'title';
+        }
       }
     };
 
-    while (this.pauseKeyQueue.length > 0 && this.mode === 'paused') {
+    const isPauseOpen = (): boolean => this.mode === 'paused' || this.coopLocalPaused;
+
+    while (this.pauseKeyQueue.length > 0 && isPauseOpen()) {
       const code = this.pauseKeyQueue.shift()!;
-      if (code === 'KeyR' && this.pauseMenu.view === 'main') {
+      if (code === 'KeyR' && this.pauseMenu.view === 'main' && this.coopRole === 'solo') {
         this.pauseMenu.reset();
         this.pauseKeyQueue = [];
         this.canvas.style.cursor = 'default';
@@ -1193,17 +2617,23 @@ export class Game {
     }
 
     const click = this.input.consumeClick();
-    if (click && this.mode === 'paused') {
+    if (click && isPauseOpen()) {
       const res = this.pauseMenu.handleClick(click.x, click.y, this.width, this.height);
       applyPauseResult(res);
     }
   }
 
-  private resolveSpecialEvent(ev: SpecialEvent, stats: ComputedStats): void {
+  private resolveSpecialEvent(
+    ev: SpecialEvent,
+    stats: ComputedStats,
+    actor: Player = this.player,
+    actorBuild: PlayerBuild = this.build,
+  ): void {
     if (ev.kind === 'blade_fan') {
       this.sound.playSlash(3);
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'slash' });
       this.camera.shake(6, 0.16);
-      const elem = this.build.getWeaponElement('blade');
+      const elem = actorBuild.getWeaponElement('blade');
       const elemColor = this.getElementAccent(elem);
       const waveColor = elemColor ?? '#38bdf8';
 
@@ -1218,7 +2648,25 @@ export class Game {
         life: 0.18,
         maxLife: 0.18,
       });
+      this.broadcastNetEvent({
+        kind: 'slash',
+        x: ev.originX,
+        y: ev.originY,
+        radius: ev.meleeRange,
+        angle: ev.angle,
+        arc: ev.meleeHalfArc * 2,
+        comboStep: 3,
+        color: elemColor,
+      });
       this.particles.addText(ev.originX, ev.originY - 18, '¡ABANICO!', waveColor, 1.15);
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 18,
+        text: '¡ABANICO!',
+        color: waveColor,
+        scale: 1.15,
+      });
 
       const sharedHitIds = new Set<number>();
       const dirX = Math.cos(ev.angle);
@@ -1295,7 +2743,8 @@ export class Game {
 
     // Whip "Tormenta de Latigazos" strike
     this.sound.playWhip();
-    const elem = this.build.getWeaponElement('whip');
+    this.broadcastNetEvent({ kind: 'sfx', sound: 'whip' });
+    const elem = actorBuild.getWeaponElement('whip');
     const elemColor = this.getElementAccent(elem);
     const sparkColor = elemColor ?? (ev.isFinisher ? '#f97316' : '#fde047');
 
@@ -1308,10 +2757,19 @@ export class Game {
       originY: ev.originY,
       tipX: ev.tipX,
       tipY: ev.tipY,
-      facing: this.player.facing,
+      facing: actor.facing,
       color: elemColor,
       life: ev.isFinisher ? 0.22 : 0.14,
       maxLife: ev.isFinisher ? 0.22 : 0.14,
+    });
+    this.broadcastNetEvent({
+      kind: 'whip',
+      originX: ev.originX,
+      originY: ev.originY,
+      tipX: ev.tipX,
+      tipY: ev.tipY,
+      facing: actor.facing,
+      color: elemColor,
     });
     this.particles.burst(
       ev.tipX,
@@ -1389,14 +2847,38 @@ export class Game {
     );
 
     if (hitAny) {
-      this.player.gainEnergy(ev.isFinisher ? 8 : 3);
+      actor.gainEnergy(ev.isFinisher ? 8 : 3);
       this.camera.shake(ev.isFinisher ? 8 : 2.5, ev.isFinisher ? 0.16 : 0.08);
       this.hitstopTimer = ev.isFinisher ? 0.055 : 0.012;
     }
   }
 
   private updateUpgradeMenu(): void {
-    const applyResult = (res: ReturnType<BuildMenuController['handleKey']>): void => {
+    const applyResult = (
+      res: ReturnType<BuildMenuController['handleKey']>,
+      beforeSnap?: ReturnType<typeof serializeBuild>,
+    ): void => {
+      if (this.coopRole === 'client') {
+        if (res.sound === 'upgrade') this.sound.playCheckpoint();
+        else if (res.sound === 'switch') this.sound.playWeaponSwitch();
+
+        if (res.changed && beforeSnap) {
+          const afterSnap = serializeBuild(this.build);
+          const cmd = detectShopCommand(beforeSnap, afterSnap);
+          if (cmd) {
+            this.coopTransport.sendToHost({ type: 'shop_command', payload: cmd });
+          }
+        }
+        if (res.close) {
+          this.clientLocalReady = !this.clientLocalReady;
+          this.coopTransport.sendToHost({
+            type: 'shop_command',
+            payload: { command: 'set_ready', ready: this.clientLocalReady },
+          });
+        }
+        return;
+      }
+
       if (res.changed) {
         this.player.syncStats(this.build.getStats(this.comboCount), res.hpDelta);
       }
@@ -1406,6 +2888,11 @@ export class Game {
         this.sound.playWeaponSwitch();
       }
       if (res.close) {
+        if (this.coopRole === 'host' && this.coopSlots.length > 0) {
+          this.coopSlots[0].ready = !this.coopSlots[0].ready;
+          this.checkCoopShopAdvance();
+          return;
+        }
         const prevHp = this.player.hp;
         const prevWeapon = this.player.activeWeapon;
         this.loadArena(this.arenaNumber + 1, false, prevHp, prevWeapon);
@@ -1418,23 +2905,31 @@ export class Game {
 
     while (this.upgradeKeyQueue.length > 0 && this.mode === 'upgrade') {
       const code = this.upgradeKeyQueue.shift()!;
+      const before = this.coopRole === 'client' ? serializeBuild(this.build) : undefined;
       const res = this.buildMenu.handleKey(code, this.build);
-      applyResult(res);
+      applyResult(res, before);
     }
 
     const click = this.input.consumeClick();
     if (click && this.mode === 'upgrade') {
+      const before = this.coopRole === 'client' ? serializeBuild(this.build) : undefined;
       const res = this.buildMenu.handleClick(click.x, click.y, this.build);
-      applyResult(res);
+      applyResult(res, before);
     }
   }
 
-  private resolveMeleeAttack(atk: AttackEvent, stats: ComputedStats): void {
-    const elem = this.build.getWeaponElement(atk.weapon);
+  private resolveMeleeAttack(
+    atk: AttackEvent,
+    stats: ComputedStats,
+    actor: Player = this.player,
+    actorBuild: PlayerBuild = this.build,
+  ): void {
+    const elem = actorBuild.getWeaponElement(atk.weapon);
     const elemColor = this.getElementAccent(elem);
 
     if (atk.kind === 'whip') {
       this.sound.playWhip();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'whip' });
       const tipX = atk.tipX ?? atk.originX + Math.cos(atk.angle) * atk.range;
       const tipY = atk.tipY ?? atk.originY + Math.sin(atk.angle) * atk.range;
       const startRatio = atk.sweetspotStartRatio ?? 1 - stats.whipSweetspotRatio;
@@ -1446,10 +2941,19 @@ export class Game {
         originY: atk.originY,
         tipX,
         tipY,
-        facing: this.player.facing,
+        facing: actor.facing,
         color: elemColor,
         life: 0.2,
         maxLife: 0.2,
+      });
+      this.broadcastNetEvent({
+        kind: 'whip',
+        originX: atk.originX,
+        originY: atk.originY,
+        tipX,
+        tipY,
+        facing: actor.facing,
+        color: elemColor,
       });
       this.particles.burst(tipX, tipY, 7, elemColor ?? '#fde047', 40, 150, 2, 4.2, 0, 0.12, 0.26);
 
@@ -1491,7 +2995,7 @@ export class Game {
       this.deflectProjectiles(atk, stats);
 
       if (hitAny) {
-        this.player.gainEnergy(12);
+        actor.gainEnergy(12);
         this.hitstopTimer = hitCrit ? 0.055 : 0.03;
         this.camera.shake(hitCrit ? 7.5 : 3.5, 0.14);
       }
@@ -1500,6 +3004,7 @@ export class Game {
 
     // Hoja Goop 360° crescent arc
     this.sound.playSlash(atk.comboStep);
+    this.broadcastNetEvent({ kind: 'sfx', sound: 'slash' });
     const halfArc = atk.halfArc ?? 0.9;
     this.particles.addSlash({
       x: atk.originX,
@@ -1511,6 +3016,16 @@ export class Game {
       color: elemColor,
       life: 0.15,
       maxLife: 0.15,
+    });
+    this.broadcastNetEvent({
+      kind: 'slash',
+      x: atk.originX,
+      y: atk.originY,
+      radius: atk.range,
+      angle: atk.angle,
+      arc: halfArc * 2,
+      comboStep: atk.comboStep,
+      color: elemColor,
     });
 
     const dirX = Math.cos(atk.angle);
@@ -1552,7 +3067,7 @@ export class Game {
     this.deflectProjectiles(atk, stats);
 
     if (hitAny) {
-      this.player.gainEnergy(14);
+      actor.gainEnergy(14);
       this.hitstopTimer = atk.isComboFinisher || hitCrit ? 0.06 : 0.03;
       this.camera.shake(atk.isComboFinisher || hitCrit ? 7.5 : 4, 0.14);
     }
@@ -1850,26 +3365,97 @@ export class Game {
       this.arenaCleared,
     );
 
-    // Y-sorted pass for pickups, enemies, and player
+    // Y-sorted pass for pickups, enemies, and player(s)
     const drawables: Array<{ sortY: number; draw: () => void }> = [];
-    for (const pickup of this.pickups) {
-      drawables.push({
-        sortY: pickup.y + 8,
-        draw: () => pickup.render(ctx),
-      });
+    const clientSnap = this.coopRole === 'client' ? this.interpolator.sample() : null;
+
+    if (this.coopRole === 'client' && clientSnap) {
+      for (const pk of clientSnap.pickups) {
+        const tempPickup = new Pickup(pk.kind, pk.x, pk.y);
+        drawables.push({
+          sortY: pk.y + 8,
+          draw: () => tempPickup.render(ctx),
+        });
+      }
+      for (const enemy of this.clientEnemyCache.values()) {
+        if (enemy.dead) continue;
+        drawables.push({
+          sortY: enemy.y + enemy.h,
+          draw: () => enemy.render(ctx),
+        });
+      }
+      for (const pSnap of clientSnap.players) {
+        if (!pSnap.connected) continue;
+        let pEntity = this.clientPlayerCache.get(pSnap.id);
+        if (!pEntity) {
+          pEntity = new Player(pSnap.x, pSnap.y);
+          this.clientPlayerCache.set(pSnap.id, pEntity);
+        }
+        applyPlayerSnapshotToEntity(pEntity, pSnap);
+        pEntity.animTime = this.worldTime;
+        drawables.push({
+          sortY: pEntity.y + pEntity.h,
+          draw: () =>
+            pEntity!.render(ctx, pSnap.activeElement, {
+              displayName: pSnap.name,
+              nameColor: pSnap.nameColor,
+              slotIndex: pSnap.slotIndex,
+              downed: pSnap.lifeState === 'downed',
+              reviveProgress: pSnap.reviveProgress,
+            }),
+        });
+      }
+    } else {
+      for (const pickup of this.pickups) {
+        drawables.push({
+          sortY: pickup.y + 8,
+          draw: () => pickup.render(ctx),
+        });
+      }
+      for (const enemy of this.enemies) {
+        if (enemy.dead) continue;
+        drawables.push({
+          sortY: enemy.y + enemy.h,
+          draw: () => enemy.render(ctx),
+        });
+      }
+      if (this.coopRole === 'host' && this.coopSlots.length > 0) {
+        for (const slot of this.coopSlots) {
+          if (!slot.connected) continue;
+          const elem = slot.build.getWeaponElement(slot.player.activeWeapon);
+          drawables.push({
+            sortY: slot.player.y + slot.player.h,
+            draw: () =>
+              slot.player.render(ctx, elem, {
+                displayName: slot.name,
+                nameColor: slot.nameColor,
+                slotIndex: slot.slotIndex,
+                downed: slot.lifeState === 'downed',
+                reviveProgress: slot.reviveProgress,
+              }),
+          });
+        }
+      } else {
+        const activeElement = this.build.getWeaponElement(this.player.activeWeapon);
+        const soloName = this.getLocalDisplayName();
+        const soloPalette = getCoopPlayerPalette(this.getLocalSlotIndex());
+        drawables.push({
+          sortY: this.player.y + this.player.h,
+          draw: () =>
+            this.player.render(
+              ctx,
+              activeElement,
+              soloName
+                ? {
+                    displayName: soloName,
+                    nameColor: soloPalette.nameColor,
+                    slotIndex: soloPalette.slotIndex,
+                  }
+                : undefined,
+            ),
+        });
+      }
     }
-    for (const enemy of this.enemies) {
-      if (enemy.dead) continue;
-      drawables.push({
-        sortY: enemy.y + enemy.h,
-        draw: () => enemy.render(ctx),
-      });
-    }
-    const activeElement = this.build.getWeaponElement(this.player.activeWeapon);
-    drawables.push({
-      sortY: this.player.y + this.player.h,
-      draw: () => this.player.render(ctx, activeElement),
-    });
 
     drawables.sort((a, b) => a.sortY - b.sortY);
     for (const d of drawables) {
@@ -1877,7 +3463,9 @@ export class Game {
     }
 
     // Projectiles
-    for (const proj of this.projectiles) {
+    const renderProjectiles =
+      this.coopRole === 'client' && clientSnap ? clientSnap.projectiles : this.projectiles;
+    for (const proj of renderProjectiles) {
       ctx.save();
       if (proj.shape === 'slash_wave') {
         const angle = proj.angle ?? Math.atan2(proj.vy, proj.vx);
@@ -1945,9 +3533,91 @@ export class Game {
     // HUD & overlays
     if (this.mode !== 'title') {
       this.renderHUD(ctx);
+
+      if (this.coopRole !== 'solo') {
+        const hudEntries: SquadHudEntry[] =
+          this.coopRole === 'host'
+            ? this.coopSlots.map((s) => ({
+                id: s.id,
+                slotIndex: s.slotIndex,
+                name: s.name,
+                nameColor: s.nameColor,
+                hp: s.player.hp,
+                maxHp: s.player.maxHp,
+                lifeState: s.lifeState,
+                reviveProgress: s.reviveProgress,
+                connected: s.connected,
+              }))
+            : (clientSnap?.players ?? []).map((p) => ({
+                id: p.id,
+                slotIndex: p.slotIndex,
+                name: p.name,
+                nameColor: p.nameColor,
+                hp: p.hp,
+                maxHp: p.maxHp,
+                lifeState: p.lifeState,
+                reviveProgress: p.reviveProgress,
+                connected: p.connected,
+              }));
+
+        const arrowTargets: AllyPointerTarget[] =
+          this.coopRole === 'host'
+            ? this.coopSlots.map((s) => ({
+                id: s.id,
+                name: s.name,
+                nameColor: s.nameColor,
+                centerX: s.player.centerX,
+                centerY: s.player.centerY,
+                lifeState: s.lifeState,
+                connected: s.connected,
+              }))
+            : (clientSnap?.players ?? []).map((p) => ({
+                id: p.id,
+                name: p.name,
+                nameColor: p.nameColor,
+                centerX: p.x + 13,
+                centerY: p.y + 14,
+                lifeState: p.lifeState,
+                connected: p.connected,
+              }));
+
+        renderOffscreenAllyArrows(
+          ctx,
+          this.width,
+          this.height,
+          camX,
+          camY,
+          arrowTargets,
+          this.coopLocalPlayerId,
+          this.worldTime,
+        );
+        renderSquadHud(
+          ctx,
+          this.width,
+          hudEntries,
+          this.coopLocalPlayerId,
+          this.coopRoomCode,
+          this.coopRole === 'host' ? this.coopPortalCountdown : this.clientPortalCountdown,
+        );
+      }
     }
 
     if (this.mode === 'upgrade') {
+      const isCoop = this.coopRole !== 'solo';
+      const connectedCount = this.getActivePlayerCount();
+      const readyCount =
+        this.coopRole === 'host'
+          ? this.coopSlots.filter((s) => s.connected && s.ready).length
+          : this.clientShopReadyIds.length;
+      const localReady =
+        this.coopRole === 'host'
+          ? Boolean(this.coopSlots[0]?.ready)
+          : this.clientLocalReady;
+      const readyTimerSec =
+        this.coopRole === 'host'
+          ? Math.ceil(this.coopShopTimer)
+          : Math.ceil(this.clientShopTimerSec);
+
       this.buildMenu.render(
         ctx,
         this.width,
@@ -1959,6 +3629,11 @@ export class Game {
           clearedArena: this.arenaNumber,
           nextArena: this.arenaNumber + 1,
           isBetweenArenas: true,
+          isCoop,
+          readyCount: isCoop ? readyCount : undefined,
+          totalPlayers: isCoop ? connectedCount : undefined,
+          localReady: isCoop ? localReady : undefined,
+          readyTimerSec: isCoop ? readyTimerSec : undefined,
         },
       );
     } else if (this.mode === 'title') {
@@ -1970,7 +3645,7 @@ export class Game {
         this.userStatus,
         this.leaderboardState,
       );
-    } else if (this.mode === 'paused') {
+    } else if (this.mode === 'paused' || this.coopLocalPaused) {
       this.pauseMenu.render(ctx, this.width, this.height, this.worldTime);
     } else if (this.mode === 'level_clear') {
       this.renderCenterBanner(
@@ -2178,14 +3853,19 @@ export class Game {
     ctx.font = '800 14px ui-sans-serif, system-ui, sans-serif';
     ctx.fillText(`ARENA ${this.arenaNumber} · ${this.level.name}`, this.width - 26, 35);
 
-    const range = this.level.enemyLevelRange ?? getArenaEnemyLevelRange(this.arenaNumber);
+    const range =
+      this.level.enemyLevelRange ??
+      getArenaEnemyLevelRange(this.arenaNumber, this.getActivePlayerCount());
+    const waveTotal = this.coopRole === 'client' ? this.clientWaveTotal : this.level.waves.length;
+    const enemyCount =
+      this.coopRole === 'client' ? this.clientEnemyCache.size : this.enemies.length;
     const waveStatus = this.arenaCleared
       ? 'PORTAL ABIERTO'
-      : `OLEADA ${Math.min(this.waveIndex + 1, this.level.waves.length)}/${this.level.waves.length}`;
+      : `OLEADA ${Math.min(this.waveIndex + 1, waveTotal)}/${waveTotal}`;
     ctx.fillStyle = this.arenaCleared ? '#86efac' : '#bae6fd';
     ctx.font = '700 11.5px ui-sans-serif, system-ui, sans-serif';
     ctx.fillText(
-      `NV. ${range.min}–${range.max}  ·  ${waveStatus}  ·  ENEMIGOS: ${this.enemies.length}`,
+      `NV. ${range.min}–${range.max}  ·  ${waveStatus}  ·  ENEMIGOS: ${enemyCount}`,
       this.width - 26,
       56,
     );
@@ -2217,7 +3897,9 @@ export class Game {
     }
 
     // Boss HP Bar
-    const boss = this.enemies.find((e) => !e.dead && e.kind === 'boss');
+    const bossList =
+      this.coopRole === 'client' ? Array.from(this.clientEnemyCache.values()) : this.enemies;
+    const boss = bossList.find((e) => !e.dead && e.kind === 'boss');
     if (boss) {
       const barW = 420;
       const bx = (this.width - barW) * 0.5;

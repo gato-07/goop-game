@@ -1,4 +1,4 @@
-import type { PickupKind, Rect } from '../engine/types';
+import type { PickupKind, Rect, Vec2 } from '../engine/types';
 
 export class Pickup {
   public readonly kind: PickupKind;
@@ -23,13 +23,37 @@ export class Pickup {
     };
   }
 
-  update(dt: number, magnetX?: number, magnetY?: number): void {
+  update(dt: number, magnetXOrTargets?: number | readonly Vec2[], magnetY?: number): void {
     this.animTime += dt * 4;
-    if (this.collected || magnetX === undefined || magnetY === undefined) return;
-    const dx = magnetX - this.x;
-    const dy = magnetY - this.y;
-    const dist = Math.hypot(dx, dy);
+    if (this.collected || magnetXOrTargets === undefined) return;
+
     const magnetRange = 115;
+    let targetX: number | null = null;
+    let targetY: number | null = null;
+
+    if (Array.isArray(magnetXOrTargets)) {
+      let bestDistSq = magnetRange * magnetRange;
+      for (let i = 0; i < magnetXOrTargets.length; i++) {
+        const candidate = magnetXOrTargets[i];
+        const ddx = candidate.x - this.x;
+        const ddy = candidate.y - this.y;
+        const distSq = ddx * ddx + ddy * ddy;
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq;
+          targetX = candidate.x;
+          targetY = candidate.y;
+        }
+      }
+    } else if (typeof magnetXOrTargets === 'number' && typeof magnetY === 'number') {
+      targetX = magnetXOrTargets;
+      targetY = magnetY;
+    }
+
+    if (targetX === null || targetY === null) return;
+
+    const dx = targetX - this.x;
+    const dy = targetY - this.y;
+    const dist = Math.hypot(dx, dy);
     if (dist > 0.5 && dist < magnetRange) {
       const pull = 1 - dist / magnetRange;
       const speed = 150 + pull * 340;

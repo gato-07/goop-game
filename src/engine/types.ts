@@ -195,3 +195,15 @@ export interface FloatingText {
   maxLife: number;
   scale: number;
 }
+
+export type CoopRole = 'solo' | 'host' | 'client';
+
+export type PlayerLifeState = 'alive' | 'downed';
+
+export interface CoopPlayerPalette {
+  slotIndex: 0 | 1 | 2 | 3;
+  label: string;
+  nameColor: string;
+  ringColor: string;
+  badgeBg: string;
+}

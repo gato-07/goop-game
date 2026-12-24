@@ -491,6 +491,15 @@ export class SoundEngine {
     pairOsc.stop(start + pairDur + 0.03);
   }
 
+  public unlock(): void {
+    if (this.muted || typeof window === 'undefined') return;
+    try {
+      this.ensureContext();
+    } catch {
+      // Ignore AudioContext unlock failures on restricted mobile browsers.
+    }
+  }
+
   toggleMute(): boolean {
     this.muted = !this.muted;
     return this.muted;

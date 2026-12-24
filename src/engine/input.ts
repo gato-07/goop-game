@@ -56,15 +56,21 @@ export class InputManager {
   public mouseX = 0;
   public mouseY = 0;
   public hasMouseMoved = false;
+  public touchMode = false;
+  public virtualAimAngle: number | null = null;
 
   private heldCodes = new Set<string>();
   private downActions = new Set<Action>();
   private prevDownActions = new Set<Action>();
   private queuedPressed = new Set<Action>();
+  private virtualQueuedPressed = new Set<Action>();
+  private virtualMove: Vec2 = { x: 0, y: 0 };
+  private virtualHeld = new Set<Action>();
+  private lastTouchTime = -Infinity;
   private pendingClick: Vec2 | null = null;
   private canvas: HTMLCanvasElement | null = null;
 
-  private readonly mapClientToCanvas = (e: MouseEvent): Vec2 => {
+  private readonly mapClientToCanvas = (e: { clientX: number; clientY: number }): Vec2 => {
     if (!this.canvas) {
       return { x: e.clientX, y: e.clientY };
     }
@@ -110,9 +116,27 @@ export class InputManager {
     this.downActions.clear();
     this.queuedPressed.clear();
     this.pendingClick = null;
+    this.clearVirtualInputs();
+  };
+
+  private readonly onTouchStart = (e: TouchEvent): void => {
+    if (e.cancelable) {
+      e.preventDefault();
+    }
+    this.touchMode = true;
+    this.lastTouchTime = performance.now();
+    const touch = e.changedTouches[0];
+    if (touch) {
+      const pos = this.mapClientToCanvas(touch);
+      this.mouseX = pos.x;
+      this.mouseY = pos.y;
+      this.pendingClick = { x: pos.x, y: pos.y };
+    }
   };
 
   private readonly onMouseMove = (e: MouseEvent): void => {
+    if (performance.now() - this.lastTouchTime < 800) return;
+    this.touchMode = false;
     const pos = this.mapClientToCanvas(e);
     this.mouseX = pos.x;
     this.mouseY = pos.y;
@@ -120,6 +144,8 @@ export class InputManager {
   };
 
   private readonly onMouseDown = (e: MouseEvent): void => {
+    if (performance.now() - this.lastTouchTime < 800) return;
+    this.touchMode = false;
     const pos = this.mapClientToCanvas(e);
     this.mouseX = pos.x;
     this.mouseY = pos.y;
@@ -148,6 +174,7 @@ export class InputManager {
       this.canvas = canvas;
       canvas.addEventListener('mousemove', this.onMouseMove);
       canvas.addEventListener('mousedown', this.onMouseDown);
+      canvas.addEventListener('touchstart', this.onTouchStart, { passive: false });
       canvas.addEventListener('contextmenu', this.onContextMenu);
     }
   }
@@ -159,10 +186,60 @@ export class InputManager {
     if (this.canvas) {
       this.canvas.removeEventListener('mousemove', this.onMouseMove);
       this.canvas.removeEventListener('mousedown', this.onMouseDown);
+      this.canvas.removeEventListener('touchstart', this.onTouchStart);
       this.canvas.removeEventListener('contextmenu', this.onContextMenu);
       this.canvas = null;
     }
     this.pendingClick = null;
+    this.clearVirtualInputs();
+  }
+
+  setTouchMode(enabled: boolean): void {
+    this.touchMode = enabled;
+  }
+
+  setVirtualMove(x: number, y: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      this.virtualMove = { x: 0, y: 0 };
+      return;
+    }
+    const mag = Math.hypot(x, y);
+    if (mag < 0.08) {
+      this.virtualMove = { x: 0, y: 0 };
+      return;
+    }
+    if (mag > 1) {
+      this.virtualMove = { x: x / mag, y: y / mag };
+      return;
+    }
+    this.virtualMove = { x, y };
+  }
+
+  setVirtualAim(angle: number | null): void {
+    this.virtualAimAngle = angle !== null && Number.isFinite(angle) ? angle : null;
+  }
+
+  pressVirtualAction(action: Action): void {
+    this.queuedPressed.add(action);
+    this.virtualQueuedPressed.add(action);
+  }
+
+  setVirtualActionHeld(action: Action, held: boolean): void {
+    if (held) {
+      this.virtualHeld.add(action);
+    } else {
+      this.virtualHeld.delete(action);
+    }
+  }
+
+  clearVirtualInputs(): void {
+    this.virtualMove = { x: 0, y: 0 };
+    this.virtualAimAngle = null;
+    this.virtualHeld.clear();
+    for (const action of this.virtualQueuedPressed) {
+      this.queuedPressed.delete(action);
+    }
+    this.virtualQueuedPressed.clear();
   }
 
   update(): void {
@@ -175,10 +252,14 @@ export class InputManager {
         this.downActions.add(action);
       }
     }
+    for (const action of this.virtualHeld) {
+      this.downActions.add(action);
+    }
   }
 
   consumeQueued(): void {
     this.queuedPressed.clear();
+    this.virtualQueuedPressed.clear();
   }
 
   consumeClick(): Vec2 | null {
@@ -211,6 +292,14 @@ export class InputManager {
   }
 
   getMoveVector(): Vec2 {
-    return normalize(this.getAxisX(), this.getAxisY());
+    const kx = this.getAxisX();
+    const ky = this.getAxisY();
+    if (kx !== 0 || ky !== 0) {
+      return normalize(kx, ky);
+    }
+    if (Math.hypot(this.virtualMove.x, this.virtualMove.y) > 0.08) {
+      return { x: this.virtualMove.x, y: this.virtualMove.y };
+    }
+    return { x: 0, y: 0 };
   }
 }

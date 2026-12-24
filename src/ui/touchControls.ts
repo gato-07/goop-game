@@ -1,0 +1,595 @@
+export type TouchAction = 'melee' | 'shoot' | 'dash' | 'swapWeapon' | 'special' | 'pause' | 'mute';
+
+export interface TouchInputSink {
+  setTouchMode(enabled: boolean): void;
+  setVirtualMove(x: number, y: number): void;
+  pressVirtualAction(action: TouchAction): void;
+  onFirstGesture?: () => void;
+}
+
+export interface TouchControlsHudState {
+  visible: boolean;
+  weapon: 'blade' | 'whip';
+  muted: boolean;
+  specialReady: boolean;
+  specialCooldownSec: number;
+  dashReady: boolean;
+  canShoot: boolean;
+}
+
+interface ButtonBinding {
+  action: TouchAction;
+  el: HTMLElement;
+  repeatMs: number | null;
+  activeIds: Set<number>;
+  intervalId: ReturnType<typeof setInterval> | null;
+}
+
+interface JoystickOrigin {
+  cx: number;
+  cy: number;
+  maxRadius: number;
+}
+
+const MELEE_REPEAT_MS = 150;
+const SHOOT_REPEAT_MS = 240;
+
+const WEAPON_LABELS: Record<'blade' | 'whip', string> = {
+  blade: 'ESPADA',
+  whip: 'LÁTIGO',
+};
+
+const SPECIAL_LABELS: Record<'blade' | 'whip', string> = {
+  blade: 'ABANICO',
+  whip: 'RÁFAGA',
+};
+
+function normalizeZero(value: number): number {
+  return value === 0 ? 0 : value;
+}
+
+function preventEventDefault(event: Event): void {
+  if (typeof event.preventDefault === 'function' && event.cancelable !== false) {
+    event.preventDefault();
+  }
+}
+
+export function computeJoystickVector(
+  dx: number,
+  dy: number,
+  maxRadius: number,
+  deadzone = 0.08,
+): { x: number; y: number; clampedDx: number; clampedDy: number } {
+  if (
+    !Number.isFinite(dx) ||
+    !Number.isFinite(dy) ||
+    !Number.isFinite(maxRadius) ||
+    maxRadius <= 0
+  ) {
+    return { x: 0, y: 0, clampedDx: 0, clampedDy: 0 };
+  }
+
+  const dist = Math.hypot(dx, dy);
+  if (dist === 0) {
+    return { x: 0, y: 0, clampedDx: 0, clampedDy: 0 };
+  }
+
+  const safeDeadzone = Number.isFinite(deadzone) ? Math.min(Math.max(deadzone, 0), 0.99) : 0.08;
+  const rawMag = dist / maxRadius;
+  if (rawMag < safeDeadzone) {
+    return { x: 0, y: 0, clampedDx: 0, clampedDy: 0 };
+  }
+
+  const scale = dist > maxRadius ? maxRadius / dist : 1;
+  const clampedDx = normalizeZero(dx * scale);
+  const clampedDy = normalizeZero(dy * scale);
+  return {
+    x: normalizeZero(clampedDx / maxRadius),
+    y: normalizeZero(clampedDy / maxRadius),
+    clampedDx,
+    clampedDy,
+  };
+}
+
+export function isTouchCapableDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) {
+    return true;
+  }
+  if ('ontouchstart' in window) {
+    return true;
+  }
+  if (typeof window.matchMedia === 'function') {
+    return Boolean(window.matchMedia('(pointer: coarse)')?.matches);
+  }
+  return false;
+}
+
+export class TouchControlsController {
+  private sink: TouchInputSink | null = null;
+  private mobileActive = false;
+  private firstGestureFired = false;
+  private lastHudState: TouchControlsHudState | null = null;
+
+  private root: HTMLElement | null = null;
+  private joystick: HTMLElement | null = null;
+  private knob: HTMLElement | null = null;
+  private weaponLabel: HTMLElement | null = null;
+  private specialLabel: HTMLElement | null = null;
+  private specialCd: HTMLElement | null = null;
+  private btnSpecial: HTMLElement | null = null;
+  private btnDash: HTMLElement | null = null;
+  private btnShoot: HTMLElement | null = null;
+  private btnMute: HTMLElement | null = null;
+
+  private joystickPointerId: number | null = null;
+  private joystickOrigin: JoystickOrigin | null = null;
+  private buttons: ButtonBinding[] = [];
+  private cleanups: Array<() => void> = [];
+
+  public attach(sink: TouchInputSink): void {
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
+      return;
+    }
+
+    if (this.sink !== null) {
+      this.detach();
+    }
+
+    const root = document.getElementById('touch-controls');
+    if (!root) {
+      return;
+    }
+
+    this.sink = sink;
+    this.root = root;
+    this.joystick = document.getElementById('touch-joystick');
+    this.knob = document.getElementById('touch-joystick-knob');
+    this.weaponLabel = document.getElementById('touch-weapon-label');
+    this.specialLabel = document.getElementById('touch-special-label');
+    this.specialCd = document.getElementById('touch-special-cd');
+    this.btnSpecial = document.getElementById('touch-btn-special');
+    this.btnDash = document.getElementById('touch-btn-dash');
+    this.btnShoot = document.getElementById('touch-btn-shoot');
+    this.btnMute = document.getElementById('touch-btn-mute');
+
+    this.buttons = [];
+    this.registerButton('touch-btn-attack', 'melee', MELEE_REPEAT_MS);
+    this.registerButton('touch-btn-shoot', 'shoot', SHOOT_REPEAT_MS);
+    this.registerButton('touch-btn-dash', 'dash', null);
+    this.registerButton('touch-btn-weapon', 'swapWeapon', null);
+    this.registerButton('touch-btn-special', 'special', null);
+    this.registerButton('touch-btn-pause', 'pause', null);
+    this.registerButton('touch-btn-mute', 'mute', null);
+
+    this.mobileActive = false;
+    this.firstGestureFired = false;
+
+    const usePointerEvents = 'PointerEvent' in window;
+    this.bindRootContextMenu(root);
+    this.bindHybridTouchDetection();
+    this.bindGlobalSafetyEvents();
+    this.bindJoystickEvents(usePointerEvents);
+    this.bindButtonEvents(usePointerEvents);
+
+    if (isTouchCapableDevice()) {
+      this.enableMobileMode();
+    }
+  }
+
+  public detach(): void {
+    for (const cleanup of this.cleanups) {
+      cleanup();
+    }
+    this.cleanups = [];
+
+    this.resetAllInputs();
+
+    if (this.root) {
+      this.root.classList.add('hidden');
+      this.root.setAttribute('aria-hidden', 'true');
+    }
+
+    if (typeof document !== 'undefined') {
+      document.body?.classList.remove('mobile-view');
+    }
+
+    this.mobileActive = false;
+    this.firstGestureFired = false;
+    this.lastHudState = null;
+    this.sink = null;
+    this.root = null;
+    this.joystick = null;
+    this.knob = null;
+    this.weaponLabel = null;
+    this.specialLabel = null;
+    this.specialCd = null;
+    this.btnSpecial = null;
+    this.btnDash = null;
+    this.btnShoot = null;
+    this.btnMute = null;
+    this.buttons = [];
+  }
+
+  public isMobileActive(): boolean {
+    return this.mobileActive;
+  }
+
+  public syncHudState(state: TouchControlsHudState): void {
+    this.lastHudState = state;
+    const shouldShow = state.visible && this.mobileActive;
+
+    if (this.root) {
+      this.root.classList.toggle('hidden', !shouldShow);
+      this.root.setAttribute('aria-hidden', String(!shouldShow));
+    }
+
+    if (!shouldShow) {
+      this.resetAllInputs();
+    }
+
+    if (this.weaponLabel) {
+      this.weaponLabel.textContent = WEAPON_LABELS[state.weapon];
+    }
+
+    if (this.specialLabel) {
+      this.specialLabel.textContent = SPECIAL_LABELS[state.weapon];
+    }
+
+    if (this.specialCd) {
+      if (state.specialReady) {
+        this.specialCd.textContent = '';
+      } else {
+        const sec = Math.max(0, Number.isFinite(state.specialCooldownSec) ? state.specialCooldownSec : 0);
+        this.specialCd.textContent = sec > 0 ? `${sec.toFixed(1)}s` : '';
+      }
+    }
+
+    if (this.btnSpecial) {
+      this.btnSpecial.classList.toggle('on-cooldown', !state.specialReady);
+      this.btnSpecial.setAttribute('aria-disabled', String(!state.specialReady));
+    }
+
+    if (this.btnDash) {
+      this.btnDash.classList.toggle('on-cooldown', !state.dashReady);
+      this.btnDash.setAttribute('aria-disabled', String(!state.dashReady));
+    }
+
+    if (this.btnShoot) {
+      this.btnShoot.classList.toggle('no-energy', !state.canShoot);
+      this.btnShoot.setAttribute('aria-disabled', String(!state.canShoot));
+    }
+
+    if (this.btnMute) {
+      this.btnMute.textContent = state.muted ? 'MUTE' : 'SFX';
+      this.btnMute.classList.toggle('muted', state.muted);
+      this.btnMute.setAttribute('aria-pressed', String(state.muted));
+    }
+  }
+
+  private registerButton(elementId: string, action: TouchAction, repeatMs: number | null): void {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    this.buttons.push({
+      action,
+      el,
+      repeatMs,
+      activeIds: new Set<number>(),
+      intervalId: null,
+    });
+  }
+
+  private enableMobileMode(): void {
+    if (this.mobileActive) return;
+    this.mobileActive = true;
+    if (typeof document !== 'undefined') {
+      document.body?.classList.add('mobile-view');
+    }
+    this.sink?.setTouchMode(true);
+    if (this.lastHudState) {
+      this.syncHudState(this.lastHudState);
+    }
+  }
+
+  private fireFirstGesture(): void {
+    if (this.firstGestureFired) return;
+    this.firstGestureFired = true;
+    this.sink?.onFirstGesture?.();
+  }
+
+  private addListener(
+    target: EventTarget,
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: AddEventListenerOptions,
+  ): void {
+    target.addEventListener(type, listener, options);
+    this.cleanups.push(() => {
+      target.removeEventListener(type, listener, options);
+    });
+  }
+
+  private bindRootContextMenu(root: HTMLElement): void {
+    this.addListener(root, 'contextmenu', (event: Event) => {
+      preventEventDefault(event);
+    });
+  }
+
+  private bindHybridTouchDetection(): void {
+    this.addListener(
+      window,
+      'touchstart',
+      () => {
+        this.enableMobileMode();
+        this.fireFirstGesture();
+      },
+      { passive: true },
+    );
+  }
+
+  private bindGlobalSafetyEvents(): void {
+    this.addListener(window, 'blur', () => {
+      this.resetAllInputs();
+    });
+
+    this.addListener(document, 'visibilitychange', () => {
+      if (document.hidden) {
+        this.resetAllInputs();
+      }
+    });
+  }
+
+  private bindJoystickEvents(usePointerEvents: boolean): void {
+    const joystick = this.joystick;
+    if (!joystick) return;
+
+    if (usePointerEvents) {
+      this.addListener(
+        joystick,
+        'pointerdown',
+        (event: Event) => {
+          const pe = event as PointerEvent;
+          preventEventDefault(pe);
+          if (pe.pointerType === 'touch') {
+            this.enableMobileMode();
+          }
+          this.fireFirstGesture();
+          if (this.joystickPointerId !== null) return;
+          this.capturePointerSafe(joystick, pe.pointerId);
+          this.startJoystick(pe.pointerId, pe.clientX, pe.clientY);
+        },
+        { passive: false },
+      );
+
+      this.addListener(
+        window,
+        'pointermove',
+        (event: Event) => {
+          const pe = event as PointerEvent;
+          if (this.joystickPointerId !== pe.pointerId) return;
+          preventEventDefault(pe);
+          this.updateJoystick(pe.clientX, pe.clientY);
+        },
+        { passive: false },
+      );
+
+      const handlePointerEnd = (event: Event) => {
+        const pe = event as PointerEvent;
+        if (this.joystickPointerId !== pe.pointerId) return;
+        this.releasePointerSafe(joystick, pe.pointerId);
+        this.resetJoystick();
+      };
+
+      this.addListener(window, 'pointerup', handlePointerEnd);
+      this.addListener(window, 'pointercancel', handlePointerEnd);
+      this.addListener(joystick, 'lostpointercapture', handlePointerEnd);
+      return;
+    }
+
+    this.addListener(
+      joystick,
+      'touchstart',
+      (event: Event) => {
+        const te = event as TouchEvent;
+        preventEventDefault(te);
+        this.enableMobileMode();
+        this.fireFirstGesture();
+        if (this.joystickPointerId !== null) return;
+        const touch = te.changedTouches?.[0];
+        if (!touch) return;
+        this.startJoystick(touch.identifier, touch.clientX, touch.clientY);
+      },
+      { passive: false },
+    );
+
+    this.addListener(
+      window,
+      'touchmove',
+      (event: Event) => {
+        if (this.joystickPointerId === null) return;
+        const te = event as TouchEvent;
+        const touch = this.findTouchById(te.changedTouches, this.joystickPointerId);
+        if (!touch) return;
+        preventEventDefault(te);
+        this.updateJoystick(touch.clientX, touch.clientY);
+      },
+      { passive: false },
+    );
+
+    const handleTouchEnd = (event: Event) => {
+      if (this.joystickPointerId === null) return;
+      const te = event as TouchEvent;
+      if (!this.findTouchById(te.changedTouches, this.joystickPointerId)) return;
+      this.resetJoystick();
+    };
+
+    this.addListener(window, 'touchend', handleTouchEnd);
+    this.addListener(window, 'touchcancel', handleTouchEnd);
+  }
+
+  private bindButtonEvents(usePointerEvents: boolean): void {
+    for (const button of this.buttons) {
+      if (usePointerEvents) {
+        this.addListener(
+          button.el,
+          'pointerdown',
+          (event: Event) => {
+            const pe = event as PointerEvent;
+            preventEventDefault(pe);
+            if (pe.pointerType === 'touch') {
+              this.enableMobileMode();
+            }
+            this.fireFirstGesture();
+            this.capturePointerSafe(button.el, pe.pointerId);
+            this.pressButton(button, pe.pointerId);
+          },
+          { passive: false },
+        );
+
+        const handlePointerEnd = (event: Event) => {
+          const pe = event as PointerEvent;
+          if (!button.activeIds.has(pe.pointerId)) return;
+          this.releasePointerSafe(button.el, pe.pointerId);
+          this.releaseButton(button, pe.pointerId);
+        };
+
+        this.addListener(window, 'pointerup', handlePointerEnd);
+        this.addListener(window, 'pointercancel', handlePointerEnd);
+        this.addListener(button.el, 'lostpointercapture', handlePointerEnd);
+        continue;
+      }
+
+      this.addListener(
+        button.el,
+        'touchstart',
+        (event: Event) => {
+          const te = event as TouchEvent;
+          preventEventDefault(te);
+          this.enableMobileMode();
+          this.fireFirstGesture();
+          const list = te.changedTouches;
+          if (!list) return;
+          for (let i = 0; i < list.length; i += 1) {
+            this.pressButton(button, list[i].identifier);
+          }
+        },
+        { passive: false },
+      );
+
+      const handleTouchEnd = (event: Event) => {
+        const te = event as TouchEvent;
+        const list = te.changedTouches;
+        if (!list) return;
+        for (let i = 0; i < list.length; i += 1) {
+          this.releaseButton(button, list[i].identifier);
+        }
+      };
+
+      this.addListener(window, 'touchend', handleTouchEnd);
+      this.addListener(window, 'touchcancel', handleTouchEnd);
+    }
+  }
+
+  private startJoystick(id: number, clientX: number, clientY: number): void {
+    const joystick = this.joystick;
+    if (!joystick) return;
+    const rect =
+      typeof joystick.getBoundingClientRect === 'function'
+        ? joystick.getBoundingClientRect()
+        : { left: 0, top: 0, width: 0, height: 0 };
+    const minSide = Math.min(rect.width, rect.height);
+    this.joystickOrigin = {
+      cx: rect.left + rect.width / 2,
+      cy: rect.top + rect.height / 2,
+      maxRadius: minSide > 0 ? minSide * 0.4 : 0,
+    };
+    this.joystickPointerId = id;
+    joystick.classList.add('pressed');
+    this.updateJoystick(clientX, clientY);
+  }
+
+  private updateJoystick(clientX: number, clientY: number): void {
+    const origin = this.joystickOrigin;
+    if (!origin) return;
+    const vec = computeJoystickVector(clientX - origin.cx, clientY - origin.cy, origin.maxRadius);
+    if (this.knob?.style) {
+      this.knob.style.transform = `translate3d(${vec.clampedDx}px, ${vec.clampedDy}px, 0px)`;
+    }
+    this.sink?.setVirtualMove(vec.x, vec.y);
+  }
+
+  private resetJoystick(): void {
+    this.joystickPointerId = null;
+    this.joystickOrigin = null;
+    this.joystick?.classList.remove('pressed');
+    if (this.knob?.style) {
+      this.knob.style.transform = 'translate3d(0px, 0px, 0px)';
+    }
+    this.sink?.setVirtualMove(0, 0);
+  }
+
+  private pressButton(button: ButtonBinding, id: number): void {
+    if (button.activeIds.has(id)) return;
+    const wasIdle = button.activeIds.size === 0;
+    button.activeIds.add(id);
+
+    if (!wasIdle) return;
+
+    button.el.classList.add('pressed');
+    this.sink?.pressVirtualAction(button.action);
+
+    if (button.repeatMs !== null) {
+      button.intervalId = setInterval(() => {
+        this.sink?.pressVirtualAction(button.action);
+      }, button.repeatMs);
+    }
+  }
+
+  private releaseButton(button: ButtonBinding, id: number): void {
+    if (!button.activeIds.delete(id)) return;
+    if (button.activeIds.size > 0) return;
+    this.clearButtonState(button);
+  }
+
+  private clearButtonState(button: ButtonBinding): void {
+    button.activeIds.clear();
+    if (button.intervalId !== null) {
+      clearInterval(button.intervalId);
+      button.intervalId = null;
+    }
+    button.el.classList.remove('pressed');
+  }
+
+  private resetAllInputs(): void {
+    this.resetJoystick();
+    for (const button of this.buttons) {
+      this.clearButtonState(button);
+    }
+  }
+
+  private capturePointerSafe(el: HTMLElement, pointerId: number): void {
+    try {
+      el.setPointerCapture?.(pointerId);
+    } catch {
+      // Synthetic events or detached nodes may throw; global window listeners still track release.
+    }
+  }
+
+  private releasePointerSafe(el: HTMLElement, pointerId: number): void {
+    try {
+      el.releasePointerCapture?.(pointerId);
+    } catch {
+      // Ignore release failures when capture was never established.
+    }
+  }
+
+  private findTouchById(touches: TouchList | undefined, id: number): Touch | null {
+    if (!touches) return null;
+    for (let i = 0; i < touches.length; i += 1) {
+      if (touches[i].identifier === id) {
+        return touches[i];
+      }
+    }
+    return null;
+  }
+}

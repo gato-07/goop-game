@@ -33,6 +33,7 @@ import {
   generateProceduralLevel,
 } from '../levels/proceduralMap';
 import { BuildMenuController } from '../render/buildMenu';
+import { EndScreenController } from '../render/endScreen';
 import { renderLevelMap } from '../render/mapRenderer';
 import { PauseMenuController } from '../render/pauseMenu';
 import {
@@ -66,6 +67,7 @@ import { getArenaEnemyLevelRange, rollEnemyLevelForArena } from '../systems/scal
 import { getWeaponSpecialConfig } from '../systems/specials';
 import { ELEMENT_CATALOG, PlayerBuild, type ComputedStats } from '../systems/stats';
 import type { AuthModalController } from '../ui/authModal';
+import type { TouchAction, TouchControlsController } from '../ui/touchControls';
 
 interface HitEnemyOptions {
   baseDamage: number;
@@ -91,7 +93,13 @@ export class Game {
   private readonly buildMenu = new BuildMenuController();
   private readonly titleMenu = new TitleMenuController();
   private readonly pauseMenu = new PauseMenuController();
+  private readonly endScreen = new EndScreenController();
   private readonly authModal: AuthModalController | null;
+  private readonly touchControls: TouchControlsController | null;
+
+  private readonly onFirstCanvasTouch = (): void => {
+    this.sound.unlock();
+  };
 
   private userStatus: TitleUserStatus = {
     authenticated: false,
@@ -199,9 +207,14 @@ export class Game {
     this.upgradeKeyQueue.push(e.code);
   };
 
-  constructor(canvas: HTMLCanvasElement, authModal?: AuthModalController) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    authModal?: AuthModalController,
+    touchControls?: TouchControlsController,
+  ) {
     this.canvas = canvas;
     this.authModal = authModal ?? null;
+    this.touchControls = touchControls ?? null;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       throw new Error('Could not initialize 2D canvas context');
@@ -245,6 +258,18 @@ export class Game {
 
   start(): void {
     this.input.attach(this.canvas);
+    this.canvas.addEventListener('touchstart', this.onFirstCanvasTouch, {
+      once: true,
+      passive: true,
+    });
+    this.touchControls?.attach({
+      setTouchMode: (enabled) => this.input.setTouchMode(enabled),
+      setVirtualMove: (x, y) => this.input.setVirtualMove(x, y),
+      pressVirtualAction: (action: TouchAction) => {
+        this.input.pressVirtualAction(action === 'swapWeapon' ? 'switchWeapon' : action);
+      },
+      onFirstGesture: () => this.sound.unlock(),
+    });
     window.addEventListener('keydown', this.onUpgradeKeyDown);
     void this.bootstrapSession();
     this.lastTimestamp = performance.now();
@@ -261,6 +286,8 @@ export class Game {
   stop(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.onUpgradeKeyDown);
+    this.canvas.removeEventListener('touchstart', this.onFirstCanvasTouch);
+    this.touchControls?.detach();
     this.canvas.style.cursor = 'default';
     this.input.detach();
   }
@@ -389,6 +416,59 @@ export class Game {
   }
 
   private update(dt: number): void {
+    this.updateInternal(dt);
+    this.syncTouchControls();
+  }
+
+  private syncTouchControls(): void {
+    if (!this.touchControls) return;
+    const visible = this.mode === 'playing' && !(this.authModal?.isOpen() ?? false);
+    this.touchControls.syncHudState({
+      visible,
+      weapon: this.player.activeWeapon,
+      muted: this.sound.muted,
+      specialReady: this.player.isSpecialReady(),
+      specialCooldownSec: this.player.getSpecialCooldown(),
+      dashReady: this.player.getDashCooldown() <= 0,
+      canShoot: this.player.energy >= 22,
+    });
+  }
+
+  private updateTouchAutoAim(): void {
+    if (!this.input.touchMode) {
+      this.input.setVirtualAim(null);
+      return;
+    }
+    const maxRange =
+      this.input.isDown('shoot') ||
+      this.input.isPressed('shoot') ||
+      this.input.isDown('special') ||
+      this.input.isPressed('special')
+        ? 420
+        : 320;
+    let nearest: Enemy | null = null;
+    let nearestDist = maxRange;
+    for (const enemy of this.enemies) {
+      if (enemy.dead) continue;
+      const d = Math.hypot(
+        enemy.centerX - this.player.centerX,
+        enemy.centerY - this.player.centerY,
+      );
+      if (d <= nearestDist) {
+        nearestDist = d;
+        nearest = enemy;
+      }
+    }
+    if (nearest) {
+      this.input.setVirtualAim(
+        Math.atan2(nearest.centerY - this.player.centerY, nearest.centerX - this.player.centerX),
+      );
+    } else {
+      this.input.setVirtualAim(null);
+    }
+  }
+
+  private updateInternal(dt: number): void {
     this.worldTime += dt;
     this.input.update();
 
@@ -436,16 +516,53 @@ export class Game {
 
     if (this.mode === 'gameover' || this.mode === 'victory') {
       this.particles.update(dt);
+      if (!this.input.touchMode && this.input.hasMouseMoved) {
+        const hovered = this.endScreen.updateHover(
+          this.input.mouseX,
+          this.input.mouseY,
+          this.width,
+          this.height,
+        );
+        this.canvas.style.cursor = hovered ? 'pointer' : 'default';
+      } else {
+        this.canvas.style.cursor = 'default';
+      }
+      const click = this.input.consumeClick();
+      if (click) {
+        const action = this.endScreen.handleClick(click.x, click.y, this.width, this.height);
+        if (action === 'retry') {
+          this.sound.playCheckpoint();
+          this.endScreen.reset();
+          this.canvas.style.cursor = 'default';
+          this.loadArena(1, true);
+          this.mode = 'playing';
+          this.input.consumeQueued();
+          return;
+        }
+        if (action === 'menu') {
+          this.sound.playCheckpoint();
+          this.endScreen.reset();
+          this.titleMenu.reset();
+          this.titleKeyQueue = [];
+          this.canvas.style.cursor = 'default';
+          this.mode = 'title';
+          this.input.consumeQueued();
+          return;
+        }
+      }
       if (this.input.isPressed('pause')) {
+        this.endScreen.reset();
         this.titleMenu.reset();
         this.titleKeyQueue = [];
+        this.canvas.style.cursor = 'default';
         this.mode = 'title';
       } else if (this.input.isPressed('confirm') || this.input.isPressed('restart')) {
+        this.endScreen.reset();
+        this.canvas.style.cursor = 'default';
         this.loadArena(1, true);
         this.mode = 'playing';
       }
       this.input.consumeQueued();
-      this.input.consumeClick();
       return;
     }
 
@@ -504,6 +621,7 @@ export class Game {
 
     const stats = this.build.getStats(this.comboCount);
     this.player.syncStats(stats, 0);
+    this.updateTouchAutoAim();
 
     const playerOut = this.player.update(
       dt,
@@ -918,6 +1036,7 @@ export class Game {
   }
 
   private enterEndState(outcome: 'gameover' | 'victory'): void {
+    this.endScreen.reset();
     this.mode = outcome;
     if (this.runSubmitted) return;
     this.runSubmitted = true;
@@ -1859,20 +1978,21 @@ export class Game {
         `¡${this.level.name.toUpperCase()} DESPEJADO!`,
         `Puntaje: ${this.score}  ·  Orbes: ${this.build.orbs}  ·  Espacio / Enter para continuar`,
       );
-    } else if (this.mode === 'gameover') {
-      this.renderCenterBanner(
-        ctx,
-        'DERROTADO',
-        `Puntaje final: ${this.score}  ·  Espacio/R: reintentar  ·  Esc: inicio`,
-        this.getEndScoreStatusLine(),
-      );
-    } else if (this.mode === 'victory') {
-      this.renderCenterBanner(
-        ctx,
-        '¡VICTORIA TOTAL!',
-        `Has vencido al Rey Gloom  ·  Puntaje: ${this.score}  ·  Espacio: jugar  ·  Esc: inicio`,
-        this.getEndScoreStatusLine(),
-      );
+    } else if (this.mode === 'gameover' || this.mode === 'victory') {
+      const statusLine = this.getEndScoreStatusLine();
+      const statusTone =
+        this.runScoreStatus === 'saved_new_record'
+          ? 'ok'
+          : this.runScoreStatus === 'error'
+            ? 'error'
+            : 'neutral';
+      this.endScreen.render(ctx, this.width, this.height, {
+        victory: this.mode === 'victory',
+        score: this.score,
+        arena: this.arenaNumber,
+        statusLine: statusLine || null,
+        statusTone,
+      });
     }
   }
 
@@ -2124,17 +2244,19 @@ export class Game {
       ctx.restore();
     }
 
-    // Bottom-left concise controls hint
-    ctx.save();
-    ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
-    ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(
-      `WASD/Flechas · Ratón: Apuntar · J/Clic: Atacar · K/Clic der: Disparo · F: Especial · Shift/Esp: Dash · Q/1/2: Arma · P/Esc: Pausa · M: Audio (${this.sound.muted ? 'OFF' : 'ON'})`,
-      14,
-      this.height - 10,
-    );
-    ctx.restore();
+    // Bottom-left concise controls hint (desktop only)
+    if (!this.input.touchMode && !this.touchControls?.isMobileActive()) {
+      ctx.save();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
+      ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
+      ctx.fillText(
+        `WASD/Flechas · Ratón: Apuntar · J/Clic: Atacar · K/Clic der: Disparo · F: Especial · Shift/Esp: Dash · Q/1/2: Arma · P/Esc: Pausa · M: Audio (${this.sound.muted ? 'OFF' : 'ON'})`,
+        14,
+        this.height - 10,
+      );
+      ctx.restore();
+    }
   }
 
   private renderCenterBanner(

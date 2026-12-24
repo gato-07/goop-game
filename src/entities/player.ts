@@ -347,8 +347,10 @@ export class Player {
 
     const moveVec = input.getMoveVector();
 
-    // 360° aiming: mouse cursor when moved, otherwise movement direction
-    if (input.hasMouseMoved) {
+    // 360° aiming: virtual aim first, then desktop mouse when not in touch mode, else movement direction
+    if (input.virtualAimAngle !== null) {
+      this.aimAngle = input.virtualAimAngle;
+    } else if (!input.touchMode && input.hasMouseMoved) {
       const targetX = cameraX + input.mouseX;
       const targetY = cameraY + input.mouseY;
       const dx = targetX - this.centerX;

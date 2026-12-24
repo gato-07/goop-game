@@ -2,7 +2,13 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0c0e14" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
     <title>GOOP — Action Platformer</title>
   </head>
@@ -62,6 +68,39 @@
               Jugar como invitado (sin guardar récord)
             </button>
           </form>
+        </div>
+      </div>
+
+      <div id="touch-controls" class="touch-controls hidden" aria-hidden="true">
+        <div class="touch-top-bar">
+          <button type="button" id="touch-btn-pause" class="touch-btn touch-btn-util" aria-label="Pausa">II</button>
+          <button type="button" id="touch-btn-mute" class="touch-btn touch-btn-util" aria-label="Sonido">SFX</button>
+        </div>
+
+        <div class="touch-left-zone">
+          <div id="touch-joystick" class="touch-joystick" role="application" aria-label="Joystick de movimiento">
+            <div id="touch-joystick-knob" class="touch-joystick-knob"></div>
+          </div>
+        </div>
+
+        <div class="touch-right-zone">
+          <button type="button" id="touch-btn-weapon" class="touch-btn touch-btn-weapon" aria-label="Cambiar arma">
+            <span class="touch-btn-kicker">ARMA</span>
+            <span id="touch-weapon-label" class="touch-btn-sub">ESPADA</span>
+          </button>
+          <button type="button" id="touch-btn-dash" class="touch-btn touch-btn-dash" aria-label="Dash">
+            <span class="touch-btn-main">DASH</span>
+          </button>
+          <button type="button" id="touch-btn-shoot" class="touch-btn touch-btn-shoot" aria-label="Disparar">
+            <span class="touch-btn-main">TIRO</span>
+          </button>
+          <button type="button" id="touch-btn-special" class="touch-btn touch-btn-special" aria-label="Especial">
+            <span id="touch-special-label" class="touch-btn-main">ABANICO</span>
+            <span id="touch-special-cd" class="touch-btn-cd"></span>
+          </button>
+          <button type="button" id="touch-btn-attack" class="touch-btn touch-btn-attack" aria-label="Atacar">
+            <span class="touch-btn-main">ATAQUE</span>
+          </button>
         </div>
       </div>
     </div>

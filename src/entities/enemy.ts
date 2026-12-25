@@ -1,6 +1,6 @@
 import { approach, normalize } from '../engine/math';
 import { findWalkableSpawnAround, moveAndCollideTopDown } from '../engine/physics';
-import type { ElementType, EnemyKind, Facing, ParsedLevel, Rect } from '../engine/types';
+import { isBossEnemyKind, type ElementType, type EnemyKind, type Facing, type ParsedLevel, type Rect } from '../engine/types';
 import { getEnemyBiomeTheme, type EnemyBiomeTheme } from '../render/enemyPalettes';
 import { drawSantaHat } from '../render/christmasTheme';
 import { computeEnemyScaledStats } from '../systems/scaling';
@@ -13,6 +13,7 @@ export interface EnemyProjectileSpawn {
   radius: number;
   damage: number;
   color: string;
+  shape?: 'orb' | 'gift_bomb';
 }
 
 export interface EnemyUpdateOutput {
@@ -165,6 +166,7 @@ export class Enemy {
         this.stompImmune = true;
         break;
       case 'boss':
+      case 'grinch_boss':
         this.w = 64;
         this.h = 68;
         this.stompImmune = false;
@@ -224,9 +226,10 @@ export class Enemy {
 
   public applyStagger(duration: number): void {
     if (this.dead || !Number.isFinite(duration) || duration <= 0) return;
-    const effectiveDuration = this.kind === 'boss' ? duration * 0.5 : duration;
+    const isBoss = isBossEnemyKind(this.kind);
+    const effectiveDuration = isBoss ? duration * 0.5 : duration;
     this.staggerTimer = Math.max(this.staggerTimer, effectiveDuration);
-    if (this.kind !== 'boss' && (this.actionState === 'windup' || this.actionState === 'charge')) {
+    if (!isBoss && (this.actionState === 'windup' || this.actionState === 'charge')) {
       this.actionState = 'patrol';
       this.telegraphProgress = 0;
       this.aiTimer = Math.max(this.aiTimer, 0.5);
@@ -364,7 +367,7 @@ export class Enemy {
     this.hp = Math.max(0, this.hp - amount);
     this.hurtFlashTimer = 0.14;
     const kbResist =
-      this.kind === 'boss'
+      isBossEnemyKind(this.kind)
         ? 0.25
         : this.kind === 'bulwark'
           ? 0.2
@@ -445,7 +448,7 @@ export class Enemy {
     if (this.hurtFlashTimer > 0) {
       this.vx = approach(this.vx, 0, 600 * dt);
       this.vy = approach(this.vy, 0, 600 * dt);
-      if (this.kind !== 'jumper' && this.kind !== 'boss' && this.kind !== 'orbiter') {
+      if (this.kind !== 'jumper' && !isBossEnemyKind(this.kind) && this.kind !== 'orbiter') {
         this.jumpZ = approach(this.jumpZ, 0, 220 * dt);
       }
       moveAndCollideTopDown(this, level, dt);
@@ -861,6 +864,119 @@ export class Enemy {
         }
         break;
       }
+
+      case 'grinch_boss': {
+        const enraged = this.hp <= this.maxHp * 0.5;
+        this.aiTimer -= dt;
+        if (this.actionState === 'patrol') {
+          const speed = (enraged ? 116 : 88) * speedMult;
+          this.vx = dirToPlayer.x * speed;
+          this.vy = dirToPlayer.y * speed;
+          if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+
+          if (this.aiTimer <= 0) {
+            const pattern = this.bossPatternIndex % 3;
+            this.bossPatternIndex += 1;
+            if (pattern === 0) {
+              this.bossAttackKind = 'spread';
+              this.actionState = 'windup';
+              this.aiTimer = enraged ? 0.34 : 0.48;
+              this.vx = 0;
+              this.vy = 0;
+            } else if (pattern === 1) {
+              this.leapDirX = dirToPlayer.x || this.facing;
+              this.leapDirY = dirToPlayer.y;
+              this.jumpTimer = 0;
+              this.jumpDuration = enraged ? 0.5 : 0.6;
+              this.actionState = 'leap';
+            } else {
+              this.bossAttackKind = 'ring';
+              this.actionState = 'windup';
+              this.aiTimer = enraged ? 0.38 : 0.54;
+              this.vx = 0;
+              this.vy = 0;
+            }
+          }
+        } else if (this.actionState === 'windup') {
+          this.vx = 0;
+          this.vy = 0;
+          if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+          if (this.aiTimer <= 0) {
+            if (this.bossAttackKind === 'ring') {
+              const count = enraged ? 12 : 8;
+              const orbSpeed = enraged ? 280 : 235;
+              for (let i = 0; i < count; i++) {
+                const a = (i * Math.PI * 2) / count + this.animTime * 0.45;
+                const isGift = i % 2 === 0;
+                projectiles.push({
+                  x: this.centerX + Math.cos(a) * 28,
+                  y: this.centerY + Math.sin(a) * 28,
+                  vx: Math.cos(a) * orbSpeed,
+                  vy: Math.sin(a) * orbSpeed,
+                  radius: 8,
+                  damage: this.projectileDamage,
+                  color: isGift ? (enraged ? '#ef4444' : theme.projectile) : '#22c55e',
+                  shape: isGift ? 'gift_bomb' : 'orb',
+                });
+              }
+            } else {
+              const baseAngle = Math.atan2(dy, dx);
+              const offsets = enraged ? [-0.44, -0.22, 0, 0.22, 0.44] : [-0.28, 0, 0.28];
+              const orbSpeed = enraged ? 310 : 265;
+              const festiveColors = ['#ef4444', '#22c55e', '#facc15'];
+              for (let i = 0; i < offsets.length; i++) {
+                const offset = offsets[i];
+                const a = baseAngle + offset;
+                projectiles.push({
+                  x: this.centerX + Math.cos(a) * 28,
+                  y: this.centerY + Math.sin(a) * 28,
+                  vx: Math.cos(a) * orbSpeed,
+                  vy: Math.sin(a) * orbSpeed,
+                  radius: 9,
+                  damage: this.projectileDamage,
+                  color: offset === 0 ? theme.projectile : festiveColors[i % festiveColors.length],
+                  shape: 'gift_bomb',
+                });
+              }
+            }
+            this.actionState = 'patrol';
+            this.aiTimer = enraged ? 1.1 : 1.55;
+          }
+        } else if (this.actionState === 'leap') {
+          this.jumpTimer += dt;
+          const progress = Math.min(1, this.jumpTimer / this.jumpDuration);
+          this.jumpZ = Math.sin(progress * Math.PI) * 60;
+          const leapSpeed = (enraged ? 270 : 215) * speedMult;
+          this.vx = this.leapDirX * leapSpeed;
+          this.vy = this.leapDirY * leapSpeed;
+
+          if (progress >= 1) {
+            this.jumpZ = 0;
+            landedShockwave = true;
+            const ringCount = enraged ? 10 : 6;
+            const orbSpeed = enraged ? 260 : 215;
+            const burstColors = ['#ef4444', '#22c55e', theme.projectileAlt];
+            for (let i = 0; i < ringCount; i++) {
+              const a = (i * Math.PI * 2) / ringCount;
+              projectiles.push({
+                x: this.centerX + Math.cos(a) * 26,
+                y: this.centerY + Math.sin(a) * 26,
+                vx: Math.cos(a) * orbSpeed,
+                vy: Math.sin(a) * orbSpeed,
+                radius: 7.5,
+                damage: this.projectileDamage,
+                color: burstColors[i % burstColors.length],
+                shape: 'orb',
+              });
+            }
+            this.actionState = 'patrol';
+            this.aiTimer = enraged ? 0.95 : 1.35;
+            this.vx = 0;
+            this.vy = 0;
+          }
+        }
+        break;
+      }
     }
 
     if (!this.dead) {
@@ -983,6 +1099,8 @@ export class Enemy {
       this.renderCharger(ctx, flash, theme);
     } else if (this.kind === 'boss') {
       this.renderBoss(ctx, flash, theme);
+    } else if (this.kind === 'grinch_boss') {
+      this.renderGrinchBoss(ctx, flash, theme);
     } else if (this.kind === 'orbiter') {
       this.renderOrbiter(ctx, flash, theme);
     } else if (this.kind === 'bulwark') {
@@ -999,7 +1117,7 @@ export class Enemy {
 
     // Small health bar for damaged non-boss enemies
     const isDamaged = this.hp < this.maxHp;
-    if (this.kind !== 'boss' && isDamaged) {
+    if (!isBossEnemyKind(this.kind) && isDamaged) {
       const barW = this.w + 4;
       const bx = this.x - 2;
       const by = this.y - this.jumpZ - 20;
@@ -1010,7 +1128,7 @@ export class Enemy {
     }
 
     // Compact level badge above non-boss enemies
-    if (this.kind !== 'boss' && typeof ctx.fillText === 'function') {
+    if (!isBossEnemyKind(this.kind) && typeof ctx.fillText === 'function') {
       const label = `Nv.${this.enemyLevel}`;
       const badgeY = this.y - this.jumpZ - (isDamaged ? 29 : 21);
       const badgeH = 12;
@@ -1175,7 +1293,8 @@ export class Enemy {
 
   private renderGroundShadow(ctx: CanvasRenderingContext2D, cx: number, bottomY: number): void {
     ctx.save();
-    const baseRy = this.kind === 'boss' ? 8 : this.kind === 'bulwark' ? 6.4 : 4.2;
+    const isBoss = isBossEnemyKind(this.kind);
+    const baseRy = isBoss ? 8 : this.kind === 'bulwark' ? 6.4 : 4.2;
     const widthScale = this.kind === 'phantom' ? 0.4 : 0.52;
     if (this.jumpZ <= 1) {
       const rx = this.w * widthScale;
@@ -1186,7 +1305,7 @@ export class Enemy {
     } else {
       const airFactor = Math.max(0.35, 1 - this.jumpZ / 95);
       const rx = this.w * 0.42 * airFactor;
-      const ry = (this.kind === 'boss' ? 6 : 3.2) * airFactor;
+      const ry = (isBoss ? 6 : 3.2) * airFactor;
       ctx.fillStyle = `rgba(2, 6, 23, ${(0.24 * airFactor).toFixed(3)})`;
       ctx.beginPath();
       ctx.ellipse(cx, bottomY + 1.5, rx, ry, 0, 0, Math.PI * 2);
@@ -2767,6 +2886,409 @@ export class Enemy {
       withHolly: true,
       flash,
       pomScale: 1.1,
+    });
+  }
+
+  private renderGrinchBoss(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
+    const enraged = this.hp <= this.maxHp * 0.5;
+    const windup = this.actionState === 'windup';
+    const bob = Math.sin(this.animTime * (enraged ? 8.2 : 4.4)) * (enraged ? 3.2 : 2.1);
+    const step = this.actionState === 'leap' ? 3 : Math.sin(this.animTime * (enraged ? 11 : 6.5)) * 2.4;
+
+    // Enraged crackling lime-crimson aura + spark arcs
+    if (enraged) {
+      const auraR = 56 + Math.sin(this.animTime * 15) * 5;
+      const aura = ctx.createRadialGradient(0, -34 + bob, 12, 0, -34 + bob, auraR);
+      aura.addColorStop(0, 'rgba(163, 230, 53, 0.36)');
+      aura.addColorStop(0.5, 'rgba(239, 68, 68, 0.30)');
+      aura.addColorStop(1, 'rgba(127, 29, 29, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, -34 + bob, auraR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.lineWidth = 1.9;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let i = 0; i < 4; i++) {
+        const baseA = this.animTime * 4.4 + i * (Math.PI * 0.5);
+        const flicker = Math.sin(this.animTime * 30 + i * 2.7);
+        if (flicker < -0.15) continue;
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(190, 242, 100, 0.9)' : 'rgba(252, 165, 165, 0.88)';
+        const r1 = 29;
+        const r2 = 39 + flicker * 6;
+        const r3 = 47 + flicker * 5;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(baseA) * r1, -34 + bob + Math.sin(baseA) * r1);
+        ctx.lineTo(Math.cos(baseA + 0.16) * r2, -34 + bob + Math.sin(baseA + 0.16) * r2);
+        ctx.lineTo(Math.cos(baseA - 0.1) * r3, -34 + bob + Math.sin(baseA - 0.1) * r3);
+        ctx.stroke();
+      }
+    } else if (windup) {
+      const pulse = 38 + Math.sin(this.animTime * 22) * 4;
+      const chargeGlow = ctx.createRadialGradient(0, -34 + bob, 10, 0, -34 + bob, pulse);
+      chargeGlow.addColorStop(0, hexToRgba(theme.glow.soft, 0.34));
+      chargeGlow.addColorStop(1, hexToRgba(theme.projectile, 0));
+      ctx.fillStyle = chargeGlow;
+      ctx.beginPath();
+      ctx.arc(0, -34 + bob, pulse, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Bulging stolen crimson gift sack behind his back (x: -36..-12, y: -50..-6)
+    const sackSway = Math.sin(this.animTime * (enraged ? 9 : 4.8)) * 2;
+    const sackGrad = ctx.createLinearGradient(-36, -50 + bob, -12, -6 + bob);
+    if (flash) {
+      sackGrad.addColorStop(0, '#ffffff');
+      sackGrad.addColorStop(1, '#fecaca');
+    } else {
+      sackGrad.addColorStop(0, '#dc2626');
+      sackGrad.addColorStop(0.55, '#991b1b');
+      sackGrad.addColorStop(1, '#450a0a');
+    }
+    ctx.fillStyle = sackGrad;
+    ctx.beginPath();
+    ctx.moveTo(-14, -44 + bob);
+    ctx.quadraticCurveTo(-24, -50 + bob, -34 + sackSway, -42 + bob);
+    ctx.bezierCurveTo(-39 + sackSway, -28 + bob, -37 + sackSway, -12 + bob, -28, -6 + bob * 0.5);
+    ctx.quadraticCurveTo(-18, -5 + bob * 0.4, -12, -14 + bob * 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : '#450a0a';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Peeking gift box & biome-tinted glowing jewel out of the sack top
+    ctx.save();
+    ctx.translate(-25 + sackSway * 0.4, -48 + bob);
+    ctx.rotate(-0.32);
+    ctx.fillStyle = flash ? '#ffffff' : '#16a34a';
+    ctx.beginPath();
+    roundRectPath(ctx, -6, -6, 12, 10, 1.5);
+    ctx.fill();
+    ctx.strokeStyle = '#14532d';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(-1.5, -6, 3, 10);
+    ctx.fillRect(-6, -2.5, 12, 3);
+    ctx.restore();
+
+    // Biome-tinted stolen glowing jewel peeking from the sack mouth
+    const jewelX = -17.5 + sackSway * 0.3;
+    const jewelY = -49 + bob;
+    const jewelGlow = ctx.createRadialGradient(jewelX, jewelY, 1, jewelX, jewelY, 9);
+    jewelGlow.addColorStop(0, hexToRgba(theme.glow.soft, 0.72));
+    jewelGlow.addColorStop(1, hexToRgba(theme.arcane.mid, 0));
+    ctx.fillStyle = jewelGlow;
+    ctx.beginPath();
+    ctx.arc(jewelX, jewelY, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = flash ? '#ffffff' : theme.primary.light;
+    ctx.strokeStyle = theme.arcane.mid;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(jewelX, jewelY - 5);
+    ctx.lineTo(jewelX + 4.5, jewelY);
+    ctx.lineTo(jewelX, jewelY + 5);
+    ctx.lineTo(jewelX - 4.5, jewelY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Gold rope tie cinching the gift sack
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-29 + sackSway * 0.4, -40 + bob);
+    ctx.quadraticCurveTo(-21, -37 + bob, -13, -41 + bob);
+    ctx.stroke();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(-21, -39 + bob, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Shaggy dark furry legs and curling green feet
+    ctx.fillStyle = flash ? '#d9f99d' : '#365314';
+    ctx.strokeStyle = flash ? '#ffffff' : '#1a2e05';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    roundRectPath(ctx, -16 + step * 0.5, -12, 10, 11, 3.5);
+    roundRectPath(ctx, 5 - step * 0.5, -12, 10, 11, 3.5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = flash ? '#ecfccb' : '#4d7c0f';
+    ctx.beginPath();
+    ctx.ellipse(-10 + step * 0.5, -2.5, 8, 3.6, -0.05, 0, Math.PI * 2);
+    ctx.ellipse(11 - step * 0.5, -2.5, 8.5, 3.6, 0.08, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Bright velvet crimson stolen Santa coat torso
+    const coatGrad = ctx.createLinearGradient(-22, -40 + bob, 22, -8 + bob);
+    if (flash) {
+      coatGrad.addColorStop(0, '#ffffff');
+      coatGrad.addColorStop(1, '#fecaca');
+    } else if (enraged) {
+      coatGrad.addColorStop(0, '#ef4444');
+      coatGrad.addColorStop(0.55, '#b91c1c');
+      coatGrad.addColorStop(1, '#450a0a');
+    } else {
+      coatGrad.addColorStop(0, '#ef4444');
+      coatGrad.addColorStop(0.5, '#dc2626');
+      coatGrad.addColorStop(1, '#7f1d1d');
+    }
+    ctx.fillStyle = coatGrad;
+    ctx.beginPath();
+    ctx.moveTo(-17, -40 + bob);
+    ctx.bezierCurveTo(-24, -28 + bob * 0.7, -26, -15 + bob * 0.3, -22, -9 + bob * 0.2);
+    ctx.lineTo(22, -9 + bob * 0.2);
+    ctx.bezierCurveTo(26, -15 + bob * 0.3, 24, -28 + bob * 0.7, 17, -40 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : '#450a0a';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Fluffy white fur hem trim & center coat placket
+    ctx.fillStyle = flash ? '#ffffff' : '#f8fafc';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    roundRectPath(ctx, -23.5, -13.5 + bob * 0.2, 47, 7, 3.5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    roundRectPath(ctx, -4, -39 + bob, 8, 28 + bob * -0.8, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Black belt with ornate gold buckle & biome-tinted brooch
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-22.5, -24 + bob * 0.4, 45, 5.5);
+    ctx.fillStyle = '#facc15';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    roundRectPath(ctx, -6.5, -25.5 + bob * 0.4, 13, 8.5, 1.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-3.2, -23.2 + bob * 0.4, 6.4, 4);
+
+    // Biome-tinted stolen brooch on coat chest
+    ctx.fillStyle = flash ? '#ffffff' : theme.projectile;
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, -32.5 + bob * 0.8, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-1.2, -33.6 + bob * 0.8, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Arms with crimson sleeves, white fur cuffs, and green clawed hands
+    const armSwing = windup ? -0.35 : Math.sin(this.animTime * (enraged ? 10 : 5)) * 0.16;
+    const arms = [
+      { sx: -16, sy: -35 + bob, ex: -26, ey: -22 + bob, dir: -1 },
+      { sx: 15, sy: -35 + bob, ex: 27, ey: -24 + bob, dir: 1 },
+    ];
+    for (const arm of arms) {
+      ctx.save();
+      ctx.translate(arm.sx, arm.sy);
+      ctx.rotate(armSwing * arm.dir);
+      const ax = arm.ex - arm.sx;
+      const ay = arm.ey - arm.sy;
+      ctx.strokeStyle = flash ? '#ffffff' : '#dc2626';
+      ctx.lineWidth = 8.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(ax, ay);
+      ctx.stroke();
+
+      // White fur cuff
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(ax, ay, 5.6, 4.2, 0.2 * arm.dir, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Shaggy lime-green clawed hand
+      ctx.fillStyle = flash ? '#ecfccb' : '#65a30d';
+      ctx.strokeStyle = '#1a2e05';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(ax + 3.5 * arm.dir, ay + 2, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Fluffy fur collar around neck
+    ctx.fillStyle = flash ? '#ffffff' : '#f8fafc';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(0, -39 + bob, 18.5, 5.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Expressive Grinch head & face: shaggy pear-shaped lime-green head
+    const headGrad = ctx.createLinearGradient(-16, -66 + bob, 16, -34 + bob);
+    if (flash) {
+      headGrad.addColorStop(0, '#ffffff');
+      headGrad.addColorStop(1, '#d9f99d');
+    } else {
+      headGrad.addColorStop(0, '#a3e635');
+      headGrad.addColorStop(0.55, '#65a30d');
+      headGrad.addColorStop(1, '#365314');
+    }
+    ctx.fillStyle = headGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, -64 + bob);
+    ctx.bezierCurveTo(14, -64 + bob, 20, -56 + bob, 19, -49 + bob);
+    // Furry right cheek tuft
+    ctx.lineTo(25, -46 + bob);
+    ctx.lineTo(18, -42 + bob);
+    ctx.quadraticCurveTo(16, -35 + bob, 2, -35 + bob);
+    ctx.quadraticCurveTo(-15, -35 + bob, -19, -42 + bob);
+    // Furry left cheek tuft
+    ctx.lineTo(-26, -45 + bob);
+    ctx.lineTo(-19, -50 + bob);
+    ctx.bezierCurveTo(-19, -58 + bob, -13, -64 + bob, 0, -64 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : '#1a2e05';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Lighter furry crown-of-cheek highlights
+    ctx.fillStyle = flash ? '#ffffff' : 'rgba(217, 249, 157, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(-6, -54 + bob, 6.5, 3, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Piercing glowing yellow-gold slanted eyes with dark slit pupils
+    const eyeGlow = ctx.createRadialGradient(8, -51 + bob, 2, 8, -51 + bob, 15);
+    eyeGlow.addColorStop(0, enraged ? 'rgba(254, 240, 138, 0.52)' : 'rgba(253, 224, 71, 0.36)');
+    eyeGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = eyeGlow;
+    ctx.beginPath();
+    ctx.arc(8, -51 + bob, 15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Left eye (far side of slight turn)
+    ctx.fillStyle = enraged ? '#fef08a' : '#fde047';
+    ctx.strokeStyle = '#1a2e05';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-4, -55 + bob);
+    ctx.lineTo(6.5, -51.2 + bob);
+    ctx.lineTo(4.5, -48.2 + bob);
+    ctx.lineTo(-3.2, -50.2 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Right eye
+    ctx.beginPath();
+    ctx.moveTo(19, -54.5 + bob);
+    ctx.lineTo(10.5, -51.2 + bob);
+    ctx.lineTo(12.2, -48.2 + bob);
+    ctx.lineTo(18.5, -50 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Sharp dark slit pupils
+    ctx.fillStyle = '#09030f';
+    ctx.beginPath();
+    ctx.ellipse(2.6, -51 + bob, 1.1, 2.4, 0.25, 0, Math.PI * 2);
+    ctx.ellipse(14.8, -51 + bob, 1.1, 2.4, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Eye glints
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(1.8, -52 + bob, 0.9, 0, Math.PI * 2);
+    ctx.arc(14, -52 + bob, 0.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Menacing dark V-shaped furrowed eyebrows
+    ctx.strokeStyle = '#1a2e05';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-8, -59 + bob);
+    ctx.lineTo(8.5, -52.5 + bob);
+    ctx.lineTo(21, -58.5 + bob);
+    ctx.stroke();
+
+    // Dark green snout / nose
+    ctx.fillStyle = '#1a2e05';
+    ctx.beginPath();
+    ctx.ellipse(8.5, -47 + bob, 3.2, 2.2, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4d7c0f';
+    ctx.beginPath();
+    ctx.arc(7.6, -47.6 + bob, 0.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Wide wicked crooked Grinch smirk with grinning white fangs
+    ctx.strokeStyle = '#1a2e05';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-9, -42.5 + bob);
+    ctx.quadraticCurveTo(6, -34.5 + bob, 19.5, -43.5 + bob);
+    ctx.stroke();
+
+    ctx.fillStyle = '#09030f';
+    ctx.beginPath();
+    ctx.moveTo(-7, -42 + bob);
+    ctx.quadraticCurveTo(6, -34.5 + bob, 18.2, -42.8 + bob);
+    ctx.quadraticCurveTo(6, -39.5 + bob, -7, -42 + bob);
+    ctx.closePath();
+    ctx.fill();
+
+    // Grinning sharp white fangs
+    ctx.fillStyle = '#f8fafc';
+    const grinFangs = [-2, 3.5, 9, 14];
+    for (let i = 0; i < grinFangs.length; i++) {
+      const fx = grinFangs[i];
+      const len = i === 1 || i === 2 ? 3.8 : 2.9;
+      ctx.beginPath();
+      ctx.moveTo(fx - 1.5, -41.1 + bob);
+      ctx.lineTo(fx, -41.1 + len + bob);
+      ctx.lineTo(fx + 1.5, -41.1 + bob);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Oversized stolen Santa hat perched atop the Grinch's head
+    drawSantaHat(ctx, {
+      x: -1,
+      y: -62 + bob,
+      width: 42,
+      height: 28,
+      tilt: -0.18,
+      droop: Math.sin(this.animTime * (enraged ? 10 : 5)) * 4.5,
+      withHolly: true,
+      flash,
+      pomScale: 1.15,
     });
   }
 }

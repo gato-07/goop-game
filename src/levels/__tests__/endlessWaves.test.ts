@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { EnemyKind, WaveDefinition } from '../../engine/types';
-import { generateEndlessWaves, getArenaCycle, isBossArena } from '../endlessWaves';
+import { isBossEnemyKind, type EnemyKind, type WaveDefinition } from '../../engine/types';
+import {
+  ACTIVE_ENDLESS_BOSS_KIND,
+  generateEndlessWaves,
+  getArenaCycle,
+  isBossArena,
+} from '../endlessWaves';
 
 const NON_BOSS_KINDS: readonly EnemyKind[] = [
   'crawler',
@@ -30,14 +35,14 @@ function arenaTotal(waves: WaveDefinition[]): number {
 }
 
 function hasBoss(waves: WaveDefinition[]): boolean {
-  return waves.some((w) => w.spawns.some((s) => s.kind === 'boss'));
+  return waves.some((w) => w.spawns.some((s) => isBossEnemyKind(s.kind)));
 }
 
 function uniqueNonBossKinds(waves: WaveDefinition[]): Set<EnemyKind> {
   const seen = new Set<EnemyKind>();
   for (const w of waves) {
     for (const s of w.spawns) {
-      if (s.kind !== 'boss') seen.add(s.kind);
+      if (!isBossEnemyKind(s.kind)) seen.add(s.kind);
     }
   }
   return seen;
@@ -93,7 +98,7 @@ describe('endlessWaves', () => {
     for (const kind of NON_BOSS_KINDS) {
       expect(kinds3.has(kind)).toBe(true);
     }
-    expect(arena3[3].spawns.some((s) => s.kind === 'boss' && s.count === 1)).toBe(true);
+    expect(arena3[3].spawns.some((s) => s.kind === ACTIVE_ENDLESS_BOSS_KIND && s.count === 1)).toBe(true);
   });
 
   it('generates valid, bounded, progressive waves across endless arenas', () => {
@@ -127,7 +132,9 @@ describe('endlessWaves', () => {
 
       if (isBossArena(arena)) {
         const finalWave = waves[waves.length - 1];
-        expect(finalWave.spawns.some((s) => s.kind === 'boss' && s.count === 1)).toBe(true);
+        expect(
+          finalWave.spawns.some((s) => s.kind === ACTIVE_ENDLESS_BOSS_KIND && s.count === 1),
+        ).toBe(true);
       } else {
         expect(hasBoss(waves)).toBe(false);
       }
@@ -136,7 +143,7 @@ describe('endlessWaves', () => {
     for (const bossArena of [3, 6, 9, 12]) {
       const waves = generateEndlessWaves(bossArena, createSeededRng(bossArena * 17));
       const finalWave = waves[waves.length - 1];
-      const bossGroup = finalWave.spawns.find((s) => s.kind === 'boss');
+      const bossGroup = finalWave.spawns.find((s) => s.kind === ACTIVE_ENDLESS_BOSS_KIND);
       expect(bossGroup?.count).toBe(1);
       expect(finalWave.spawns.length).toBeGreaterThanOrEqual(2);
     }
@@ -183,7 +190,7 @@ describe('endlessWaves', () => {
 
         for (let wIdx = 0; wIdx < waves.length; wIdx++) {
           const wave = waves[wIdx];
-          const isBossWave = wave.spawns.some((s) => s.kind === 'boss');
+          const isBossWave = wave.spawns.some((s) => isBossEnemyKind(s.kind));
           const cap = isBossWave ? 28 : 26;
           expect(waveTotal(wave)).toBeLessThanOrEqual(cap);
 
@@ -193,8 +200,9 @@ describe('endlessWaves', () => {
           }
 
           if (isBossWave) {
-            const bossEntries = wave.spawns.filter((s) => s.kind === 'boss');
+            const bossEntries = wave.spawns.filter((s) => isBossEnemyKind(s.kind));
             expect(bossEntries).toHaveLength(1);
+            expect(bossEntries[0].kind).toBe(ACTIVE_ENDLESS_BOSS_KIND);
             expect(bossEntries[0].count).toBe(1);
           }
 

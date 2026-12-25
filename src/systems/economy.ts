@@ -1,4 +1,4 @@
-import type { EnemyKind } from '../engine/types';
+import { isBossEnemyKind, type EnemyKind } from '../engine/types';
 import { normalizePlayerCount } from './scaling';
 
 export const BASE_ORB_PICKUP_VALUE = 4;
@@ -33,7 +33,7 @@ export function getArenaClearScoreBonus(arenaNumber: number, remainingHp: number
 }
 
 export function rollEnemyOrbDropCount(kind: EnemyKind, rng: () => number = Math.random): number {
-  if (kind === 'boss') return 6;
+  if (isBossEnemyKind(kind)) return 6;
   if (kind === 'charger' || kind === 'bulwark') return 2;
   return rng() < 0.55 ? 1 : 0;
 }

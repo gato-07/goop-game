@@ -1,7 +1,9 @@
-import type { EnemyKind, WaveDefinition } from '../engine/types';
+import { isBossEnemyKind, type EnemyKind, type WaveDefinition } from '../engine/types';
 import { normalizePlayerCount } from '../systems/scaling';
 
-type NonBossEnemyKind = Exclude<EnemyKind, 'boss'>;
+export const ACTIVE_ENDLESS_BOSS_KIND: EnemyKind = 'grinch_boss';
+
+type NonBossEnemyKind = Exclude<EnemyKind, 'boss' | 'grinch_boss'>;
 
 const NON_BOSS_KINDS: readonly NonBossEnemyKind[] = [
   'crawler',
@@ -93,7 +95,7 @@ function mergeAndCapSpawns(
     let largestIdx = -1;
     let largestCount = 1;
     for (let i = 0; i < spawns.length; i++) {
-      if (spawns[i].kind !== 'boss' && spawns[i].count > largestCount) {
+      if (!isBossEnemyKind(spawns[i].kind) && spawns[i].count > largestCount) {
         largestCount = spawns[i].count;
         largestIdx = i;
       }
@@ -196,7 +198,7 @@ function buildBossWaveSpawns(
   if (arena <= 3) {
     return mergeAndCapSpawns(
       [
-        { kind: 'boss', count: 1 },
+        { kind: ACTIVE_ENDLESS_BOSS_KIND, count: 1 },
         { kind: 'crawler', count: 3 },
         { kind: 'spitter', count: 2 },
       ],
@@ -208,7 +210,7 @@ function buildBossWaveSpawns(
     const escortElite = pickOne(['charger', 'orbiter', 'bomber'] as const, rng);
     return mergeAndCapSpawns(
       [
-        { kind: 'boss', count: 1 },
+        { kind: ACTIVE_ENDLESS_BOSS_KIND, count: 1 },
         { kind: 'crawler', count: 3 },
         { kind: 'spitter', count: 2 },
         { kind: escortElite, count: 2 },
@@ -221,7 +223,7 @@ function buildBossWaveSpawns(
     const extraRanged = pickOne(['orbiter', 'bomber'] as const, rng);
     return mergeAndCapSpawns(
       [
-        { kind: 'boss', count: 1 },
+        { kind: ACTIVE_ENDLESS_BOSS_KIND, count: 1 },
         { kind: 'spitter', count: 2 },
         { kind: 'bulwark', count: 1 },
         { kind: 'phantom', count: 2 },
@@ -234,7 +236,7 @@ function buildBossWaveSpawns(
 
   return mergeAndCapSpawns(
     [
-      { kind: 'boss', count: 1 },
+      { kind: ACTIVE_ENDLESS_BOSS_KIND, count: 1 },
       { kind: 'bulwark', count: Math.min(2, 1 + Math.floor((cycle - 3) / 2)) },
       { kind: 'phantom', count: Math.min(3, 2 + Math.floor((cycle - 4) / 3)) },
       { kind: 'spitter', count: Math.min(3, 2 + Math.floor((cycle - 4) / 2)) },
@@ -271,11 +273,11 @@ const COOP_MAX_BOSS_WAVE_ENEMIES = 28;
 function scaleWavesForCoop(waves: WaveDefinition[], playerCount: 2 | 3 | 4): WaveDefinition[] {
   const mult = 1 + (playerCount - 1) * 0.25;
   return waves.map((wave) => {
-    const isBossWave = wave.spawns.some((s) => s.kind === 'boss');
+    const isBossWave = wave.spawns.some((s) => isBossEnemyKind(s.kind));
     const maxTotal = isBossWave ? COOP_MAX_BOSS_WAVE_ENEMIES : COOP_MAX_WAVE_ENEMIES;
     const scaledSpawns = wave.spawns.map((entry) => ({
       kind: entry.kind,
-      count: entry.kind === 'boss' ? 1 : Math.max(1, Math.round(entry.count * mult)),
+      count: isBossEnemyKind(entry.kind) ? 1 : Math.max(1, Math.round(entry.count * mult)),
     }));
     return {
       delay: wave.delay,

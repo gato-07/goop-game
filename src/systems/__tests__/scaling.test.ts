@@ -26,6 +26,7 @@ const ALL_KINDS: EnemyKind[] = [
   'charger',
   'bulwark',
   'boss',
+  'grinch_boss',
 ];
 
 describe('Enemy Level & Scaling System', () => {
@@ -61,6 +62,9 @@ describe('Enemy Level & Scaling System', () => {
     expect(rollEnemyLevelForArena(1, 'boss', () => 0)).toBe(4);
     expect(rollEnemyLevelForArena(2, 'boss', () => 0.5)).toBe(6);
     expect(rollEnemyLevelForArena(3, 'boss', () => 0.99)).toBe(8);
+    expect(rollEnemyLevelForArena(1, 'grinch_boss', () => 0)).toBe(4);
+    expect(rollEnemyLevelForArena(2, 'grinch_boss', () => 0.5)).toBe(6);
+    expect(rollEnemyLevelForArena(3, 'grinch_boss', () => 0.99)).toBe(8);
   });
 
   it('returns exact ENEMY_BASE_STATS at Lv.1 and clamps invalid levels to Lv.1', () => {
@@ -196,6 +200,13 @@ describe('Enemy Level & Scaling System', () => {
       scoreValue: Math.round(100 * 1.45),
     });
     expect(computeEnemyScaledStats('boss', 1, 4)).toEqual({
+      level: 1,
+      maxHp: Math.round(1200 * 2.26),
+      contactDamage: Math.round(48 * 1.12),
+      projectileDamage: Math.round(38 * 1.12),
+      scoreValue: Math.round(1500 * 1.45),
+    });
+    expect(computeEnemyScaledStats('grinch_boss', 1, 4)).toEqual({
       level: 1,
       maxHp: Math.round(1200 * 2.26),
       contactDamage: Math.round(48 * 1.12),

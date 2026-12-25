@@ -170,7 +170,7 @@ export interface NetProjectileSnapshot {
   radius: number;
   color: string;
   fromPlayer: boolean;
-  shape?: 'orb' | 'slash_wave' | 'acid_glob' | 'cryo_shard' | 'boomerang';
+  shape?: 'orb' | 'slash_wave' | 'acid_glob' | 'cryo_shard' | 'boomerang' | 'gift_bomb';
   angle?: number;
   arcWidth?: number;
   life: number;

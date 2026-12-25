@@ -399,8 +399,8 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
 
       if (arena % 3 === 0) {
         const finalWave = level.waves[level.waves.length - 1];
-        expect(finalWave.spawns.some((s) => s.kind === 'boss')).toBe(true);
-        const bossLvl = rollEnemyLevelForArena(arena, 'boss');
+        expect(finalWave.spawns.some((s) => s.kind === 'grinch_boss')).toBe(true);
+        const bossLvl = rollEnemyLevelForArena(arena, 'grinch_boss');
         expect(bossLvl).toBe(range.max + 1);
       }
     }

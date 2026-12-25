@@ -46,10 +46,15 @@ export type EnemyKind =
   | 'spitter'
   | 'charger'
   | 'boss'
+  | 'grinch_boss'
   | 'orbiter'
   | 'bulwark'
   | 'bomber'
   | 'phantom';
+
+export function isBossEnemyKind(kind: EnemyKind): boolean {
+  return kind === 'boss' || kind === 'grinch_boss';
+}
 
 export type PickupKind = 'orb' | 'heart' | 'energy';
 
@@ -139,7 +144,7 @@ export interface Projectile {
   pierce: number;
   element?: ElementType;
   hitIds: Set<number>;
-  shape?: 'orb' | 'slash_wave' | 'acid_glob' | 'cryo_shard' | 'boomerang';
+  shape?: 'orb' | 'slash_wave' | 'acid_glob' | 'cryo_shard' | 'boomerang' | 'gift_bomb';
   angle?: number;
   arcWidth?: number;
   canParry?: boolean;

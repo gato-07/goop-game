@@ -717,6 +717,7 @@ describe('economy helpers', () => {
 
   it('rolls enemy orb drop counts by enemy kind and rng', () => {
     expect(rollEnemyOrbDropCount('boss', () => 0.99)).toBe(6);
+    expect(rollEnemyOrbDropCount('grinch_boss', () => 0.99)).toBe(6);
     expect(rollEnemyOrbDropCount('charger', () => 0.99)).toBe(2);
     expect(rollEnemyOrbDropCount('bulwark', () => 0.99)).toBe(2);
     expect(rollEnemyOrbDropCount('crawler', () => 0.54)).toBe(1);

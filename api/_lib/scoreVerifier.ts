@@ -24,7 +24,8 @@ type EnemyKind =
   | 'phantom'
   | 'charger'
   | 'bulwark'
-  | 'boss';
+  | 'boss'
+  | 'grinch_boss';
 
 // Mirrored solo base score values from src/systems/scaling.ts
 const ENEMY_BASE_SCORE: Record<EnemyKind, number> = {
@@ -37,6 +38,7 @@ const ENEMY_BASE_SCORE: Record<EnemyKind, number> = {
   charger: 260,
   bulwark: 340,
   boss: 1500,
+  grinch_boss: 1500,
 };
 
 const MAX_NON_BOSS_BASE_SCORE = Math.max(

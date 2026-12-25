@@ -1,4 +1,4 @@
-import type { EnemyKind } from '../engine/types';
+import { isBossEnemyKind, type EnemyKind } from '../engine/types';
 
 export interface EnemyScaledStats {
   level: number;
@@ -28,6 +28,7 @@ export const ENEMY_BASE_STATS: Record<EnemyKind, {
   charger: { hp: 290, contactDamage: 44, projectileDamage: 0, scoreValue: 260 },
   bulwark: { hp: 440, contactDamage: 48, projectileDamage: 40, scoreValue: 340 },
   boss: { hp: 1200, contactDamage: 48, projectileDamage: 38, scoreValue: 1500 },
+  grinch_boss: { hp: 1200, contactDamage: 48, projectileDamage: 38, scoreValue: 1500 },
 };
 
 export function normalizePlayerCount(playerCount = 1): 1 | 2 | 3 | 4 {
@@ -51,7 +52,7 @@ export function rollEnemyLevelForArena(
   playerCount = 1,
 ): number {
   const { min, max } = getArenaEnemyLevelRange(arenaNumber, playerCount);
-  if (kind === 'boss') return max + 1;
+  if (isBossEnemyKind(kind)) return max + 1;
   const r = rng();
   if (kind === 'bulwark' || kind === 'charger' || kind === 'phantom') {
     return r < 0.55 ? min + 1 : max;
@@ -68,7 +69,7 @@ export function computeEnemyScaledStats(
   const delta = level - 1;
   const base = ENEMY_BASE_STATS[kind];
   const p = normalizePlayerCount(playerCount);
-  const coopHpMult = kind === 'boss' ? 1 + (p - 1) * 0.42 : 1 + (p - 1) * 0.3;
+  const coopHpMult = isBossEnemyKind(kind) ? 1 + (p - 1) * 0.42 : 1 + (p - 1) * 0.3;
   const coopDmgMult = 1 + (p - 1) * 0.04;
   const coopScoreMult = 1 + (p - 1) * 0.15;
   const hpMult = (1 + delta * 0.24 + delta * delta * 0.015) * coopHpMult;

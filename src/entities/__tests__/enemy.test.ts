@@ -107,6 +107,7 @@ const ALL_KINDS: EnemyKind[] = [
   'spitter',
   'charger',
   'boss',
+  'grinch_boss',
   'orbiter',
   'bulwark',
   'bomber',
@@ -590,5 +591,178 @@ describe('Co-op Multi-Target AI & Player Count', () => {
 
     const clampedEnemy = new Enemy(303, 'spitter', 300, 300, 1, 1, 0);
     expect(clampedEnemy.playerCount).toBe(1);
+  });
+});
+
+describe('Grinch Boss', () => {
+  it('uses boss dimensions, base stats, knockback resistance, halved stagger, and omits overhead Nv.X badge and HP bar', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const grinch = new Enemy(400, 'grinch_boss', 320, 320, 3, 5);
+
+    expect(grinch.w).toBe(64);
+    expect(grinch.h).toBe(68);
+    expect(grinch.stompImmune).toBe(false);
+
+    const scaled = computeEnemyScaledStats('grinch_boss', 5);
+    expect(grinch.maxHp).toBe(scaled.maxHp);
+    expect(grinch.contactDamage).toBe(scaled.contactDamage);
+    expect(grinch.projectileDamage).toBe(scaled.projectileDamage);
+    expect(grinch.scoreValue).toBe(scaled.scoreValue);
+
+    const lv1 = new Enemy(401, 'grinch_boss', 320, 320, 1, 1);
+    expect(lv1.maxHp).toBe(ENEMY_BASE_STATS.grinch_boss.hp);
+    expect(lv1.contactDamage).toBe(ENEMY_BASE_STATS.grinch_boss.contactDamage);
+    expect(lv1.projectileDamage).toBe(ENEMY_BASE_STATS.grinch_boss.projectileDamage);
+    expect(lv1.scoreValue).toBe(ENEMY_BASE_STATS.grinch_boss.scoreValue);
+
+    // 0.25x knockback resistance
+    grinch.takeDamage(50, 200, -120);
+    expect(grinch.vx).toBeCloseTo(50, 4);
+    expect(grinch.vy).toBeCloseTo(-30, 4);
+
+    // 0.5x stagger duration
+    grinch.applyStagger(1.2);
+    expect(grinch.staggerTimer).toBeCloseTo(0.6, 4);
+
+    // Omits overhead Nv.X badge and small world-space HP bar even when damaged
+    const textCalls: string[] = [];
+    const worldFillRectCalls: number[][] = [];
+    let transformDepth = 0;
+    const recorder = createSpyCanvasContext();
+    const raw = recorder.ctx as unknown as Record<string, unknown>;
+    raw.save = (): void => {
+      transformDepth += 1;
+    };
+    raw.restore = (): void => {
+      transformDepth -= 1;
+    };
+    raw.fillText = (text: string): void => {
+      textCalls.push(text);
+    };
+    raw.measureText = (text: string) => ({ width: text.length * 6 });
+    raw.fillRect = (x: number, y: number, w: number, h: number): void => {
+      if (transformDepth === 0) {
+        worldFillRectCalls.push([x, y, w, h]);
+      }
+    };
+
+    expect(() => grinch.render(recorder.ctx)).not.toThrow();
+    expect(textCalls).toHaveLength(0);
+    expect(worldFillRectCalls).toHaveLength(0);
+  });
+
+  it('cycles normal and enraged spread, leap shockwave, and spiral ring patterns with finite coordinates', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const level = makeOpenArena(3, 28, 22);
+    const playerRect: Rect = { x: 260, y: 260, w: 24, h: 24 };
+
+    const collectCycle = (enraged: boolean) => {
+      const grinch = new Enemy(enraged ? 411 : 410, 'grinch_boss', 520, 340, 3);
+      if (enraged) {
+        grinch.hp = Math.floor(grinch.maxHp * 0.5);
+      }
+
+      const events: ReturnType<Enemy['update']>[] = [];
+      let renderedWindup = false;
+      let renderedLeap = false;
+      for (let i = 0; i < 240 && events.length < 3; i++) {
+        const out = grinch.update(0.05, playerRect, level);
+        expect(Number.isFinite(grinch.x)).toBe(true);
+        expect(Number.isFinite(grinch.y)).toBe(true);
+        expect(Number.isFinite(grinch.vx)).toBe(true);
+        expect(Number.isFinite(grinch.vy)).toBe(true);
+        expect(Number.isFinite(grinch.jumpZ)).toBe(true);
+
+        if (!renderedWindup && grinch.vx === 0 && grinch.vy === 0 && i > 10) {
+          const spy = createSpyCanvasContext();
+          expect(() => grinch.render(spy.ctx)).not.toThrow();
+          renderedWindup = true;
+        }
+        if (!renderedLeap && grinch.jumpZ > 10) {
+          const spy = createSpyCanvasContext();
+          expect(() => grinch.render(spy.ctx)).not.toThrow();
+          renderedLeap = true;
+        }
+
+        if (out.projectiles.length > 0 || out.landedShockwave) {
+          for (const p of out.projectiles) {
+            expect(Number.isFinite(p.x)).toBe(true);
+            expect(Number.isFinite(p.y)).toBe(true);
+            expect(Number.isFinite(p.vx)).toBe(true);
+            expect(Number.isFinite(p.vy)).toBe(true);
+          }
+          events.push(out);
+        }
+      }
+
+      expect(renderedWindup).toBe(true);
+      expect(renderedLeap).toBe(true);
+      expect(events).toHaveLength(3);
+      return events;
+    };
+
+    const normal = collectCycle(false);
+    // Pattern 0: normal gift_bomb spread (3)
+    expect(normal[0].landedShockwave).toBe(false);
+    expect(normal[0].projectiles).toHaveLength(3);
+    expect(normal[0].projectiles.every((p) => p.shape === 'gift_bomb' && p.radius === 9)).toBe(true);
+    expect(normal[0].projectiles[1].color).toBe(getEnemyBiomeTheme(3).projectile);
+    for (const p of normal[0].projectiles) {
+      expect(Math.hypot(p.vx, p.vy)).toBeCloseTo(265, 2);
+    }
+
+    // Pattern 1: normal leap shockwave burst (6)
+    expect(normal[1].landedShockwave).toBe(true);
+    expect(normal[1].projectiles).toHaveLength(6);
+    for (const p of normal[1].projectiles) {
+      expect(p.radius).toBe(7.5);
+      expect(p.shape).toBe('orb');
+      expect(Math.hypot(p.vx, p.vy)).toBeCloseTo(215, 2);
+    }
+
+    // Pattern 2: normal spiral ring (8 alternating gift_bomb & orb)
+    expect(normal[2].landedShockwave).toBe(false);
+    expect(normal[2].projectiles).toHaveLength(8);
+    normal[2].projectiles.forEach((p, idx) => {
+      expect(p.shape).toBe(idx % 2 === 0 ? 'gift_bomb' : 'orb');
+      expect(p.radius).toBe(8);
+      expect(Math.hypot(p.vx, p.vy)).toBeCloseTo(235, 2);
+    });
+
+    const enraged = collectCycle(true);
+    // Pattern 0: enraged gift_bomb spread (5)
+    expect(enraged[0].landedShockwave).toBe(false);
+    expect(enraged[0].projectiles).toHaveLength(5);
+    expect(enraged[0].projectiles.every((p) => p.shape === 'gift_bomb' && p.radius === 9)).toBe(true);
+    expect(enraged[0].projectiles[2].color).toBe(getEnemyBiomeTheme(3).projectile);
+    for (const p of enraged[0].projectiles) {
+      expect(Math.hypot(p.vx, p.vy)).toBeCloseTo(310, 2);
+    }
+
+    // Pattern 1: enraged leap shockwave burst (10)
+    expect(enraged[1].landedShockwave).toBe(true);
+    expect(enraged[1].projectiles).toHaveLength(10);
+    for (const p of enraged[1].projectiles) {
+      expect(p.radius).toBe(7.5);
+      expect(p.shape).toBe('orb');
+      expect(Math.hypot(p.vx, p.vy)).toBeCloseTo(260, 2);
+    }
+
+    // Pattern 2: enraged spiral ring (12 alternating gift_bomb & orb)
+    expect(enraged[2].landedShockwave).toBe(false);
+    expect(enraged[2].projectiles).toHaveLength(12);
+    enraged[2].projectiles.forEach((p, idx) => {
+      expect(p.shape).toBe(idx % 2 === 0 ? 'gift_bomb' : 'orb');
+      expect(p.radius).toBe(8);
+      expect(p.color).toBe(idx % 2 === 0 ? '#ef4444' : '#22c55e');
+      expect(Math.hypot(p.vx, p.vy)).toBeCloseTo(280, 2);
+    });
+
+    // Also render enraged + hurt flash on minimal Canvas2D spy
+    const flashGrinch = new Enemy(412, 'grinch_boss', 320, 320, 2);
+    flashGrinch.hp = Math.floor(flashGrinch.maxHp * 0.4);
+    flashGrinch.takeDamage(1, 0, 0);
+    const spy = createSpyCanvasContext();
+    expect(() => flashGrinch.render(spy.ctx)).not.toThrow();
   });
 });

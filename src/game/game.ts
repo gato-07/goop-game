@@ -15,18 +15,20 @@ import {
   isWallTile,
   resolveSoftSeparation,
 } from '../engine/physics';
-import type {
-  CoopRole,
-  ElementType,
-  FlameStreamEffect,
-  GameMode,
-  GroundHazardZone,
-  LightningBeamEffect,
-  MagicElement,
-  MeleeWeapon,
-  ParsedLevel,
-  Projectile,
-  Vec2,
+import {
+  isBossEnemyKind,
+  type CoopRole,
+  type ElementType,
+  type EnemyKind,
+  type FlameStreamEffect,
+  type GameMode,
+  type GroundHazardZone,
+  type LightningBeamEffect,
+  type MagicElement,
+  type MeleeWeapon,
+  type ParsedLevel,
+  type Projectile,
+  type Vec2,
 } from '../engine/types';
 import { Enemy } from '../entities/enemy';
 import { Pickup } from '../entities/pickup';
@@ -1182,9 +1184,16 @@ export class Game {
 
     const biomeId = this.level.biomeId ?? 1;
     const playerCount = this.getActivePlayerCount();
-    let containsBoss = false;
+    let spawnedBossKind: EnemyKind | null = null;
     for (const group of wave.spawns) {
-      if (group.kind === 'boss') containsBoss = true;
+      if (isBossEnemyKind(group.kind)) spawnedBossKind = group.kind;
+      const ringRadius = isBossEnemyKind(group.kind) ? 68 : 30;
+      const ringColor =
+        group.kind === 'grinch_boss'
+          ? '#22c55e'
+          : group.kind === 'boss'
+            ? '#f43f5e'
+            : '#c084fc';
       for (let i = 0; i < group.count; i++) {
         const pos = findWalkableSpawnAround(
           this.level,
@@ -1200,8 +1209,8 @@ export class Game {
         this.particles.addRing({
           x: pos.x,
           y: pos.y,
-          maxRadius: group.kind === 'boss' ? 68 : 30,
-          color: group.kind === 'boss' ? '#f43f5e' : '#c084fc',
+          maxRadius: ringRadius,
+          color: ringColor,
           life: 0.45,
           maxLife: 0.45,
         });
@@ -1209,8 +1218,8 @@ export class Game {
           kind: 'ring',
           x: pos.x,
           y: pos.y,
-          maxRadius: group.kind === 'boss' ? 68 : 30,
-          color: group.kind === 'boss' ? '#f43f5e' : '#c084fc',
+          maxRadius: ringRadius,
+          color: ringColor,
           life: 0.45,
         });
       }
@@ -1218,12 +1227,15 @@ export class Game {
 
     this.waveIndex += 1;
     this.waveTimer = this.level.waves[this.waveIndex]?.delay ?? 0;
-    this.waveBannerText = containsBoss
-      ? '¡REY GLOOM HA APARECIDO!'
-      : `OLEADA ${this.waveIndex}/${this.level.waves.length}`;
+    this.waveBannerText =
+      spawnedBossKind === 'grinch_boss'
+        ? '¡EL GRINCH HA APARECIDO!'
+        : spawnedBossKind === 'boss'
+          ? '¡REY GLOOM HA APARECIDO!'
+          : `OLEADA ${this.waveIndex}/${this.level.waves.length}`;
     this.waveBannerTimer = 2.4;
     this.broadcastNetEvent({ kind: 'banner', text: this.waveBannerText, duration: 2.4 });
-    if (containsBoss) {
+    if (spawnedBossKind !== null) {
       this.camera.shake(9, 0.28);
       this.broadcastNetEvent({ kind: 'shake', intensity: 9, duration: 0.28 });
     }
@@ -1615,12 +1627,13 @@ export class Game {
 
       const enemyOut = enemy.update(dt, this.coopRole === 'host' ? targetRects : pRect, this.level);
       if (enemyOut.landedShockwave) {
+        const shockColor = enemy.kind === 'grinch_boss' ? '#22c55e' : '#f43f5e';
         this.camera.shake(7, 0.2);
         this.particles.addRing({
           x: enemy.centerX,
           y: enemy.centerY,
           maxRadius: 96,
-          color: '#f43f5e',
+          color: shockColor,
           life: 0.42,
           maxLife: 0.42,
         });
@@ -1629,7 +1642,7 @@ export class Game {
           x: enemy.centerX,
           y: enemy.centerY,
           maxRadius: 96,
-          color: '#f43f5e',
+          color: shockColor,
           life: 0.42,
         });
       }
@@ -1649,6 +1662,7 @@ export class Game {
           color: ep.color,
           gravity: 0,
           pierce: 0,
+          shape: ep.shape ?? 'orb',
           hitIds: new Set(),
         });
       }
@@ -4186,15 +4200,24 @@ export class Game {
   }
 
   private handleEnemyKilled(enemy: Enemy, killedByWhip: boolean): void {
+    const isBoss = isBossEnemyKind(enemy.kind);
     const bonus = Math.min(3, 1 + Math.floor(this.comboCount / 4) * 0.5);
     const pts = Math.round(enemy.scoreValue * bonus);
     this.score += pts;
     this.arenaEnemiesKilled += 1;
-    if (enemy.kind === 'boss') {
+    if (isBoss) {
       this.arenaBossesKilled += 1;
     }
     this.sound.playEnemyDefeat();
-    this.particles.burst(enemy.centerX, enemy.centerY, enemy.kind === 'boss' ? 40 : 18, '#f43f5e');
+    this.particles.burst(
+      enemy.centerX,
+      enemy.centerY,
+      isBoss ? 40 : 18,
+      enemy.kind === 'grinch_boss' ? '#22c55e' : '#f43f5e',
+    );
+    if (enemy.kind === 'grinch_boss') {
+      this.particles.burst(enemy.centerX, enemy.centerY, 20, '#fde047');
+    }
     this.particles.addText(enemy.centerX, enemy.centerY - 16, `+${pts}`, '#fde047', 1.15);
 
     if (killedByWhip) {
@@ -4205,7 +4228,7 @@ export class Game {
       }
     }
 
-    if (enemy.kind === 'boss') {
+    if (isBoss) {
       this.camera.shake(12, 0.35);
     }
 
@@ -4219,7 +4242,7 @@ export class Game {
       );
     }
 
-    if (enemy.kind === 'boss') {
+    if (isBoss) {
       this.pickups.push(new Pickup('heart', enemy.centerX - 24, enemy.centerY));
       this.pickups.push(new Pickup('energy', enemy.centerX + 24, enemy.centerY));
     } else {
@@ -4527,6 +4550,40 @@ export class Game {
         ctx.fillStyle = '#bbf7d0';
         ctx.beginPath();
         ctx.arc(proj.x - 2.2, proj.y - 2.2, proj.radius * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (proj.shape === 'gift_bomb') {
+        const size = Math.max(10, proj.radius * 1.75);
+        const half = size * 0.5;
+        const ribbonW = Math.max(2.6, size * 0.22);
+        ctx.translate(proj.x, proj.y);
+        ctx.rotate(this.worldTime * 8 + proj.id);
+
+        ctx.shadowColor = proj.color;
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = proj.color;
+        ctx.strokeStyle = '#090d16';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(-half, -half, size, size, 2.5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(-ribbonW * 0.5, -half + 0.8, ribbonW, size - 1.6);
+        ctx.fillRect(-half + 0.8, -ribbonW * 0.5, size - 1.6, ribbonW);
+
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = Math.max(1.5, size * 0.13);
+        ctx.beginPath();
+        ctx.ellipse(-size * 0.18, -half - 2.2, size * 0.18, size * 0.11, -0.4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(size * 0.18, -half - 2.2, size * 0.18, size * 0.11, 0.4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(0, -half - 1.4, Math.max(1.2, size * 0.085), 0, Math.PI * 2);
         ctx.fill();
       } else {
         ctx.fillStyle = proj.color;
@@ -5067,15 +5124,21 @@ export class Game {
     // Boss HP Bar
     const bossList =
       this.coopRole === 'client' ? Array.from(this.clientEnemyCache.values()) : this.enemies;
-    const boss = bossList.find((e) => !e.dead && e.kind === 'boss');
+    const boss = bossList.find((e) => !e.dead && isBossEnemyKind(e.kind));
     if (boss) {
+      const isGrinch = boss.kind === 'grinch_boss';
+      const enraged = boss.hp <= boss.maxHp * 0.5;
       const barW = 420;
       const bx = (this.width - barW) * 0.5;
       const by = this.height - 50;
       ctx.save();
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(10, 20, 34, 0.88)';
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.62)';
+      ctx.strokeStyle = isGrinch
+        ? enraged
+          ? 'rgba(239, 68, 68, 0.85)'
+          : 'rgba(34, 197, 94, 0.78)'
+        : 'rgba(239, 68, 68, 0.62)';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.roundRect(bx - 10, by - 22, barW + 20, 42, 10);
@@ -5091,17 +5154,22 @@ export class Game {
         droop: Math.sin(this.worldTime * 4) * 1.5,
       });
 
-      ctx.fillStyle = '#fda4af';
+      ctx.fillStyle = isGrinch ? (enraged ? '#fca5a5' : '#bbf7d0') : '#fda4af';
       ctx.font = '800 12px ui-sans-serif, system-ui, sans-serif';
-      ctx.fillText(
-        `REY GLOOM NV.${boss.enemyLevel}  (${Math.round(boss.hp)}/${boss.maxHp})`,
-        this.width * 0.5,
-        by - 7,
-      );
+      const bossLabel = isGrinch
+        ? `EL GRINCH NV.${boss.enemyLevel}  (${Math.round(boss.hp)}/${boss.maxHp})`
+        : `REY GLOOM NV.${boss.enemyLevel}  (${Math.round(boss.hp)}/${boss.maxHp})`;
+      ctx.fillText(bossLabel, this.width * 0.5, by - 7);
 
       ctx.fillStyle = '#1e293b';
       ctx.fillRect(bx, by, barW, 12);
-      ctx.fillStyle = boss.hp <= boss.maxHp * 0.5 ? '#f43f5e' : '#a855f7';
+      ctx.fillStyle = isGrinch
+        ? enraged
+          ? '#ef4444'
+          : '#22c55e'
+        : enraged
+          ? '#f43f5e'
+          : '#a855f7';
       ctx.fillRect(bx, by, barW * (boss.hp / boss.maxHp), 12);
       ctx.restore();
     }

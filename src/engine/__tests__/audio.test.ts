@@ -255,40 +255,30 @@ describe('SoundEngine sword & whip synthesis', () => {
     }
   });
 
-  it('plays crisp metallic high-frequency sword slashes with combo 3 ringing longest', () => {
+  it('plays a short filtered-noise sword swish with combo 3 carrying the longest tail', () => {
     const engine = new SoundEngine();
 
     engine.playSlash(1);
     const ctx = MockAudioContext.instances[0];
     expect(ctx).toBeDefined();
-
-    // Combo 1: 6 ring partials (5 inharmonic + 1 detuned pair) + 1 strike click = 7 high-freq oscs
-    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(7);
-    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(1);
-    for (const osc of ctx.oscillators) {
-      const startFreq = osc.frequency.events[0]?.value ?? 0;
-      expect(startFreq).toBeGreaterThanOrEqual(1200);
-    }
-    const combo1MaxStop = Math.max(...ctx.oscillators.map((o) => o.stopTime ?? 0));
+    expect(ctx.oscillators).toHaveLength(0);
+    expect(ctx.bufferSources).toHaveLength(2);
+    expect(ctx.filters.map((filter) => filter.type)).toEqual(['lowpass', 'bandpass']);
+    const combo1MaxStop = Math.max(...ctx.bufferSources.map((source) => source.stopTime ?? 0));
     assertAudioSafetyInvariants(ctx);
 
     // Ensure onended disconnects every node for combo 1.
-    for (const osc of ctx.oscillators) osc.triggerEnded();
     for (const src of ctx.bufferSources) src.triggerEnded();
-    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
     for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
 
     ctx.resetRecordedNodes();
     ctx.currentTime = 2.0;
     engine.playSlash(2);
 
-    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(7);
-    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(1);
-    for (const osc of ctx.oscillators) {
-      const startFreq = osc.frequency.events[0]?.value ?? 0;
-      expect(startFreq).toBeGreaterThanOrEqual(1200);
-    }
-    const combo2MaxStop = Math.max(...ctx.oscillators.map((o) => o.stopTime ?? 0));
+    expect(ctx.oscillators).toHaveLength(0);
+    expect(ctx.bufferSources).toHaveLength(2);
+    expect(ctx.filters.map((filter) => filter.type)).toEqual(['lowpass', 'bandpass']);
+    const combo2MaxStop = Math.max(...ctx.bufferSources.map((source) => source.stopTime ?? 0));
     expect(combo2MaxStop - 2.0).toBeGreaterThan(combo1MaxStop - 1.0);
     assertAudioSafetyInvariants(ctx);
 
@@ -296,14 +286,10 @@ describe('SoundEngine sword & whip synthesis', () => {
     ctx.currentTime = 3.0;
     engine.playSlash(3);
 
-    // Combo 3: 2 metallic rings (12 oscs) + strike click = 13 high-freq oscs + fuller noise
-    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(13);
-    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(2);
-    for (const osc of ctx.oscillators) {
-      const startFreq = osc.frequency.events[0]?.value ?? 0;
-      expect(startFreq).toBeGreaterThanOrEqual(1200);
-    }
-    const combo3MaxStop = Math.max(...ctx.oscillators.map((o) => o.stopTime ?? 0));
+    expect(ctx.oscillators).toHaveLength(0);
+    expect(ctx.bufferSources).toHaveLength(2);
+    expect(ctx.filters.map((filter) => filter.type)).toEqual(['lowpass', 'bandpass']);
+    const combo3MaxStop = Math.max(...ctx.bufferSources.map((source) => source.stopTime ?? 0));
     expect(combo3MaxStop - 3.0).toBeGreaterThan(combo1MaxStop - 1.0);
     expect(combo3MaxStop - 3.0).toBeGreaterThan(combo2MaxStop - 2.0);
     assertAudioSafetyInvariants(ctx);
@@ -584,56 +570,37 @@ describe('SoundEngine sword & whip synthesis', () => {
     expect(ctx.gains.length).toBe(0);
   });
 
-  it('varies sword slash pitch and timbre back-to-back even when Math.random is constant', () => {
+  it('varies sword slash filter signatures across five consecutive hits', () => {
     const engine = new SoundEngine();
 
-    interface SlashSignature {
-      fundamental: number;
-      ratios: string;
-      detuneOffset: number;
-    }
-
-    const signatures: SlashSignature[] = [];
+    const signatures: number[] = [];
     for (let i = 0; i < 5; i++) {
       engine.playSlash(1);
       const ctx = MockAudioContext.instances[0];
       expect(ctx).toBeDefined();
       assertAudioSafetyInvariants(ctx);
 
-      // Osc 0 is strike click; Oscs 1..5 are the 5 ring partials; Osc 6 is the detuned pair.
-      expect(ctx.oscillators.length).toBeGreaterThanOrEqual(7);
-      const fundamental = ctx.oscillators[1]?.frequency.events[0]?.value ?? 0;
-      expect(fundamental).toBeGreaterThanOrEqual(1200);
-      const ratios = ctx.oscillators
-        .slice(1, 6)
-        .map((osc) => ((osc.frequency.events[0]?.value ?? 0) / fundamental).toFixed(3))
-        .join(',');
-      const detuneOffset = (ctx.oscillators[6]?.frequency.events[0]?.value ?? 0) - fundamental;
+      expect(ctx.filters).toHaveLength(2);
+      const startFreq = ctx.filters[0].frequency.events[0]?.value ?? 0;
+      const endFreq = ctx.filters[0].frequency.events.at(-1)?.value ?? 0;
+      expect(startFreq).toBeGreaterThanOrEqual(1200);
+      expect(startFreq).toBeLessThanOrEqual(2300);
+      expect(endFreq).toBeGreaterThanOrEqual(200);
+      expect(endFreq).toBeLessThanOrEqual(450);
+      signatures.push(startFreq);
 
-      signatures.push({ fundamental, ratios, detuneOffset });
-
-      for (const osc of ctx.oscillators) osc.triggerEnded();
       for (const src of ctx.bufferSources) src.triggerEnded();
-      for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
       for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
 
       ctx.resetRecordedNodes();
       ctx.currentTime += 1.0;
     }
 
-    for (let i = 1; i < signatures.length; i++) {
-      const prev = signatures[i - 1];
-      const curr = signatures[i];
-      expect(curr.fundamental).not.toBeCloseTo(prev.fundamental, 1);
-      expect(curr.ratios).not.toBe(prev.ratios);
-      expect(curr.detuneOffset).not.toBeCloseTo(prev.detuneOffset, 2);
-    }
-
-    // All 5 calls cycle through distinct voice profiles without repeats.
-    expect(new Set(signatures.map((s) => s.ratios)).size).toBe(5);
+    // The five consecutive hits use distinct swish profiles without repeats.
+    expect(new Set(signatures).size).toBe(5);
   });
 
-  it('keeps slash durations ordered (combo 3 > combo 2 > combo 1) and frequencies >= 1200 Hz across random extremes', () => {
+  it('keeps combo 3 > combo 2 > combo 1 slash duration across random extremes', () => {
     const randomMock = vi.spyOn(Math, 'random');
 
     for (const randVal of [0, 0.25, 0.999]) {
@@ -649,11 +616,9 @@ describe('SoundEngine sword & whip synthesis', () => {
           expect(ctx).toBeDefined();
           assertAudioSafetyInvariants(ctx);
 
-          for (const osc of ctx.oscillators) {
-            expect(osc.frequency.events[0]?.value ?? 0).toBeGreaterThanOrEqual(1200);
-          }
-
-          const maxStop = Math.max(...ctx.oscillators.map((o) => o.stopTime ?? 0));
+          expect(ctx.oscillators).toHaveLength(0);
+          expect(ctx.filters).toHaveLength(2);
+          const maxStop = Math.max(...ctx.bufferSources.map((source) => source.stopTime ?? 0));
           durations[step] = maxStop - ctx.currentTime;
 
           ctx.resetRecordedNodes();

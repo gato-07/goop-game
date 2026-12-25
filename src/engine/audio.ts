@@ -1,4 +1,4 @@
-interface FormantSweepOptions {
+﻿interface FormantSweepOptions {
   freqStart: number;
   freqEnd: number;
   filterStart: number;
@@ -79,149 +79,21 @@ interface MetallicRingOptions {
   decayRatio?: number;
 }
 
-interface SlashVoiceProfile {
-  partials: readonly [number, number, number, number, number];
-  detuneHz: number;
-  decayRatio: number;
-  durationShift: number;
-  gainScale: number;
-  upperRatio: number;
-  burstFreqStart: number;
-  burstFreqEnd: number;
-  burstDuration: number;
-  burstGain: number;
-  burstType: OscillatorType;
-  hpStart: number;
-  hpEnd: number;
-  hpQ: number;
-  bpStart: number;
-  bpEnd: number;
-  bpQ: number;
-  finisherBpStart: number;
-  finisherBpMid: number;
-  finisherBpEnd: number;
+interface SlashSwishProfile {
+  start: number;
+  mid: number;
+  end: number;
+  duration: number;
+  gain: number;
+  q: number;
 }
 
-const SLASH_COMBO1_NOTES = [1568, 1760, 1865, 1976] as const;
-const SLASH_COMBO2_NOTES = [1976, 2093, 2217, 2349] as const;
-const SLASH_COMBO3_NOTES = [1318.5, 1397, 1480, 1568] as const;
-
-const SLASH_VOICE_PROFILES: readonly SlashVoiceProfile[] = [
-  {
-    // Balanced tempered blade
-    partials: [1.0, 1.503, 2.38, 3.17, 4.46],
-    detuneHz: 7.5,
-    decayRatio: 0.72,
-    durationShift: 0,
-    gainScale: 1.0,
-    upperRatio: 2.0,
-    burstFreqStart: 4100,
-    burstFreqEnd: 2300,
-    burstDuration: 0.022,
-    burstGain: 0.16,
-    burstType: 'triangle',
-    hpStart: 2200,
-    hpEnd: 5200,
-    hpQ: 1.2,
-    bpStart: 3500,
-    bpEnd: 1850,
-    bpQ: 4.5,
-    finisherBpStart: 1800,
-    finisherBpMid: 4700,
-    finisherBpEnd: 2200,
-  },
-  {
-    // Crisp high-carbon katana glint
-    partials: [1.0, 1.498, 2.756, 3.84, 5.12],
-    detuneHz: 5.5,
-    decayRatio: 0.68,
-    durationShift: -0.005,
-    gainScale: 0.94,
-    upperRatio: 2.008,
-    burstFreqStart: 4850,
-    burstFreqEnd: 2750,
-    burstDuration: 0.019,
-    burstGain: 0.15,
-    burstType: 'sine',
-    hpStart: 2800,
-    hpEnd: 6400,
-    hpQ: 1.35,
-    bpStart: 4500,
-    bpEnd: 2450,
-    bpQ: 5.8,
-    finisherBpStart: 2200,
-    finisherBpMid: 5600,
-    finisherBpEnd: 2650,
-  },
-  {
-    // Warm broad forged bell shimmer
-    partials: [1.0, 1.59, 2.14, 2.91, 3.98],
-    detuneHz: 11.2,
-    decayRatio: 0.76,
-    durationShift: 0.008,
-    gainScale: 1.04,
-    upperRatio: 1.502,
-    burstFreqStart: 3550,
-    burstFreqEnd: 1950,
-    burstDuration: 0.025,
-    burstGain: 0.17,
-    burstType: 'triangle',
-    hpStart: 1850,
-    hpEnd: 4300,
-    hpQ: 1.1,
-    bpStart: 3000,
-    bpEnd: 1550,
-    bpQ: 3.6,
-    finisherBpStart: 1550,
-    finisherBpMid: 4100,
-    finisherBpEnd: 1850,
-  },
-  {
-    // Glassy narrow-edge rapier ping
-    partials: [1.0, 2.004, 2.63, 3.51, 4.78],
-    detuneHz: 6.2,
-    decayRatio: 0.7,
-    durationShift: -0.002,
-    gainScale: 0.92,
-    upperRatio: 1.994,
-    burstFreqStart: 5100,
-    burstFreqEnd: 2950,
-    burstDuration: 0.018,
-    burstGain: 0.145,
-    burstType: 'sine',
-    hpStart: 3100,
-    hpEnd: 6800,
-    hpQ: 1.4,
-    bpStart: 4800,
-    bpEnd: 2600,
-    bpQ: 6.4,
-    finisherBpStart: 2400,
-    finisherBpMid: 5900,
-    finisherBpEnd: 2800,
-  },
-  {
-    // Singing hollow-ground saber chime
-    partials: [1.0, 1.414, 2.27, 3.43, 4.21],
-    detuneHz: 13.0,
-    decayRatio: 0.74,
-    durationShift: 0.006,
-    gainScale: 0.98,
-    upperRatio: 2.016,
-    burstFreqStart: 3900,
-    burstFreqEnd: 2150,
-    burstDuration: 0.023,
-    burstGain: 0.155,
-    burstType: 'triangle',
-    hpStart: 2050,
-    hpEnd: 4800,
-    hpQ: 1.25,
-    bpStart: 3950,
-    bpEnd: 2050,
-    bpQ: 5.0,
-    finisherBpStart: 1950,
-    finisherBpMid: 5050,
-    finisherBpEnd: 2350,
-  },
+const SLASH_SWISH_PROFILES: readonly SlashSwishProfile[] = [
+  { start: 1850, mid: 920, end: 320, duration: 0.115, gain: 0.22, q: 0.72 },
+  { start: 1420, mid: 760, end: 260, duration: 0.13, gain: 0.2, q: 0.62 },
+  { start: 2100, mid: 1050, end: 390, duration: 0.105, gain: 0.19, q: 0.82 },
+  { start: 1600, mid: 680, end: 230, duration: 0.14, gain: 0.21, q: 0.68 },
+  { start: 1280, mid: 620, end: 210, duration: 0.12, gain: 0.18, q: 0.58 },
 ];
 
 export class SoundEngine {
@@ -823,161 +695,42 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    const variantCount = SLASH_VOICE_PROFILES.length;
+    const variantCount = SLASH_SWISH_PROFILES.length;
     const step = Math.max(0, Math.min(variantCount - 2, Math.floor(Math.random() * (variantCount - 1))));
-    const nextVariant = (this.lastSlashVariant + 1 + step) % variantCount;
-    this.lastSlashVariant = nextVariant;
-    const profile = SLASH_VOICE_PROFILES[nextVariant];
-
+    this.lastSlashVariant = (this.lastSlashVariant + 1 + step) % variantCount;
+    const profile = SLASH_SWISH_PROFILES[this.lastSlashVariant];
     this.slashStepCounter = (this.slashStepCounter + 1) >>> 0;
-    const pitchJitter = 1 + (Math.random() * 2 - 1) * 0.025;
-    const durJitter = (Math.random() * 2 - 1) * 0.004;
 
-    if (comboStep === 3) {
-      // Heavy resonant finisher: "CLIIIIN!!"
-      const baseFreq =
-        SLASH_COMBO3_NOTES[this.slashStepCounter % SLASH_COMBO3_NOTES.length] * pitchJitter;
-      const duration = Math.min(
-        0.4,
-        Math.max(0.35, 0.372 + profile.durationShift * 1.5 + durJitter),
-      );
-      this.playWetNoise(ctx, {
-        filterStart: profile.finisherBpStart,
-        filterMid: profile.finisherBpMid,
-        filterEnd: profile.finisherBpEnd,
-        midRatio: 0.35,
-        filterType: 'bandpass',
-        q: Math.max(1.8, profile.bpQ * 0.45),
-        duration: 0.072,
-        gainPeak: 0.2,
-        attack: 0.002,
-      });
-      this.playWetNoise(ctx, {
-        filterStart: profile.hpStart * 1.15,
-        filterEnd: profile.hpEnd * 1.15,
-        filterType: 'highpass',
-        q: profile.hpQ,
-        duration: 0.058,
-        gainPeak: 0.17,
-        attack: 0.0015,
-        delay: 0.004,
-      });
-      this.playToneBurst(ctx, {
-        freqStart: profile.burstFreqStart * 1.06,
-        freqEnd: profile.burstFreqEnd * 1.06,
-        duration: profile.burstDuration + 0.005,
-        oscType: profile.burstType,
-        gainPeak: profile.burstGain * 1.25,
-        attack: 0.0015,
-        delay: 0.003,
-      });
-      this.playMetallicRing(ctx, {
-        baseFreq,
-        duration,
-        gainPeak: 0.2 * profile.gainScale,
-        attack: 0.003,
-        delay: 0.005,
-        detuneHz: profile.detuneHz,
-        partials: profile.partials,
-        decayRatio: Math.min(0.84, profile.decayRatio + 0.08),
-      });
-      this.playMetallicRing(ctx, {
-        baseFreq: baseFreq * profile.upperRatio,
-        duration: duration * 0.88,
-        gainPeak: 0.115 * profile.gainScale,
-        attack: 0.0035,
-        delay: 0.007,
-        detuneHz: profile.detuneHz * 1.35,
-        partials: profile.partials,
-        decayRatio: Math.min(0.8, profile.decayRatio + 0.02),
-      });
-    } else if (comboStep === 2) {
-      // Brighter, higher-pitched steel slash: "CLIN!"
-      const baseFreq =
-        SLASH_COMBO2_NOTES[this.slashStepCounter % SLASH_COMBO2_NOTES.length] * pitchJitter;
-      const duration = Math.min(0.265, Math.max(0.24, 0.251 + profile.durationShift + durJitter));
-      this.playWetNoise(ctx, {
-        filterStart: profile.hpStart * 1.15,
-        filterEnd: profile.hpEnd * 1.15,
-        filterType: 'highpass',
-        q: profile.hpQ,
-        duration: 0.05,
-        gainPeak: 0.14,
-        attack: 0.0015,
-      });
-      this.playWetNoise(ctx, {
-        filterStart: profile.bpStart * 1.15,
-        filterEnd: profile.bpEnd * 1.15,
-        filterType: 'bandpass',
-        q: profile.bpQ,
-        duration: 0.036,
-        gainPeak: 0.115,
-        attack: 0.0015,
-        delay: 0.003,
-      });
-      this.playToneBurst(ctx, {
-        freqStart: profile.burstFreqStart * 1.08,
-        freqEnd: profile.burstFreqEnd * 1.08,
-        duration: profile.burstDuration,
-        oscType: profile.burstType,
-        gainPeak: profile.burstGain,
-        attack: 0.0015,
-        delay: 0.002,
-      });
-      this.playMetallicRing(ctx, {
-        baseFreq,
-        duration,
-        gainPeak: 0.165 * profile.gainScale,
-        attack: 0.0025,
-        delay: 0.004,
-        detuneHz: profile.detuneHz * 1.1,
-        partials: profile.partials,
-        decayRatio: Math.min(0.79, profile.decayRatio + 0.03),
-      });
-    } else {
-      // Agile crisp high steel slash: "clin!"
-      const baseFreq =
-        SLASH_COMBO1_NOTES[this.slashStepCounter % SLASH_COMBO1_NOTES.length] * pitchJitter;
-      const duration = Math.min(0.215, Math.max(0.19, 0.199 + profile.durationShift + durJitter));
-      this.playWetNoise(ctx, {
-        filterStart: profile.hpStart,
-        filterEnd: profile.hpEnd,
-        filterType: 'highpass',
-        q: profile.hpQ,
-        duration: 0.044,
-        gainPeak: 0.115,
-        attack: 0.0015,
-      });
-      this.playWetNoise(ctx, {
-        filterStart: profile.bpStart,
-        filterEnd: profile.bpEnd,
-        filterType: 'bandpass',
-        q: profile.bpQ,
-        duration: 0.032,
-        gainPeak: 0.095,
-        attack: 0.0015,
-        delay: 0.003,
-      });
-      this.playToneBurst(ctx, {
-        freqStart: profile.burstFreqStart,
-        freqEnd: profile.burstFreqEnd,
-        duration: profile.burstDuration,
-        oscType: profile.burstType,
-        gainPeak: profile.burstGain * 0.9,
-        attack: 0.0015,
-        delay: 0.002,
-      });
-      this.playMetallicRing(ctx, {
-        baseFreq,
-        duration,
-        gainPeak: 0.145 * profile.gainScale,
-        attack: 0.0025,
-        delay: 0.004,
-        detuneHz: profile.detuneHz * 0.95,
-        partials: profile.partials,
-        decayRatio: profile.decayRatio,
-      });
-    }
+    const jitter = 0.94 + Math.random() * 0.12;
+    const duration =
+      0.095 + comboStep * 0.035 + profile.duration * 0.08 + (Math.random() - 0.5) * 0.004;
+    const gain = profile.gain * (comboStep === 3 ? 1.12 : 1);
+
+    // A short, descending filtered-noise sweep gives a familiar blade swish
+    // without the pitched metallic ring that made repeated hits sound like a chime.
+    this.playWetNoise(ctx, {
+      filterStart: profile.start * jitter,
+      filterMid: profile.mid * jitter,
+      filterEnd: profile.end * jitter,
+      midRatio: 0.34 + (this.slashStepCounter % 3) * 0.025,
+      filterType: 'lowpass',
+      q: profile.q,
+      duration,
+      gainPeak: gain,
+      attack: 0.002,
+    });
+
+    // A softer low-body layer adds a little weight to later combo strikes.
+    this.playWetNoise(ctx, {
+      filterStart: 720 + (this.lastSlashVariant % 3) * 65,
+      filterEnd: 280 + (this.lastSlashVariant % 2) * 55,
+      filterType: 'bandpass',
+      q: 0.65,
+      duration: duration * 0.62,
+      gainPeak: comboStep === 3 ? 0.075 : 0.045,
+      attack: 0.003,
+      delay: 0.006,
+    });
   }
 
   playShoot(): void {

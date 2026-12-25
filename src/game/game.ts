@@ -6490,27 +6490,15 @@ export class Game {
 
     ctx.restore();
 
-    // Top-right card: Arena, Wave, Living Enemies, Score & Combo
+    // Compact, borderless run summary to match the player HUD.
     ctx.save();
-    ctx.fillStyle = 'rgba(10, 20, 34, 0.8)';
-    ctx.strokeStyle = 'rgba(248, 113, 113, 0.48)';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.roundRect(this.width - 274, 14, 260, 82, 10);
-    ctx.fill();
-    ctx.stroke();
-
-    drawSnowCapStrip(ctx, this.width - 266, 14, 244, 4.5, 4);
-    drawFestiveLightsGarland(ctx, this.width - 258, 17, this.width - 30, 17, 5, this.worldTime, {
-      sag: 1.5,
-      bulbRadius: 2.0,
-      drawCord: false,
-    });
-
     ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(2, 6, 23, 0.9)';
+    ctx.shadowBlur = 5;
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '800 14px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(`ARENA ${this.arenaNumber} · ${this.level.name}`, this.width - 26, 35);
+    ctx.font = '800 13px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillText(`ARENA ${this.arenaNumber} · ${this.level.name}`, this.width - 18, 24);
 
     const range =
       this.level.enemyLevelRange ??
@@ -6522,17 +6510,17 @@ export class Game {
       ? 'PORTAL ABIERTO'
       : `OLEADA ${Math.min(this.waveIndex + 1, waveTotal)}/${waveTotal}`;
     ctx.fillStyle = this.arenaCleared ? '#86efac' : '#bae6fd';
-    ctx.font = '700 11.5px ui-sans-serif, system-ui, sans-serif';
+    ctx.font = '700 10.5px ui-sans-serif, system-ui, sans-serif';
     ctx.fillText(
       `NV. ${range.min}–${range.max}  ·  ${waveStatus}  ·  ENEMIGOS: ${enemyCount}`,
-      this.width - 26,
-      56,
+      this.width - 18,
+      43,
     );
 
     ctx.fillStyle = '#facc15';
-    ctx.font = '800 13.5px ui-sans-serif, system-ui, sans-serif';
+    ctx.font = '800 11.5px ui-sans-serif, system-ui, sans-serif';
     const comboStr = this.comboCount >= 2 ? `  ·  COMBO x${this.comboCount}` : '';
-    ctx.fillText(`SCORE ${this.score}${comboStr}`, this.width - 26, 78);
+    ctx.fillText(`SCORE ${this.score}${comboStr}`, this.width - 18, 62);
     ctx.restore();
 
     // Wave / Arena transient banner
@@ -6617,11 +6605,7 @@ export class Game {
       ctx.textAlign = 'left';
       ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
       ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
-      ctx.fillText(
-        `WASD · Ratón: Apuntar · Clic/J: Atacar (Mantener: Hab. Arma) · K/Clic der: Disparo · F: Magia · Shift/Esp: Dash · Q/1/2: Arma · P/Esc: Pausa · M: Audio (${this.sound.muted ? 'OFF' : 'ON'})`,
-        14,
-        this.height - 10,
-      );
+      ctx.fillText('J/X Atacar · K Disparo · F Magia · Shift Dash · Q Arma', 14, this.height - 10);
       ctx.restore();
     }
   }

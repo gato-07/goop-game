@@ -165,6 +165,10 @@ describe('protocol action mask helpers', () => {
       switchWeapon: false,
       weaponBlade: false,
       weaponWhip: false,
+      meleeHeld: false,
+      shootHeld: false,
+      weaponHammer: false,
+      weaponBoomerang: false,
     });
 
     const mask = encodeActionMask({
@@ -172,9 +176,16 @@ describe('protocol action mask helpers', () => {
       dash: true,
       switchWeapon: true,
       weaponWhip: true,
+      meleeHeld: true,
+      weaponBoomerang: true,
     });
     expect(mask).toBe(
-      ACTION_MASK.melee | ACTION_MASK.dash | ACTION_MASK.switchWeapon | ACTION_MASK.weaponWhip,
+      ACTION_MASK.melee |
+        ACTION_MASK.dash |
+        ACTION_MASK.switchWeapon |
+        ACTION_MASK.weaponWhip |
+        ACTION_MASK.meleeHeld |
+        ACTION_MASK.weaponBoomerang,
     );
     expect(decodeActionMask(mask)).toEqual({
       melee: true,
@@ -184,6 +195,29 @@ describe('protocol action mask helpers', () => {
       switchWeapon: true,
       weaponBlade: false,
       weaponWhip: true,
+      meleeHeld: true,
+      shootHeld: false,
+      weaponHammer: false,
+      weaponBoomerang: true,
+    });
+
+    const heldAndHammerMask = encodeActionMask({
+      shootHeld: true,
+      weaponHammer: true,
+    });
+    expect(heldAndHammerMask).toBe(ACTION_MASK.shootHeld | ACTION_MASK.weaponHammer);
+    expect(decodeActionMask(heldAndHammerMask)).toEqual({
+      melee: false,
+      shoot: false,
+      dash: false,
+      special: false,
+      switchWeapon: false,
+      weaponBlade: false,
+      weaponWhip: false,
+      meleeHeld: false,
+      shootHeld: true,
+      weaponHammer: true,
+      weaponBoomerang: false,
     });
   });
 });
@@ -208,10 +242,110 @@ describe('isNetMessage runtime guard', () => {
         players: [],
       },
       { type: 'lobby_ready', ready: true },
+      { type: 'lobby_character', characterId: 'ninja' },
+      { type: 'lobby_character', characterId: 'mage' },
+      { type: 'lobby_character', characterId: 'orc' },
+      { type: 'lobby_character', characterId: 'engineer' },
+      {
+        type: 'join_accepted',
+        playerId: 'peer-2',
+        slotIndex: 1,
+        roomCode: 'AB3K9',
+        lobby: [
+          {
+            id: 'peer-2',
+            slotIndex: 1,
+            name: 'Arcano',
+            nameColor: '#a855f7',
+            isHost: false,
+            ready: true,
+            connected: true,
+            characterId: 'mage',
+          },
+        ],
+      },
+      {
+        type: 'lobby_state',
+        roomCode: 'AB3K9',
+        hostId: 'host-1',
+        started: false,
+        players: [
+          {
+            id: 'host-1',
+            slotIndex: 0,
+            name: 'Host',
+            nameColor: '#4ade80',
+            isHost: true,
+            ready: true,
+            connected: true,
+          },
+          {
+            id: 'peer-2',
+            slotIndex: 1,
+            name: 'Táctico',
+            nameColor: '#f59e0b',
+            isHost: false,
+            ready: false,
+            connected: true,
+            characterId: 'engineer',
+          },
+        ],
+      },
       { type: 'start_run', runSeed: 42, arenaNumber: 1, players: [] },
       { type: 'arena_change', arenaNumber: 2, runSeed: 42 },
       { type: 'input_frame', seq: 10, moveX: 1, moveY: -0.5, aimAngle: 0.25, actions: 5 },
       makeSnapshot(1),
+      makeSnapshot(1, { mode: 'character_select' }),
+      makeSnapshot(1, {
+        players: [
+          makePlayer({
+            characterId: 'orc',
+            classAbilityCooldown: 4.5,
+            orcRoarActive: true,
+          }),
+        ],
+        blackHoles: [
+          {
+            id: 1,
+            x: 240,
+            y: 180,
+            radius: 26,
+            pullRadius: 195,
+            life: 2.1,
+            maxLife: 4.2,
+          },
+        ],
+        turrets: [
+          {
+            id: 2,
+            ownerId: 'p1',
+            x: 310,
+            y: 220,
+            hp: 90,
+            maxHp: 120,
+            aimAngle: 1.2,
+            life: 10,
+            maxLife: 16,
+            hurtFlashTimer: 0,
+            muzzleFlashTimer: 0.08,
+          },
+        ],
+        shadowClones: [
+          {
+            ownerId: 'p1',
+            x: 150,
+            y: 210,
+            facing: -1,
+            aimAngle: 0.5,
+            activeWeapon: 'hammer',
+            activeElement: 'voltaic',
+            comboStep: 2,
+            attackVisualTimer: 0.12,
+            life: 5.5,
+            maxLife: 8.0,
+          },
+        ],
+      }),
       makeSnapshot(2, { bossChest: null }),
       makeSnapshot(3, { bossChest: { x: 320, y: 240, claimedIds: ['p1', 'p2'] } }),
       makeSnapshot(4, { bossChest: { x: 320, y: 240, claimedIds: ['p1'], tier: 'normal' } }),
@@ -396,6 +530,202 @@ describe('isNetMessage runtime guard', () => {
     expect(isNetMessage({ type: 'chest_claim' })).toBe(false);
     expect(isNetMessage({ type: 'chest_claim', relicId: 123 })).toBe(false);
     expect(isNetMessage({ type: 'chest_claim', relicId: 'r'.repeat(49) })).toBe(false);
+
+    // lobby_character validation
+    expect(isNetMessage({ type: 'lobby_character' })).toBe(false);
+    expect(isNetMessage({ type: 'lobby_character', characterId: 'paladin' })).toBe(false);
+    expect(isNetMessage({ type: 'lobby_character', characterId: 123 })).toBe(false);
+
+    // LobbyPlayerInfo.characterId validation
+    expect(
+      isNetMessage({
+        type: 'join_accepted',
+        playerId: 'peer-2',
+        slotIndex: 1,
+        roomCode: 'AB3K9',
+        lobby: [
+          {
+            id: 'peer-2',
+            slotIndex: 1,
+            name: 'Arcano',
+            nameColor: '#a855f7',
+            isHost: false,
+            ready: true,
+            connected: true,
+            characterId: 'wizard',
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      isNetMessage({
+        type: 'lobby_state',
+        roomCode: 'AB3K9',
+        hostId: 'host-1',
+        started: false,
+        players: [
+          {
+            id: 'host-1',
+            slotIndex: 0,
+            name: 'Host',
+            nameColor: '#4ade80',
+            isHost: true,
+            ready: true,
+            connected: true,
+            characterId: 'unknown',
+          },
+        ],
+      }),
+    ).toBe(false);
+
+    // NetPlayerSnapshot optional class field validation
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          players: [makePlayer({ characterId: 'druid' as unknown as 'mage' })],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          players: [makePlayer({ classAbilityCooldown: -1 })],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          players: [makePlayer({ classAbilityCooldown: Number.NaN })],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          players: [makePlayer({ orcRoarActive: 'yes' as unknown as boolean })],
+        }),
+      ),
+    ).toBe(false);
+
+    // world_snapshot.blackHoles validation
+    expect(
+      isNetMessage(makeSnapshot(1, { blackHoles: 'bad' as unknown as [] })),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          blackHoles: Array.from({ length: 17 }, (_, i) => ({
+            id: i,
+            x: 0,
+            y: 0,
+            radius: 20,
+            pullRadius: 100,
+            life: 1,
+            maxLife: 4,
+          })),
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          blackHoles: [
+            { id: 1, x: 0, y: 0, radius: -5, pullRadius: 100, life: 1, maxLife: 4 },
+          ],
+        }),
+      ),
+    ).toBe(false);
+
+    // world_snapshot.turrets validation
+    expect(
+      isNetMessage(makeSnapshot(1, { turrets: 'bad' as unknown as [] })),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          turrets: Array.from({ length: 17 }, (_, i) => ({
+            id: i,
+            ownerId: 'p1',
+            x: 0,
+            y: 0,
+            hp: 90,
+            maxHp: 90,
+            aimAngle: 0,
+            life: 5,
+            maxLife: 16,
+            hurtFlashTimer: 0,
+            muzzleFlashTimer: 0,
+          })),
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          turrets: [
+            {
+              id: 1,
+              ownerId: 42 as unknown as string,
+              x: 0,
+              y: 0,
+              hp: 90,
+              maxHp: 90,
+              aimAngle: 0,
+              life: 5,
+              maxLife: 16,
+              hurtFlashTimer: 0,
+              muzzleFlashTimer: 0,
+            },
+          ],
+        }),
+      ),
+    ).toBe(false);
+
+    // world_snapshot.shadowClones validation
+    expect(
+      isNetMessage(makeSnapshot(1, { shadowClones: 'bad' as unknown as [] })),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          shadowClones: Array.from({ length: 13 }, () => ({
+            ownerId: 'p1',
+            x: 0,
+            y: 0,
+            facing: 1 as const,
+            aimAngle: 0,
+            activeWeapon: 'blade' as const,
+            activeElement: 'none' as const,
+            comboStep: 0 as const,
+            attackVisualTimer: 0,
+            life: 4,
+            maxLife: 8,
+          })),
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          shadowClones: [
+            {
+              ownerId: 'p1',
+              x: 0,
+              y: 0,
+              facing: 2 as unknown as 1,
+              aimAngle: 0,
+              activeWeapon: 'blade',
+              activeElement: 'none',
+              comboStep: 0,
+              attackVisualTimer: 0,
+              life: 4,
+              maxLife: 8,
+            },
+          ],
+        }),
+      ),
+    ).toBe(false);
   });
 });
 

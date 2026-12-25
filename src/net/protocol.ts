@@ -6,6 +6,7 @@ import type {
   PickupKind,
 } from '../engine/types';
 import type { ChestRewardTier } from '../systems/stats';
+import { isCharacterId, type CharacterId } from '../systems/characters';
 
 export const MAX_COOP_PLAYERS = 4;
 export const ROOM_CODE_LENGTH = 5;
@@ -21,6 +22,10 @@ export const ACTION_MASK = {
   switchWeapon: 16,
   weaponBlade: 32,
   weaponWhip: 64,
+  meleeHeld: 128,
+  shootHeld: 256,
+  weaponHammer: 512,
+  weaponBoomerang: 1024,
 } as const;
 
 export function generateRoomCode(rng?: () => number): string {
@@ -64,6 +69,10 @@ export interface InputActionFlags {
   switchWeapon?: boolean;
   weaponBlade?: boolean;
   weaponWhip?: boolean;
+  meleeHeld?: boolean;
+  shootHeld?: boolean;
+  weaponHammer?: boolean;
+  weaponBoomerang?: boolean;
 }
 
 export function encodeActionMask(flags: InputActionFlags): number {
@@ -75,6 +84,10 @@ export function encodeActionMask(flags: InputActionFlags): number {
   if (flags.switchWeapon) mask |= ACTION_MASK.switchWeapon;
   if (flags.weaponBlade) mask |= ACTION_MASK.weaponBlade;
   if (flags.weaponWhip) mask |= ACTION_MASK.weaponWhip;
+  if (flags.meleeHeld) mask |= ACTION_MASK.meleeHeld;
+  if (flags.shootHeld) mask |= ACTION_MASK.shootHeld;
+  if (flags.weaponHammer) mask |= ACTION_MASK.weaponHammer;
+  if (flags.weaponBoomerang) mask |= ACTION_MASK.weaponBoomerang;
   return mask;
 }
 
@@ -87,6 +100,10 @@ export function decodeActionMask(mask: number): Required<InputActionFlags> {
     switchWeapon: (mask & ACTION_MASK.switchWeapon) !== 0,
     weaponBlade: (mask & ACTION_MASK.weaponBlade) !== 0,
     weaponWhip: (mask & ACTION_MASK.weaponWhip) !== 0,
+    meleeHeld: (mask & ACTION_MASK.meleeHeld) !== 0,
+    shootHeld: (mask & ACTION_MASK.shootHeld) !== 0,
+    weaponHammer: (mask & ACTION_MASK.weaponHammer) !== 0,
+    weaponBoomerang: (mask & ACTION_MASK.weaponBoomerang) !== 0,
   };
 }
 
@@ -98,6 +115,7 @@ export interface LobbyPlayerInfo {
   isHost: boolean;
   ready: boolean;
   connected: boolean;
+  characterId?: CharacterId;
 }
 
 export interface NetBuildSnapshot {
@@ -140,6 +158,47 @@ export interface NetPlayerSnapshot {
   lifeState: 'alive' | 'downed';
   reviveProgress: number;
   connected: boolean;
+  characterId?: CharacterId;
+  classAbilityCooldown?: number;
+  orcRoarActive?: boolean;
+}
+
+export interface NetBlackHoleSnapshot {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  pullRadius: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface NetTurretSnapshot {
+  id: number;
+  ownerId: string;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  aimAngle: number;
+  life: number;
+  maxLife: number;
+  hurtFlashTimer: number;
+  muzzleFlashTimer: number;
+}
+
+export interface NetShadowCloneSnapshot {
+  ownerId: string;
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  aimAngle: number;
+  activeWeapon: MeleeWeapon;
+  activeElement: ElementType;
+  comboStep: 0 | 1 | 2 | 3;
+  attackVisualTimer: number;
+  life: number;
+  maxLife: number;
 }
 
 export interface NetEnemySnapshot {
@@ -249,6 +308,7 @@ export type NetMessage =
       players: LobbyPlayerInfo[];
     }
   | { type: 'lobby_ready'; ready: boolean }
+  | { type: 'lobby_character'; characterId: CharacterId }
   | { type: 'start_run'; runSeed: number; arenaNumber: number; players: LobbyPlayerInfo[] }
   | { type: 'arena_change'; arenaNumber: number; runSeed: number }
   | {
@@ -277,6 +337,9 @@ export type NetMessage =
       shopTimerSec: number;
       bossChest?: { x: number; y: number; claimedIds: string[]; tier?: ChestRewardTier } | null;
       redBossOrb?: { x: number; y: number; activated: boolean } | null;
+      blackHoles?: NetBlackHoleSnapshot[];
+      turrets?: NetTurretSnapshot[];
+      shadowClones?: NetShadowCloneSnapshot[];
     }
   | { type: 'net_event'; event: NetEventPayload }
   | { type: 'shop_command'; payload: ShopCommandPayload }
@@ -317,6 +380,7 @@ function isElement(v: unknown): v is ElementType {
 function isGameMode(v: unknown): v is GameMode {
   return (
     v === 'title' ||
+    v === 'character_select' ||
     v === 'playing' ||
     v === 'paused' ||
     v === 'upgrade' ||
@@ -473,6 +537,115 @@ function isRedBossOrbSnapshot(v: unknown): boolean {
   );
 }
 
+function isLobbyPlayerInfo(v: unknown): v is LobbyPlayerInfo {
+  return (
+    isRecord(v) &&
+    isSafeString(v.id, 128) &&
+    isSlotIndex(v.slotIndex) &&
+    isSafeString(v.name, 32) &&
+    (typeof v.nameColor !== 'string' || HEX_COLOR_RE.test(v.nameColor)) &&
+    typeof v.isHost === 'boolean' &&
+    typeof v.ready === 'boolean' &&
+    typeof v.connected === 'boolean' &&
+    (v.characterId === undefined || isCharacterId(v.characterId))
+  );
+}
+
+function isNetPlayerSnapshot(v: unknown): v is NetPlayerSnapshot {
+  return (
+    isRecord(v) &&
+    isSafeString(v.id, 128) &&
+    isSlotIndex(v.slotIndex) &&
+    isSafeString(v.name, 32) &&
+    isSafeString(v.nameColor, 32) &&
+    isFiniteNumber(v.x) &&
+    isFiniteNumber(v.y) &&
+    isFiniteNumber(v.vx) &&
+    isFiniteNumber(v.vy) &&
+    isFiniteNumber(v.hp) &&
+    isFiniteNumber(v.maxHp) &&
+    isFiniteNumber(v.energy) &&
+    isFiniteNumber(v.maxEnergy) &&
+    isFiniteNumber(v.aimAngle) &&
+    (v.facing === 1 || v.facing === -1) &&
+    isWeapon(v.activeWeapon) &&
+    isElement(v.activeElement) &&
+    (v.comboStep === 0 || v.comboStep === 1 || v.comboStep === 2 || v.comboStep === 3) &&
+    isFiniteNumber(v.dashTimer) &&
+    isFiniteNumber(v.invulnTimer) &&
+    isFiniteNumber(v.hurtStunTimer) &&
+    isFiniteNumber(v.attackVisualTimer) &&
+    isFiniteNumber(v.specialCooldown) &&
+    isFiniteNumber(v.dashCooldown) &&
+    (v.lifeState === 'alive' || v.lifeState === 'downed') &&
+    isFiniteNumber(v.reviveProgress) &&
+    typeof v.connected === 'boolean' &&
+    (v.characterId === undefined || isCharacterId(v.characterId)) &&
+    (v.classAbilityCooldown === undefined ||
+      (isFiniteNumber(v.classAbilityCooldown) && v.classAbilityCooldown >= 0)) &&
+    (v.orcRoarActive === undefined || typeof v.orcRoarActive === 'boolean')
+  );
+}
+
+function isNetBlackHoleSnapshot(v: unknown): v is NetBlackHoleSnapshot {
+  return (
+    isRecord(v) &&
+    isFiniteNumber(v.id) &&
+    isFiniteNumber(v.x) &&
+    isFiniteNumber(v.y) &&
+    isFiniteNumber(v.radius) &&
+    v.radius >= 0 &&
+    isFiniteNumber(v.pullRadius) &&
+    v.pullRadius >= 0 &&
+    isFiniteNumber(v.life) &&
+    v.life >= 0 &&
+    isFiniteNumber(v.maxLife) &&
+    v.maxLife >= 0
+  );
+}
+
+function isNetTurretSnapshot(v: unknown): v is NetTurretSnapshot {
+  return (
+    isRecord(v) &&
+    isFiniteNumber(v.id) &&
+    isSafeString(v.ownerId, 128) &&
+    isFiniteNumber(v.x) &&
+    isFiniteNumber(v.y) &&
+    isFiniteNumber(v.hp) &&
+    isFiniteNumber(v.maxHp) &&
+    v.maxHp >= 0 &&
+    isFiniteNumber(v.aimAngle) &&
+    isFiniteNumber(v.life) &&
+    v.life >= 0 &&
+    isFiniteNumber(v.maxLife) &&
+    v.maxLife >= 0 &&
+    isFiniteNumber(v.hurtFlashTimer) &&
+    v.hurtFlashTimer >= 0 &&
+    isFiniteNumber(v.muzzleFlashTimer) &&
+    v.muzzleFlashTimer >= 0
+  );
+}
+
+function isNetShadowCloneSnapshot(v: unknown): v is NetShadowCloneSnapshot {
+  return (
+    isRecord(v) &&
+    isSafeString(v.ownerId, 128) &&
+    isFiniteNumber(v.x) &&
+    isFiniteNumber(v.y) &&
+    (v.facing === 1 || v.facing === -1) &&
+    isFiniteNumber(v.aimAngle) &&
+    isWeapon(v.activeWeapon) &&
+    isElement(v.activeElement) &&
+    (v.comboStep === 0 || v.comboStep === 1 || v.comboStep === 2 || v.comboStep === 3) &&
+    isFiniteNumber(v.attackVisualTimer) &&
+    v.attackVisualTimer >= 0 &&
+    isFiniteNumber(v.life) &&
+    v.life >= 0 &&
+    isFiniteNumber(v.maxLife) &&
+    v.maxLife >= 0
+  );
+}
+
 export function isNetMessage(raw: unknown): raw is NetMessage {
   if (!isRecord(raw) || typeof raw.type !== 'string') {
     return false;
@@ -488,13 +661,7 @@ export function isNetMessage(raw: unknown): raw is NetMessage {
         isSafeString(raw.roomCode, 16) &&
         Array.isArray(raw.lobby) &&
         raw.lobby.length <= MAX_COOP_PLAYERS &&
-        raw.lobby.every(
-          (p) =>
-            isRecord(p) &&
-            isSafeString(p.id, 128) &&
-            isSafeString(p.name, 32) &&
-            (typeof p.nameColor !== 'string' || HEX_COLOR_RE.test(p.nameColor)),
-        )
+        raw.lobby.every(isLobbyPlayerInfo)
       );
     case 'join_rejected':
       return (
@@ -509,15 +676,20 @@ export function isNetMessage(raw: unknown): raw is NetMessage {
         isSafeString(raw.hostId, 128) &&
         typeof raw.started === 'boolean' &&
         Array.isArray(raw.players) &&
-        raw.players.length <= MAX_COOP_PLAYERS
+        raw.players.length <= MAX_COOP_PLAYERS &&
+        raw.players.every(isLobbyPlayerInfo)
       );
     case 'lobby_ready':
       return typeof raw.ready === 'boolean';
+    case 'lobby_character':
+      return isCharacterId(raw.characterId);
     case 'start_run':
       return (
         isFiniteNumber(raw.runSeed) &&
         isFiniteNumber(raw.arenaNumber) &&
-        Array.isArray(raw.players)
+        Array.isArray(raw.players) &&
+        raw.players.length <= MAX_COOP_PLAYERS &&
+        raw.players.every(isLobbyPlayerInfo)
       );
     case 'arena_change':
       return isFiniteNumber(raw.arenaNumber) && isFiniteNumber(raw.runSeed);
@@ -541,6 +713,7 @@ export function isNetMessage(raw: unknown): raw is NetMessage {
         isFiniteNumber(raw.portalCountdown) &&
         Array.isArray(raw.players) &&
         raw.players.length <= MAX_COOP_PLAYERS &&
+        raw.players.every(isNetPlayerSnapshot) &&
         Array.isArray(raw.enemies) &&
         raw.enemies.length <= 200 &&
         Array.isArray(raw.projectiles) &&
@@ -554,7 +727,19 @@ export function isNetMessage(raw: unknown): raw is NetMessage {
         raw.shopReadyIds.length <= MAX_COOP_PLAYERS &&
         isFiniteNumber(raw.shopTimerSec) &&
         isBossChestSnapshot(raw.bossChest) &&
-        isRedBossOrbSnapshot(raw.redBossOrb)
+        isRedBossOrbSnapshot(raw.redBossOrb) &&
+        (raw.blackHoles === undefined ||
+          (Array.isArray(raw.blackHoles) &&
+            raw.blackHoles.length <= 16 &&
+            raw.blackHoles.every(isNetBlackHoleSnapshot))) &&
+        (raw.turrets === undefined ||
+          (Array.isArray(raw.turrets) &&
+            raw.turrets.length <= 16 &&
+            raw.turrets.every(isNetTurretSnapshot))) &&
+        (raw.shadowClones === undefined ||
+          (Array.isArray(raw.shadowClones) &&
+            raw.shadowClones.length <= 12 &&
+            raw.shadowClones.every(isNetShadowCloneSnapshot)))
       );
     case 'net_event':
       return isNetEventPayload(raw.event);

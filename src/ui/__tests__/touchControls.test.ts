@@ -121,7 +121,9 @@ interface MockDomEnv {
   elements: Record<string, MockElement>;
 }
 
-function createMockDom(options: { coarsePointer?: boolean; maxTouchPoints?: number } = {}): MockDomEnv {
+function createMockDom(
+  options: { coarsePointer?: boolean; hoverNone?: boolean; maxTouchPoints?: number } = {},
+): MockDomEnv {
   const ids = [
     'touch-controls',
     'touch-joystick',
@@ -150,7 +152,12 @@ function createMockDom(options: { coarsePointer?: boolean; maxTouchPoints?: numb
   const windowTarget = Object.assign(new MockEventTarget(), {
     PointerEvent: FakePointerEvent,
     matchMedia: (query: string) => ({
-      matches: query === '(pointer: coarse)' ? Boolean(options.coarsePointer) : false,
+      matches:
+        query === '(pointer: coarse)'
+          ? Boolean(options.coarsePointer)
+          : query === '(hover: none)'
+            ? Boolean(options.hoverNone ?? options.coarsePointer)
+            : false,
     }),
   });
 
@@ -331,8 +338,8 @@ describe('TouchControlsController', () => {
     expect(sink.setTouchMode).not.toHaveBeenCalled();
   });
 
-  it('syncs HUD labels/states, supports multi-touch repeat intervals, and resets cleanly when hidden', () => {
-    const dom = createMockDom({ maxTouchPoints: 5 });
+  it('syncs HUD labels/states, supports multi-touch hold-to-charge, and resets cleanly when hidden', () => {
+    const dom = createMockDom({ maxTouchPoints: 5, coarsePointer: true, hoverNone: true });
     const controller = new TouchControlsController();
     const sink = createSink();
 
@@ -355,7 +362,13 @@ describe('TouchControlsController', () => {
     expect(root.classList.contains('hidden')).toBe(false);
     expect(root.getAttribute('aria-hidden')).toBe('false');
     expect(dom.elements['touch-weapon-label'].textContent).toBe('ESPADA');
-    expect(dom.elements['touch-special-label'].textContent).toBe('ABANICO');
+    expect(dom.elements['touch-special-label'].textContent).toBe('✦');
+    expect(dom.elements['touch-btn-special'].getAttribute('aria-label')).toBe(
+      'Ataque cargado ABANICO',
+    );
+    expect(dom.elements['touch-btn-shoot'].getAttribute('aria-label')).toBe(
+      'Disparar Goop (Mantener: Magia Elemental)',
+    );
     expect(dom.elements['touch-special-cd'].textContent).toBe('');
     expect(dom.elements['touch-btn-special'].classList.contains('on-cooldown')).toBe(false);
     expect(dom.elements['touch-btn-dash'].classList.contains('on-cooldown')).toBe(false);
@@ -374,7 +387,10 @@ describe('TouchControlsController', () => {
     });
 
     expect(dom.elements['touch-weapon-label'].textContent).toBe('LÁTIGO');
-    expect(dom.elements['touch-special-label'].textContent).toBe('RÁFAGA');
+    expect(dom.elements['touch-special-label'].textContent).toBe('✦');
+    expect(dom.elements['touch-btn-special'].getAttribute('aria-label')).toBe(
+      'Ataque cargado RÁFAGA',
+    );
     expect(dom.elements['touch-special-cd'].textContent).toBe('2.4s');
     expect(dom.elements['touch-btn-special'].classList.contains('on-cooldown')).toBe(true);
     expect(dom.elements['touch-btn-dash'].classList.contains('on-cooldown')).toBe(true);
@@ -418,7 +434,7 @@ describe('TouchControlsController', () => {
     expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('melee', true);
     expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('shoot', true);
 
-    // Holding attack charges weapon special instead of auto-repeating melee; shoot still repeats at 240ms
+    // Holding attack charges weapon special and holding shoot charges elemental magic (no auto-repeat)
     vi.advanceTimersByTime(150);
     expect(
       sink.pressVirtualAction.mock.calls.filter(([action]) => action === 'melee'),
@@ -427,13 +443,13 @@ describe('TouchControlsController', () => {
       sink.pressVirtualAction.mock.calls.filter(([action]) => action === 'shoot'),
     ).toHaveLength(1);
 
-    vi.advanceTimersByTime(90); // total 240ms
+    vi.advanceTimersByTime(500);
     expect(
       sink.pressVirtualAction.mock.calls.filter(([action]) => action === 'melee'),
     ).toHaveLength(1);
     expect(
       sink.pressVirtualAction.mock.calls.filter(([action]) => action === 'shoot'),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
 
     // Hide controls -> clears repeat intervals, releases held actions, resets joystick knob/move and .pressed
     sink.pressVirtualAction.mockClear();
@@ -644,11 +660,11 @@ describe('TouchControlsController', () => {
     sink.pressVirtualAction.mockClear();
     sink.setVirtualMove.mockClear();
 
-    // Turn off touch controls
+    // Turn off touch controls (portrait mobile-view class stays on to reserve deck height)
     controller.setDisplayMode('off');
     expect(controller.getDisplayMode()).toBe('off');
     expect(controller.isMobileActive()).toBe(false);
-    expect(dom.documentTarget.body.classList.contains('mobile-view')).toBe(false);
+    expect(dom.documentTarget.body.classList.contains('mobile-view')).toBe(true);
     expect(dom.elements['touch-controls'].classList.contains('hidden')).toBe(true);
     expect(dom.elements['touch-controls'].getAttribute('aria-hidden')).toBe('true');
     expect(dom.elements['touch-joystick'].classList.contains('pressed')).toBe(false);
@@ -836,7 +852,11 @@ describe('TouchControlsController', () => {
         magicCooldownSec: 0,
       });
 
-      expect(dom.elements['touch-special-label'].textContent).toBe(label);
+      expect(dom.elements['touch-special-label'].textContent).toBe('✦');
+      expect(dom.elements['touch-special-label'].classList.contains('touch-symbol')).toBe(true);
+      expect(dom.elements['touch-btn-special'].getAttribute('aria-label')).toBe(
+        `Magia elemental ${label}`,
+      );
       expect(dom.elements['touch-btn-special'].dataset.element).toBe(element);
       expect(dom.elements['touch-btn-special'].getAttribute('data-element')).toBe(element);
       expect(dom.elements['touch-btn-special'].classList.contains('on-cooldown')).toBe(false);
@@ -856,7 +876,10 @@ describe('TouchControlsController', () => {
       magicReady: false,
       magicCooldownSec: 3.7,
     });
-    expect(dom.elements['touch-special-label'].textContent).toBe('CRIO');
+    expect(dom.elements['touch-special-label'].textContent).toBe('✦');
+    expect(dom.elements['touch-btn-special'].getAttribute('aria-label')).toBe(
+      'Magia elemental CRIO',
+    );
     expect(dom.elements['touch-btn-special'].classList.contains('on-cooldown')).toBe(true);
     expect(dom.elements['touch-special-cd'].textContent).toBe('3.7s');
 
@@ -882,7 +905,10 @@ describe('TouchControlsController', () => {
     });
 
     expect(dom.elements['touch-weapon-label'].textContent).toBe('MARTILLO');
-    expect(dom.elements['touch-special-label'].textContent).toBe('SLAM');
+    expect(dom.elements['touch-special-label'].textContent).toBe('✦');
+    expect(dom.elements['touch-btn-special'].getAttribute('aria-label')).toBe(
+      'Ataque cargado SLAM',
+    );
     expect(dom.elements['touch-btn-weapon'].classList.contains('no-energy')).toBe(true);
     expect(dom.elements['touch-btn-weapon'].getAttribute('aria-disabled')).toBe('true');
 
@@ -898,9 +924,216 @@ describe('TouchControlsController', () => {
     });
 
     expect(dom.elements['touch-weapon-label'].textContent).toBe('BÚMERAN');
-    expect(dom.elements['touch-special-label'].textContent).toBe('TRÍO');
+    expect(dom.elements['touch-special-label'].textContent).toBe('✦');
+    expect(dom.elements['touch-btn-special'].getAttribute('aria-label')).toBe(
+      'Ataque cargado TRÍO',
+    );
     expect(dom.elements['touch-btn-weapon'].classList.contains('no-energy')).toBe(false);
     expect(dom.elements['touch-btn-weapon'].getAttribute('aria-disabled')).toBe('false');
+
+    controller.detach();
+  });
+
+  it('holds shoot to charge elemental magic without repeat intervals, toggles charging class, and syncs data-element', () => {
+    const dom = createMockDom({ maxTouchPoints: 5 });
+    const controller = new TouchControlsController();
+    const sink = createSink();
+
+    controller.attach(sink);
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      magicElement: 'magma',
+      magicChargeRatio: 0,
+    });
+
+    expect(dom.elements['touch-btn-shoot'].getAttribute('aria-label')).toBe(
+      'Disparar Goop (Mantener: Magia Elemental)',
+    );
+    expect(dom.elements['touch-btn-shoot'].dataset.element).toBe('magma');
+    expect(dom.elements['touch-btn-shoot'].getAttribute('data-element')).toBe('magma');
+    expect(dom.elements['touch-btn-shoot'].classList.contains('charging')).toBe(false);
+
+    dom.elements['touch-btn-shoot'].dispatch('pointerdown', {
+      pointerId: 12,
+      pointerType: 'touch',
+      cancelable: true,
+      preventDefault: vi.fn(),
+    });
+    expect(sink.pressVirtualAction).toHaveBeenCalledTimes(1);
+    expect(sink.pressVirtualAction).toHaveBeenCalledWith('shoot');
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('shoot', true);
+
+    vi.advanceTimersByTime(1000);
+    expect(sink.pressVirtualAction).toHaveBeenCalledTimes(1);
+
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      magicElement: 'voltaic',
+      magicChargeRatio: 0.5,
+    });
+    expect(dom.elements['touch-btn-shoot'].classList.contains('charging')).toBe(true);
+    expect(dom.elements['touch-btn-shoot'].dataset.element).toBe('voltaic');
+    expect(dom.elements['touch-btn-shoot'].getAttribute('data-element')).toBe('voltaic');
+
+    dom.windowTarget.dispatch('pointerup', { pointerId: 12 });
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('shoot', false);
+
+    // Clearing magicElement removes data-element; ratio <= 0.08 clears charging
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      magicChargeRatio: 0.08,
+    });
+    expect(dom.elements['touch-btn-shoot'].classList.contains('charging')).toBe(false);
+    expect(dom.elements['touch-btn-shoot'].dataset.element).toBeUndefined();
+    expect(dom.elements['touch-btn-shoot'].getAttribute('data-element')).toBeUndefined();
+
+    // Detach also clears charging even when last HUD state was charging
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      magicElement: 'acid',
+      magicChargeRatio: 0.9,
+    });
+    expect(dom.elements['touch-btn-shoot'].classList.contains('charging')).toBe(true);
+    controller.detach();
+    expect(dom.elements['touch-btn-shoot'].classList.contains('charging')).toBe(false);
+  });
+
+  it('displays class ability glyph, label, data-character, and cooldown on Special button for all 4 characters', () => {
+    const dom = createMockDom({ maxTouchPoints: 5 });
+    const controller = new TouchControlsController();
+    const sink = createSink();
+
+    controller.attach(sink);
+
+    const characters: Array<{
+      id: 'ninja' | 'mage' | 'orc' | 'engineer';
+      glyph: string;
+      name: string;
+      ready: boolean;
+      cooldown: number;
+      cdText: string;
+    }> = [
+      { id: 'ninja', glyph: '影', name: 'Clon de Sombra', ready: true, cooldown: 0, cdText: '' },
+      { id: 'mage', glyph: '✦', name: 'Black Hole', ready: false, cooldown: 6.2, cdText: '6.2s' },
+      { id: 'orc', glyph: '⚡', name: 'Grito Orko', ready: true, cooldown: 0, cdText: '' },
+      {
+        id: 'engineer',
+        glyph: '⚙',
+        name: 'Torreta Automática',
+        ready: false,
+        cooldown: 11.4,
+        cdText: '11.4s',
+      },
+    ];
+
+    for (const char of characters) {
+      controller.syncHudState({
+        visible: true,
+        weapon: 'blade',
+        muted: false,
+        specialReady: !char.ready,
+        specialCooldownSec: 99,
+        dashReady: true,
+        canShoot: true,
+        magicElement: 'cryo',
+        characterId: char.id,
+        classAbilityReady: char.ready,
+        classAbilityCooldownSec: char.cooldown,
+      });
+
+      expect(dom.elements['touch-special-label'].textContent).toBe(char.glyph);
+      expect(dom.elements['touch-special-label'].classList.contains('touch-symbol')).toBe(true);
+      expect(dom.elements['touch-btn-special'].getAttribute('aria-label')).toBe(
+        `Habilidad de clase: ${char.name}`,
+      );
+      expect((dom.elements['touch-btn-special'] as unknown as { title: string }).title).toBe(
+        `Habilidad de clase: ${char.name}`,
+      );
+      expect(dom.elements['touch-btn-special'].dataset.character).toBe(char.id);
+      expect(dom.elements['touch-btn-special'].getAttribute('data-character')).toBe(char.id);
+      expect(dom.elements['touch-btn-special'].dataset.element).toBeUndefined();
+      expect(dom.elements['touch-btn-special'].getAttribute('data-element')).toBeUndefined();
+      expect(dom.elements['touch-btn-special'].classList.contains('on-cooldown')).toBe(!char.ready);
+      expect(dom.elements['touch-btn-special'].getAttribute('aria-disabled')).toBe(
+        String(!char.ready),
+      );
+      expect(dom.elements['touch-special-cd'].textContent).toBe(char.cdText);
+    }
+
+    controller.detach();
+  });
+
+  it('safely skips glyph setup on minimal mock elements lacking querySelector and writes glyphs when present', () => {
+    const dom = createMockDom({ maxTouchPoints: 5 });
+    const controller = new TouchControlsController();
+    const sink = createSink();
+
+    // Minimal mock elements without querySelector never throw
+    expect(() => controller.attach(sink)).not.toThrow();
+    expect(() =>
+      controller.syncHudState({
+        visible: true,
+        weapon: 'blade',
+        muted: false,
+        specialReady: true,
+        specialCooldownSec: 0,
+        dashReady: true,
+        canShoot: true,
+        characterId: 'ninja',
+        classAbilityReady: true,
+        classAbilityCooldownSec: 0,
+        magicChargeRatio: 0.4,
+      }),
+    ).not.toThrow();
+    expect(() => controller.detach()).not.toThrow();
+
+    // Elements exposing querySelector('.touch-btn-main') receive glyphs and touch-symbol class
+    const mainNodes: Record<string, { textContent: string; classList: MockClassList }> = {};
+    for (const id of ['touch-btn-special', 'touch-btn-dash', 'touch-btn-shoot'] as const) {
+      const node = { textContent: '', classList: new MockClassList() };
+      mainNodes[id] = node;
+      Object.assign(dom.elements[id], {
+        querySelector: (selector: string) => (selector === '.touch-btn-main' ? node : null),
+      });
+    }
+
+    // Minimal .touch-btn-main without classList also never throws
+    const attackNode = { textContent: '' };
+    Object.assign(dom.elements['touch-btn-attack'], {
+      querySelector: (selector: string) => (selector === '.touch-btn-main' ? attackNode : null),
+    });
+    expect(() => controller.attach(sink)).not.toThrow();
+    expect(attackNode.textContent).toBe('⚔');
+    expect(mainNodes['touch-btn-special'].textContent).toBe('✦');
+    expect(mainNodes['touch-btn-special'].classList.contains('touch-symbol')).toBe(true);
+    expect(mainNodes['touch-btn-dash'].textContent).toBe('⚡');
+    expect(mainNodes['touch-btn-dash'].classList.contains('touch-symbol')).toBe(true);
+    expect(mainNodes['touch-btn-shoot'].textContent).toBe('➤');
+    expect(mainNodes['touch-btn-shoot'].classList.contains('touch-symbol')).toBe(true);
 
     controller.detach();
   });

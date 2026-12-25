@@ -19,6 +19,11 @@ import {
   type ChestRewardTier,
   type RelicId,
 } from '../systems/stats';
+import {
+  DEFAULT_CHARACTER_ID,
+  isCharacterId,
+  type CharacterId,
+} from '../systems/characters';
 import type { MeleeWeapon } from '../engine/types';
 
 export interface CoopPlayerSlot {
@@ -29,6 +34,7 @@ export interface CoopPlayerSlot {
   isHost: boolean;
   connected: boolean;
   ready: boolean;
+  characterId: CharacterId;
   player: Player;
   build: PlayerBuild;
   input: InputManager;
@@ -57,6 +63,8 @@ export function applyRemoteInputFrame(
   input.setVirtualMove(moveX, moveY);
   input.setVirtualAim(aimAngle);
   const flags = decodeActionMask(actionMask);
+  input.setVirtualActionHeld('melee', flags.meleeHeld);
+  input.setVirtualActionHeld('shoot', flags.shootHeld);
   if (flags.melee) input.pressVirtualAction('melee');
   if (flags.shoot) input.pressVirtualAction('shoot');
   if (flags.dash) input.pressVirtualAction('dash');
@@ -64,6 +72,8 @@ export function applyRemoteInputFrame(
   if (flags.switchWeapon) input.pressVirtualAction('switchWeapon');
   if (flags.weaponBlade) input.pressVirtualAction('weaponBlade');
   if (flags.weaponWhip) input.pressVirtualAction('weaponWhip');
+  if (flags.weaponHammer) input.pressVirtualAction('weaponHammer');
+  if (flags.weaponBoomerang) input.pressVirtualAction('weaponBoomerang');
 }
 
 export function getCoopSpawnPositions(baseSpawn: Vec2, count: number): Vec2[] {
@@ -186,6 +196,7 @@ export function toLobbyPlayerInfo(slot: CoopPlayerSlot): LobbyPlayerInfo {
     isHost: slot.isHost,
     ready: slot.ready,
     connected: slot.connected,
+    characterId: slot.characterId,
   };
 }
 
@@ -204,6 +215,7 @@ export function makePlayerSlotFromLobby(
     isHost: info.isHost,
     connected: info.connected,
     ready: info.ready,
+    characterId: isCharacterId(info.characterId) ? info.characterId : DEFAULT_CHARACTER_ID,
     player: new Player(spawnX, spawnY),
     build: new PlayerBuild(),
     input: localInput ?? createRemoteInput(),

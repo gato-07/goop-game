@@ -123,6 +123,13 @@ import {
   resolveActiveMagicElement,
 } from '../systems/magic';
 import {
+  CHARACTER_CATALOG,
+  DEFAULT_CHARACTER_ID,
+  getCharacterMeta,
+  isCharacterId,
+  type CharacterId,
+} from '../systems/characters';
+import {
   ELEMENT_CATALOG,
   PlayerBuild,
   RARITY_CATALOG,
@@ -138,14 +145,23 @@ import {
   MAX_COOP_PLAYERS,
   encodeActionMask,
   type LobbyPlayerInfo,
+  type NetBlackHoleSnapshot,
   type NetEnemySnapshot,
   type NetEventPayload,
   type NetMessage,
   type NetPickupSnapshot,
   type NetPlayerSnapshot,
   type NetProjectileSnapshot,
+  type NetShadowCloneSnapshot,
+  type NetTurretSnapshot,
 } from '../net/protocol';
-import { getCoopPlayerPalette } from '../render/playerSprite';
+import { getCoopPlayerPalette, renderPlayerSprite } from '../render/playerSprite';
+import { CharacterSelectController } from '../render/characterSelect';
+import {
+  drawBlackHole,
+  drawClassEmblem,
+  drawEngineerTurret,
+} from '../render/classEntities';
 import {
   drawElementIcon,
   drawGoopPortrait,
@@ -190,6 +206,62 @@ interface HitEnemyOptions {
   fromSecondaryProc?: boolean;
 }
 
+interface ShadowCloneState {
+  ownerId: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  facing: 1 | -1;
+  aimAngle: number;
+  activeWeapon: MeleeWeapon;
+  comboStep: 0 | 1 | 2 | 3;
+  attackVisualTimer: number;
+  life: number;
+  maxLife: number;
+  damageScale: number;
+}
+
+interface BlackHoleZone {
+  id: number;
+  ownerId: string;
+  x: number;
+  y: number;
+  radius: number;
+  pullRadius: number;
+  damageRadius: number;
+  pullStrength: number;
+  bossPullMult: number;
+  tickTimer: number;
+  tickInterval: number;
+  tickDamage: number;
+  collapseDamage: number;
+  life: number;
+  maxLife: number;
+}
+
+interface EngineerTurret {
+  id: number;
+  ownerId: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hp: number;
+  maxHp: number;
+  aimAngle: number;
+  fireTimer: number;
+  fireInterval: number;
+  range: number;
+  baseDamage: number;
+  projectileSpeed: number;
+  life: number;
+  maxLife: number;
+  invulnTimer: number;
+  hurtFlashTimer: number;
+  muzzleFlashTimer: number;
+}
+
 export class Game {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -202,6 +274,7 @@ export class Game {
   private readonly build = new PlayerBuild();
   private readonly buildMenu = new BuildMenuController();
   private readonly titleMenu = new TitleMenuController();
+  private readonly characterSelect = new CharacterSelectController();
   private readonly pauseMenu = new PauseMenuController();
   private readonly endScreen = new EndScreenController();
   private readonly authModal: AuthModalController | null;
@@ -266,6 +339,8 @@ export class Game {
   private arenaStartedAtMs = Date.now();
 
   private mode: GameMode = 'title';
+  private selectedCharacterId: CharacterId = DEFAULT_CHARACTER_ID;
+  private charSelectKeyQueue: string[] = [];
   private arenaNumber = 1;
   private runSeed = 0;
   private level!: ParsedLevel;
@@ -276,6 +351,14 @@ export class Game {
   private groundZones: GroundHazardZone[] = [];
   private lightningBeams: LightningBeamEffect[] = [];
   private flameStreams: FlameStreamEffect[] = [];
+  private shadowClones: ShadowCloneState[] = [];
+  private blackHoles: BlackHoleZone[] = [];
+  private turrets: EngineerTurret[] = [];
+  private clientShadowClones: NetShadowCloneSnapshot[] = [];
+  private clientBlackHoles: NetBlackHoleSnapshot[] = [];
+  private clientTurrets: NetTurretSnapshot[] = [];
+  private turretProjectileOwners = new Map<number, string>();
+  private acidPoolScaleByProj = new Map<number, number>();
   private parriedProjectileIds = new Set<number>();
 
   private nextEntityId = 1;
@@ -352,6 +435,33 @@ export class Game {
       }
       if (!e.repeat) {
         this.chestKeyQueue.push(e.code);
+      }
+      return;
+    }
+    if (this.mode === 'character_select') {
+      if (
+        [
+          'ArrowUp',
+          'ArrowDown',
+          'ArrowLeft',
+          'ArrowRight',
+          'KeyW',
+          'KeyA',
+          'KeyS',
+          'KeyD',
+          'Digit1',
+          'Digit2',
+          'Digit3',
+          'Digit4',
+          'Enter',
+          'Space',
+          'Escape',
+        ].includes(e.code)
+      ) {
+        e.preventDefault();
+      }
+      if (!e.repeat) {
+        this.charSelectKeyQueue.push(e.code);
       }
       return;
     }
@@ -459,6 +569,7 @@ export class Game {
         onCreateRoom: (nickname) => this.handleCoopCreateRoom(nickname),
         onJoinRoom: (roomCode, nickname) => this.handleCoopJoinRoom(roomCode, nickname),
         onToggleReady: () => this.handleCoopToggleReady(),
+        onSelectCharacter: (characterId) => this.handleCoopSelectCharacter(characterId),
         onStartMatch: () => this.handleCoopStartMatch(),
         onLeaveRoom: () => this.leaveCoopRoom(true),
         onClose: () => {
@@ -592,6 +703,14 @@ export class Game {
     this.clientShopTimerSec = 0;
     this.clientEnemyCache.clear();
     this.clientPlayerCache.clear();
+    this.shadowClones = [];
+    this.blackHoles = [];
+    this.turrets = [];
+    this.clientShadowClones = [];
+    this.clientBlackHoles = [];
+    this.clientTurrets = [];
+    this.turretProjectileOwners.clear();
+    this.acidPoolScaleByProj.clear();
     this.bossChest = null;
     this.relicChestModal.close();
     this.chestKeyQueue = [];
@@ -625,10 +744,16 @@ export class Game {
         : this.coopLobbyPlayers;
     const connected = players.filter((p) => p.connected);
     const allGuestsReady = connected.every((p) => p.isHost || p.ready);
+    const localCharacterId =
+      this.coopRole === 'host'
+        ? (this.coopSlots[0]?.characterId ?? this.selectedCharacterId)
+        : (this.coopLobbyPlayers.find((p) => p.id === this.coopLocalPlayerId)?.characterId ??
+            this.selectedCharacterId);
     this.coopModal.showRoom({
       roomCode: this.coopRoomCode,
       isHost: this.coopRole === 'host',
       localPlayerId: this.coopLocalPlayerId,
+      localCharacterId,
       players,
       canStart: this.coopRole === 'host' && connected.length >= 1 && allGuestsReady,
     });
@@ -667,6 +792,7 @@ export class Game {
           isHost: true,
           connected: true,
           ready: true,
+          characterId: this.selectedCharacterId,
           player: this.player,
           build: this.build,
           input: this.input,
@@ -733,6 +859,21 @@ export class Game {
     const me = this.coopLobbyPlayers.find((p) => p.id === this.coopLocalPlayerId);
     const nextReady = !(me?.ready ?? false);
     this.coopTransport.sendToHost({ type: 'lobby_ready', ready: nextReady });
+  }
+
+  private handleCoopSelectCharacter(characterId: CharacterId): void {
+    if (!isCharacterId(characterId)) return;
+    this.selectedCharacterId = characterId;
+    if (this.coopRole === 'host') {
+      const hostSlot = this.coopSlots[0];
+      if (hostSlot) {
+        hostSlot.characterId = characterId;
+        hostSlot.player.characterId = characterId;
+        this.broadcastLobbyState();
+      }
+    } else if (this.coopRole === 'client') {
+      this.coopTransport.sendToHost({ type: 'lobby_character', characterId });
+    }
   }
 
   private handleCoopStartMatch(): void {
@@ -833,6 +974,7 @@ export class Game {
         isHost: false,
         connected: true,
         ready: false,
+        characterId: DEFAULT_CHARACTER_ID,
         player: new Player(this.level.playerSpawn.x, this.level.playerSpawn.y),
         build: new PlayerBuild(),
         input: createRemoteInput(),
@@ -861,6 +1003,15 @@ export class Game {
     if (msg.type === 'lobby_ready' && !this.coopStarted) {
       slot.ready = Boolean(msg.ready);
       this.broadcastLobbyState();
+      return;
+    }
+
+    if (msg.type === 'lobby_character' && !this.coopStarted) {
+      if (isCharacterId(msg.characterId)) {
+        slot.characterId = msg.characterId;
+        slot.player.characterId = msg.characterId;
+        this.broadcastLobbyState();
+      }
       return;
     }
 
@@ -997,6 +1148,9 @@ export class Game {
         this.clientLocalReady = msg.shopReadyIds.includes(this.coopLocalPlayerId);
         this.clientBossChest = msg.bossChest ?? null;
         this.clientRedBossOrb = msg.redBossOrb ?? null;
+        this.clientBlackHoles = msg.blackHoles ?? [];
+        this.clientTurrets = msg.turrets ?? [];
+        this.clientShadowClones = msg.shadowClones ?? [];
         if (msg.mode !== prevMode) {
           if (msg.mode !== 'playing') {
             this.relicChestModal.close();
@@ -1070,6 +1224,14 @@ export class Game {
     this.clientWaveTotal = waves.length;
     this.clientEnemyCache.clear();
     this.clientPlayerCache.clear();
+    this.shadowClones = [];
+    this.blackHoles = [];
+    this.turrets = [];
+    this.clientShadowClones = [];
+    this.clientBlackHoles = [];
+    this.clientTurrets = [];
+    this.turretProjectileOwners.clear();
+    this.acidPoolScaleByProj.clear();
     this.bossChest = null;
     this.relicChestModal.close();
     this.chestKeyQueue = [];
@@ -1118,6 +1280,10 @@ export class Game {
         else if (ev.sound === 'boomerang_throw') this.sound.playBoomerangThrow();
         else if (ev.sound === 'shield_block') this.sound.playShieldBlock();
         else if (ev.sound === 'boss_summon') this.sound.playBossSummon();
+        else if (ev.sound === 'shadow_clone') this.sound.playShadowClone();
+        else if (ev.sound === 'black_hole') this.sound.playBlackHole();
+        else if (ev.sound === 'orc_roar') this.sound.playOrcRoar();
+        else if (ev.sound === 'turret_deploy') this.sound.playTurretDeploy();
         else if (ev.sound === 'pickup' && ev.pickupKind) this.sound.playPickup(ev.pickupKind);
         break;
       case 'slash':
@@ -1218,6 +1384,10 @@ export class Game {
 
     const spawns = getCoopSpawnPositions(this.level.playerSpawn, playerCount);
     this.player = new Player(spawns[0].x, spawns[0].y);
+    this.player.characterId =
+      this.coopRole === 'host'
+        ? (this.coopSlots[0]?.characterId ?? this.selectedCharacterId)
+        : this.selectedCharacterId;
     this.build.resetArenaTransientState();
     const stats = this.build.getStats(0);
     this.player.syncStats(stats, 0);
@@ -1256,6 +1426,7 @@ export class Game {
           const prevSlotWeapon = slot.player.activeWeapon;
           const wasDowned = slot.lifeState === 'downed';
           slot.player = new Player(sp.x, sp.y);
+          slot.player.characterId = slot.characterId;
           slot.build.resetArenaTransientState();
           const slotStats = slot.build.getStats(0);
           slot.player.syncStats(slotStats, 0);
@@ -1298,6 +1469,14 @@ export class Game {
     this.groundZones = [];
     this.lightningBeams = [];
     this.flameStreams = [];
+    this.shadowClones = [];
+    this.blackHoles = [];
+    this.turrets = [];
+    this.clientShadowClones = [];
+    this.clientBlackHoles = [];
+    this.clientTurrets = [];
+    this.turretProjectileOwners.clear();
+    this.acidPoolScaleByProj.clear();
     this.parriedProjectileIds.clear();
     this.particles.clear();
     this.upgradeKeyQueue = [];
@@ -1470,8 +1649,12 @@ export class Game {
       magicElement: magicEl,
       magicReady: this.player.isMagicReady(magicEl),
       magicCooldownSec: this.player.getMagicCooldown(),
+      magicChargeRatio: this.player.getMagicChargeRatio(),
       weaponChargeRatio: this.player.getWeaponChargeRatio(),
       unlockedWeaponCount: this.build.getUnlockedWeapons().length,
+      characterId: this.player.characterId,
+      classAbilityReady: this.player.isClassAbilityReady(),
+      classAbilityCooldownSec: this.player.getClassAbilityCooldown(),
     });
   }
 
@@ -1548,6 +1731,19 @@ export class Game {
         return;
       }
       this.updateTitleMenu();
+      this.input.consumeQueued();
+      return;
+    }
+
+    if (this.mode === 'character_select') {
+      if (this.authModal?.isOpen() || this.coopModal?.isOpen()) {
+        this.charSelectKeyQueue = [];
+        this.canvas.style.cursor = 'default';
+        this.input.consumeQueued();
+        this.input.consumeClick();
+        return;
+      }
+      this.updateCharacterSelect();
       this.input.consumeQueued();
       return;
     }
@@ -1877,10 +2073,13 @@ export class Game {
         ? this.coopSlots.filter((s) => s.connected && s.lifeState === 'alive')
         : [];
     const pRect = this.player.getRect();
+    const turretRects = this.turrets
+      .filter((t) => t.hp > 0 && t.life > 0)
+      .map((t) => ({ x: t.x, y: t.y, w: t.w, h: t.h }));
     const targetRects =
       this.coopRole === 'host'
-        ? aliveSlots.map((s) => s.player.getRect())
-        : [pRect];
+        ? [...aliveSlots.map((s) => s.player.getRect()), ...turretRects]
+        : [pRect, ...turretRects];
 
     for (const enemy of this.enemies) {
       if (enemy.dead) continue;
@@ -1902,7 +2101,11 @@ export class Game {
         continue;
       }
 
-      const enemyOut = enemy.update(dt, this.coopRole === 'host' ? targetRects : pRect, this.level);
+      const enemyOut = enemy.update(
+        dt,
+        targetRects.length > 1 || this.coopRole === 'host' ? targetRects : pRect,
+        this.level,
+      );
       if (enemyOut.landedShockwave) {
         const shockColor = enemy.kind === 'grinch_boss' ? '#22c55e' : '#f43f5e';
         this.camera.shake(7, 0.2);
@@ -1954,6 +2157,13 @@ export class Game {
         }
       } else if (rectsOverlap(pRect, eRect)) {
         this.damagePlayer(enemy.contactDamage, enemy.centerX, enemy.centerY, stats.invulnDuration);
+      }
+
+      for (const turret of this.turrets) {
+        if (turret.hp <= 0 || turret.life <= 0) continue;
+        if (rectsOverlap({ x: turret.x, y: turret.y, w: turret.w, h: turret.h }, eRect)) {
+          this.damageTurret(turret, enemy.contactDamage);
+        }
       }
     }
 
@@ -2116,14 +2326,24 @@ export class Game {
             const isParry = this.parriedProjectileIds.has(proj.id);
             const isSlashWave = proj.shape === 'slash_wave';
             const isSpectralDagger = proj.shape === 'spectral_dagger';
-            this.hitEnemy(enemy, stats, {
+            const turretOwnerId = this.turretProjectileOwners.get(proj.id);
+            const turretOwner = turretOwnerId ? this.resolveOwnerActor(turretOwnerId) : null;
+            this.hitEnemy(enemy, turretOwner ? turretOwner.stats : stats, {
               baseDamage: proj.damage,
               kind: isParry ? 'parry' : isSlashWave ? 'melee' : 'ranged',
-              weapon: isParry || isSpectralDagger ? undefined : isSlashWave ? 'blade' : this.player.activeWeapon,
+              weapon: isParry || isSpectralDagger
+                ? undefined
+                : isSlashWave
+                  ? 'blade'
+                  : turretOwner
+                    ? turretOwner.actor.activeWeapon
+                    : this.player.activeWeapon,
               knockX: kbDir.x * (isSpectralDagger ? 110 : 190),
               knockY: kbDir.y * (isSpectralDagger ? 110 : 190),
               isHeavy: isParry || isSlashWave,
               elementOverride: proj.element,
+              actor: turretOwner?.actor,
+              actorBuild: turretOwner?.actorBuild,
               fromSecondaryProc: isSpectralDagger,
             });
             if (proj.pierce <= 0) {
@@ -2147,18 +2367,39 @@ export class Game {
           this.damagePlayer(proj.damage, proj.x, proj.y, stats.invulnDuration);
           remove = true;
         }
+        if (!remove) {
+          for (const turret of this.turrets) {
+            if (turret.hp <= 0 || turret.life <= 0) continue;
+            if (
+              circleIntersectsRect(proj.x, proj.y, proj.radius, {
+                x: turret.x,
+                y: turret.y,
+                w: turret.w,
+                h: turret.h,
+              })
+            ) {
+              this.damageTurret(turret, proj.damage);
+              remove = true;
+              break;
+            }
+          }
+        }
       }
 
       if (remove) {
         if (proj.spawnAcidPool) {
-          this.spawnAcidPool(proj.x, proj.y, stats);
+          const poolScale = this.acidPoolScaleByProj.get(proj.id) ?? 1;
+          this.spawnAcidPool(proj.x, proj.y, stats, poolScale);
         }
+        this.acidPoolScaleByProj.delete(proj.id);
+        this.turretProjectileOwners.delete(proj.id);
         this.parriedProjectileIds.delete(proj.id);
         this.projectiles.splice(i, 1);
       }
     }
 
     this.updateGroundZonesAndBeams(dt, stats);
+    this.updateClassEntities(dt);
 
     // Prune defeated enemies
     if (this.enemies.some((e) => e.dead)) {
@@ -2416,7 +2657,10 @@ export class Game {
     stats: ComputedStats,
     playerOut: PlayerUpdateOutput,
     slot?: CoopPlayerSlot,
+    fromClone = false,
   ): void {
+    const ownerId = slot?.id ?? 'local';
+
     if (playerOut.switchedWeapon) {
       this.sound.playWeaponSwitch();
       this.broadcastNetEvent({ kind: 'sfx', sound: 'switch' });
@@ -2487,6 +2731,10 @@ export class Game {
       }
     }
 
+    if (!fromClone && playerOut.classAbility) {
+      this.executeClassAbility(playerOut.classAbility, actor, actorBuild, stats, slot);
+    }
+
     if (playerOut.attack) {
       this.resolveMeleeAttack(playerOut.attack, stats, actor, actorBuild);
     }
@@ -2496,7 +2744,7 @@ export class Game {
     }
 
     if (playerOut.magic) {
-      this.resolveMagicCast(playerOut.magic, stats);
+      this.resolveMagicCast(playerOut.magic, stats, actor, actorBuild, 1, fromClone);
     }
 
     if (playerOut.shoot) {
@@ -2523,6 +2771,719 @@ export class Game {
         hitIds: new Set(),
       });
       this.particles.burst(s.x, s.y, 5, color, 30, 110, 2, 3.5, 0, 0.1, 0.22);
+    }
+
+    // Replicate attack, special, shoot, and magic for active Ninja shadow clones (no recursion)
+    if (
+      !fromClone &&
+      (playerOut.attack || playerOut.special || playerOut.shoot || playerOut.magic)
+    ) {
+      for (const clone of this.shadowClones) {
+        if (clone.ownerId !== ownerId || clone.life <= 0) continue;
+        this.replicateActionForClone(clone, playerOut, actor, actorBuild, stats);
+      }
+    }
+  }
+
+  private resolveOwnerActor(ownerId: string): {
+    actor: Player;
+    actorBuild: PlayerBuild;
+    stats: ComputedStats;
+    slot?: CoopPlayerSlot;
+  } {
+    if (this.coopRole === 'host' && ownerId !== 'local') {
+      const found = this.coopSlots.find((s) => s.id === ownerId);
+      if (found) {
+        return {
+          actor: found.player,
+          actorBuild: found.build,
+          stats: found.build.getStats(this.comboCount),
+          slot: found,
+        };
+      }
+    }
+    return {
+      actor: this.player,
+      actorBuild: this.build,
+      stats: this.build.getStats(this.comboCount),
+      slot: this.coopRole === 'host' ? this.coopSlots[0] : undefined,
+    };
+  }
+
+  private clampWalkableCenter(
+    desiredCx: number,
+    desiredCy: number,
+    fallbackCx: number,
+    fallbackCy: number,
+    altCx?: number,
+    altCy?: number,
+  ): Vec2 {
+    const ts = this.level.tileSize;
+    const minX = ts + 16;
+    const minY = ts + 16;
+    const maxX = (this.level.width - 1) * ts - 16;
+    const maxY = (this.level.height - 1) * ts - 16;
+
+    const tryPos = (cx: number, cy: number): Vec2 | null => {
+      const sx = Math.max(minX, Math.min(maxX, cx));
+      const sy = Math.max(minY, Math.min(maxY, cy));
+      if (!isWallTile(getTileAt(this.level, Math.floor(sx / ts), Math.floor(sy / ts)))) {
+        return { x: sx, y: sy };
+      }
+      return null;
+    };
+
+    const primary = tryPos(desiredCx, desiredCy);
+    if (primary) return primary;
+    if (altCx !== undefined && altCy !== undefined) {
+      const alt = tryPos(altCx, altCy);
+      if (alt) return alt;
+    }
+    return (
+      tryPos(fallbackCx, fallbackCy) ??
+      findWalkableSpawnAround(this.level, fallbackCx, fallbackCy, 0, 64)
+    );
+  }
+
+  private executeClassAbility(
+    ev: NonNullable<PlayerUpdateOutput['classAbility']>,
+    actor: Player,
+    actorBuild: PlayerBuild,
+    stats: ComputedStats,
+    slot?: CoopPlayerSlot,
+  ): void {
+    const ownerId = slot?.id ?? 'local';
+
+    if (ev.abilityId === 'shadow_clone') {
+      const cfg = CHARACTER_CATALOG.ninja.ability;
+      const perpX = -Math.sin(ev.angle);
+      const perpY = Math.cos(ev.angle);
+      const desiredCx = actor.centerX + perpX * cfg.mirrorDistance;
+      const desiredCy = actor.centerY + perpY * cfg.mirrorDistance;
+      const altCx = actor.centerX - perpX * cfg.mirrorDistance;
+      const altCy = actor.centerY - perpY * cfg.mirrorDistance;
+      const pos = this.clampWalkableCenter(
+        desiredCx,
+        desiredCy,
+        actor.centerX,
+        actor.centerY,
+        altCx,
+        altCy,
+      );
+
+      // Replace existing clone for the same owner
+      this.shadowClones = this.shadowClones.filter((c) => c.ownerId !== ownerId);
+      this.shadowClones.push({
+        ownerId,
+        x: pos.x - actor.w * 0.5,
+        y: pos.y - actor.h * 0.5,
+        w: actor.w,
+        h: actor.h,
+        facing: actor.facing,
+        aimAngle: actor.aimAngle,
+        activeWeapon: actor.activeWeapon,
+        comboStep: actor.comboStep,
+        attackVisualTimer: 0,
+        life: cfg.duration,
+        maxLife: cfg.duration,
+        damageScale: cfg.damageScale,
+      });
+
+      this.sound.playShadowClone();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'shadow_clone' });
+      this.particles.addRing({
+        x: pos.x,
+        y: pos.y,
+        maxRadius: 48,
+        color: '#6366f1',
+        life: 0.36,
+        maxLife: 0.36,
+      });
+      this.particles.burst(pos.x, pos.y, 16, '#818cf8', 35, 160);
+      this.particles.addText(pos.x, pos.y - 22, '¡CLON DE SOMBRA!', '#a5b4fc', 1.08);
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: pos.x,
+        y: pos.y,
+        maxRadius: 48,
+        color: '#6366f1',
+        life: 0.36,
+      });
+      this.broadcastNetEvent({
+        kind: 'burst',
+        x: pos.x,
+        y: pos.y,
+        count: 16,
+        color: '#818cf8',
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: pos.x,
+        y: pos.y - 22,
+        text: '¡CLON DE SOMBRA!',
+        color: '#a5b4fc',
+        scale: 1.08,
+      });
+      return;
+    }
+
+    if (ev.abilityId === 'black_hole') {
+      const cfg = CHARACTER_CATALOG.mage.ability;
+      const ts = this.level.tileSize;
+      const targetX = actor.centerX + Math.cos(ev.angle) * cfg.castRange;
+      const targetY = actor.centerY + Math.sin(ev.angle) * cfg.castRange;
+      const cx = Math.max(ts + 24, Math.min((this.level.width - 1) * ts - 24, targetX));
+      const cy = Math.max(ts + 24, Math.min((this.level.height - 1) * ts - 24, targetY));
+
+      this.blackHoles.push({
+        id: this.nextEntityId++,
+        ownerId,
+        x: cx,
+        y: cy,
+        radius: 28,
+        pullRadius: cfg.pullRadius,
+        damageRadius: cfg.damageRadius,
+        pullStrength: cfg.pullStrength,
+        bossPullMult: cfg.bossPullMult,
+        tickTimer: 0.05,
+        tickInterval: cfg.tickInterval,
+        tickDamage: Math.max(1, Math.round(cfg.tickDamage * stats.elementalDamageMult)),
+        collapseDamage: Math.max(1, Math.round(cfg.collapseDamage * stats.elementalDamageMult)),
+        life: cfg.duration,
+        maxLife: cfg.duration,
+      });
+
+      this.sound.playBlackHole();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'black_hole' });
+      this.camera.shake(6, 0.22);
+      this.particles.addRing({
+        x: cx,
+        y: cy,
+        maxRadius: cfg.pullRadius,
+        color: '#a855f7',
+        life: 0.45,
+        maxLife: 0.45,
+      });
+      this.particles.burst(cx, cy, 18, '#c084fc', 45, 190);
+      this.particles.addText(cx, cy - 24, '¡BLACK HOLE!', '#e9d5ff', 1.15);
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: cx,
+        y: cy,
+        maxRadius: cfg.pullRadius,
+        color: '#a855f7',
+        life: 0.45,
+      });
+      this.broadcastNetEvent({
+        kind: 'burst',
+        x: cx,
+        y: cy,
+        count: 18,
+        color: '#c084fc',
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: cx,
+        y: cy - 24,
+        text: '¡BLACK HOLE!',
+        color: '#e9d5ff',
+        scale: 1.15,
+      });
+      return;
+    }
+
+    if (ev.abilityId === 'orc_roar') {
+      const cfg = CHARACTER_CATALOG.orc.ability;
+      const radius = cfg.radius * stats.elementalReactionRadiusMult;
+      const staggerDur = cfg.staggerDuration * stats.controlDurationMult;
+      const kbMag = cfg.knockback * stats.knockbackMult;
+
+      this.sound.playOrcRoar();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'orc_roar' });
+      this.camera.shake(9, 0.24);
+      this.particles.addRing({
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: radius,
+        color: '#22c55e',
+        life: 0.45,
+        maxLife: 0.45,
+      });
+      this.particles.addRing({
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: radius * 0.65,
+        color: '#fb923c',
+        life: 0.34,
+        maxLife: 0.34,
+      });
+      this.particles.burst(ev.originX, ev.originY, 22, '#4ade80', 60, 240);
+      this.particles.addText(ev.originX, ev.originY - 26, '¡GRITO ORKO!', '#4ade80', 1.22);
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: radius,
+        color: '#22c55e',
+        life: 0.45,
+      });
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: radius * 0.65,
+        color: '#fb923c',
+        life: 0.34,
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 26,
+        text: '¡GRITO ORKO!',
+        color: '#4ade80',
+        scale: 1.22,
+      });
+
+      for (const enemy of this.enemies) {
+        if (enemy.dead) continue;
+        const dx = enemy.centerX - ev.originX;
+        const dy = enemy.centerY - ev.originY;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= radius + (enemy.w + enemy.h) * 0.25) {
+          enemy.applyStagger(staggerDur);
+          const push = normalize(dx, dy);
+          this.particles.addText(enemy.centerX, enemy.y - 26, '¡ATURDIDO!', '#fde047', 0.92);
+          this.applyBonusDamage(
+            enemy,
+            cfg.shockDamage,
+            '#22c55e',
+            push.x * kbMag,
+            push.y * kbMag,
+            actor,
+            actorBuild,
+          );
+        }
+      }
+      return;
+    }
+
+    // Engineer deploy_turret
+    const cfg = CHARACTER_CATALOG.engineer.ability;
+    const owned = this.turrets.filter((t) => t.ownerId === ownerId);
+    while (owned.length >= cfg.maxActive) {
+      const oldest = owned.shift()!;
+      const idx = this.turrets.indexOf(oldest);
+      if (idx >= 0) {
+        this.particles.burst(
+          oldest.x + oldest.w * 0.5,
+          oldest.y + oldest.h * 0.5,
+          10,
+          '#f59e0b',
+          35,
+          140,
+        );
+        this.turrets.splice(idx, 1);
+      }
+    }
+
+    const deployCx = actor.centerX + Math.cos(ev.angle) * 42;
+    const deployCy = actor.centerY + Math.sin(ev.angle) * 42;
+    const pos = this.clampWalkableCenter(deployCx, deployCy, actor.centerX, actor.centerY);
+    const turretW = 28;
+    const turretH = 28;
+    const maxHp = Math.max(cfg.minHp, Math.round(stats.maxHp * cfg.hpRatio));
+
+    this.turrets.push({
+      id: this.nextEntityId++,
+      ownerId,
+      x: pos.x - turretW * 0.5,
+      y: pos.y - turretH * 0.5,
+      w: turretW,
+      h: turretH,
+      hp: maxHp,
+      maxHp,
+      aimAngle: ev.angle,
+      fireTimer: 0.25,
+      fireInterval: cfg.fireInterval,
+      range: cfg.range,
+      baseDamage: cfg.baseDamage,
+      projectileSpeed: cfg.projectileSpeed,
+      life: cfg.duration,
+      maxLife: cfg.duration,
+      invulnTimer: 0,
+      hurtFlashTimer: 0,
+      muzzleFlashTimer: 0,
+    });
+
+    this.sound.playTurretDeploy();
+    this.broadcastNetEvent({ kind: 'sfx', sound: 'turret_deploy' });
+    this.particles.addRing({
+      x: pos.x,
+      y: pos.y,
+      maxRadius: 44,
+      color: '#38bdf8',
+      life: 0.36,
+      maxLife: 0.36,
+    });
+    this.particles.burst(pos.x, pos.y, 14, '#f59e0b', 35, 160);
+    this.particles.addText(pos.x, pos.y - 22, '¡TORRETA LISTA!', '#fbbf24', 1.05);
+    this.broadcastNetEvent({
+      kind: 'ring',
+      x: pos.x,
+      y: pos.y,
+      maxRadius: 44,
+      color: '#38bdf8',
+      life: 0.36,
+    });
+    this.broadcastNetEvent({
+      kind: 'burst',
+      x: pos.x,
+      y: pos.y,
+      count: 14,
+      color: '#f59e0b',
+    });
+    this.broadcastNetEvent({
+      kind: 'text',
+      x: pos.x,
+      y: pos.y - 22,
+      text: '¡TORRETA LISTA!',
+      color: '#fbbf24',
+      scale: 1.05,
+    });
+  }
+
+  private replicateActionForClone(
+    clone: ShadowCloneState,
+    playerOut: PlayerUpdateOutput,
+    actor: Player,
+    actorBuild: PlayerBuild,
+    stats: ComputedStats,
+  ): void {
+    const scale = clone.damageScale;
+    const cloneCx = clone.x + clone.w * 0.5;
+    const cloneCy = clone.y + clone.h * 0.5;
+    const dx = cloneCx - actor.centerX;
+    const dy = cloneCy - actor.centerY;
+
+    clone.attackVisualTimer = Math.max(clone.attackVisualTimer, actor.attackVisualTimer, 0.16);
+    clone.facing = actor.facing;
+    clone.aimAngle = actor.aimAngle;
+    clone.activeWeapon = actor.activeWeapon;
+    clone.comboStep = actor.comboStep;
+
+    if (playerOut.attack) {
+      const atk = playerOut.attack;
+      const cloneAtk: AttackEvent = {
+        ...atk,
+        originX: atk.originX + dx,
+        originY: atk.originY + dy,
+        tipX: atk.tipX !== undefined ? atk.tipX + dx : undefined,
+        tipY: atk.tipY !== undefined ? atk.tipY + dy : undefined,
+        baseDamage: Math.max(1, Math.round(atk.baseDamage * scale)),
+        sweetspotBaseDamage:
+          atk.sweetspotBaseDamage !== undefined
+            ? Math.max(1, Math.round(atk.sweetspotBaseDamage * scale))
+            : undefined,
+      };
+      this.resolveMeleeAttack(cloneAtk, stats, actor, actorBuild);
+    }
+
+    if (playerOut.special) {
+      const sp = playerOut.special;
+      const scaledBase = Math.max(1, Math.round(sp.baseDamage * scale));
+      const cloneSpecial: SpecialEvent =
+        sp.kind === 'whip_flurry_strike'
+          ? {
+              ...sp,
+              originX: sp.originX + dx,
+              originY: sp.originY + dy,
+              tipX: sp.tipX + dx,
+              tipY: sp.tipY + dy,
+              baseDamage: scaledBase,
+              sweetspotBaseDamage: Math.max(1, Math.round(sp.sweetspotBaseDamage * scale)),
+            }
+          : {
+              ...sp,
+              originX: sp.originX + dx,
+              originY: sp.originY + dy,
+              baseDamage: scaledBase,
+            };
+      this.resolveSpecialEvent(cloneSpecial, stats, actor, actorBuild);
+    }
+
+    if (playerOut.magic) {
+      const cloneMagic: MagicCastEvent = {
+        ...playerOut.magic,
+        originX: playerOut.magic.originX + dx,
+        originY: playerOut.magic.originY + dy,
+      };
+      this.resolveMagicCast(cloneMagic, stats, actor, actorBuild, scale, true);
+    }
+
+    if (playerOut.shoot) {
+      const s = playerOut.shoot;
+      const elem = actorBuild.getWeaponElement(actor.activeWeapon);
+      const color = this.getElementAccent(elem) ?? '#818cf8';
+      this.projectiles.push({
+        id: this.nextEntityId++,
+        x: s.x + dx,
+        y: s.y + dy,
+        vx: s.vx,
+        vy: s.vy,
+        radius: 6,
+        damage: Math.max(1, Math.round(s.baseDamage * scale)),
+        fromPlayer: true,
+        life: 1.4,
+        maxLife: 1.4,
+        color,
+        gravity: 0,
+        pierce: 0,
+        element: elem,
+        hitIds: new Set(),
+      });
+      this.particles.burst(s.x + dx, s.y + dy, 4, color, 25, 95, 2, 3, 0, 0.08, 0.2);
+    }
+  }
+
+  private damageTurret(turret: EngineerTurret, amount: number): void {
+    if (turret.hp <= 0 || turret.life <= 0 || turret.invulnTimer > 0) return;
+    const cx = turret.x + turret.w * 0.5;
+    const cy = turret.y + turret.h * 0.5;
+    turret.hp = Math.max(0, turret.hp - amount);
+    turret.invulnTimer = 0.35;
+    turret.hurtFlashTimer = 0.14;
+    this.particles.burst(cx, cy, 6, '#fb923c', 30, 120);
+    if (turret.hp <= 0) {
+      this.particles.burst(cx, cy, 16, '#f59e0b', 45, 190);
+      this.particles.addText(cx, turret.y - 14, '¡TORRETA DESTRUIDA!', '#fb923c', 1.0);
+      this.broadcastNetEvent({
+        kind: 'burst',
+        x: cx,
+        y: cy,
+        count: 16,
+        color: '#f59e0b',
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: cx,
+        y: turret.y - 14,
+        text: '¡TORRETA DESTRUIDA!',
+        color: '#fb923c',
+        scale: 1.0,
+      });
+    }
+  }
+
+  private updateClassEntities(dt: number): void {
+    // 1. Update Ninja Shadow Clones
+    const mirrorDist = CHARACTER_CATALOG.ninja.ability.mirrorDistance;
+    for (let i = this.shadowClones.length - 1; i >= 0; i--) {
+      const clone = this.shadowClones[i];
+      clone.life -= dt;
+      if (clone.attackVisualTimer > 0) {
+        clone.attackVisualTimer = Math.max(0, clone.attackVisualTimer - dt);
+      }
+      const owner = this.resolveOwnerActor(clone.ownerId);
+      const ownerAlive =
+        owner.slot ? owner.slot.connected && owner.slot.lifeState === 'alive' : owner.actor.hp > 0;
+      if (clone.life <= 0 || !ownerAlive) {
+        this.particles.burst(
+          clone.x + clone.w * 0.5,
+          clone.y + clone.h * 0.5,
+          10,
+          '#6366f1',
+          25,
+          120,
+        );
+        this.shadowClones.splice(i, 1);
+        continue;
+      }
+
+      const perpX = -Math.sin(owner.actor.aimAngle);
+      const perpY = Math.cos(owner.actor.aimAngle);
+      const pos = this.clampWalkableCenter(
+        owner.actor.centerX + perpX * mirrorDist,
+        owner.actor.centerY + perpY * mirrorDist,
+        owner.actor.centerX,
+        owner.actor.centerY,
+        owner.actor.centerX - perpX * mirrorDist,
+        owner.actor.centerY - perpY * mirrorDist,
+      );
+      clone.x = pos.x - clone.w * 0.5;
+      clone.y = pos.y - clone.h * 0.5;
+      clone.facing = owner.actor.facing;
+      clone.aimAngle = owner.actor.aimAngle;
+      clone.activeWeapon = owner.actor.activeWeapon;
+      clone.comboStep = owner.actor.comboStep;
+    }
+
+    // 2. Update Mage Black Holes
+    const ts = this.level.tileSize;
+    const maxWorldX = (this.level.width - 1) * ts;
+    const maxWorldY = (this.level.height - 1) * ts;
+    for (let i = this.blackHoles.length - 1; i >= 0; i--) {
+      const bh = this.blackHoles[i];
+      bh.life -= dt;
+      const owner = this.resolveOwnerActor(bh.ownerId);
+
+      // Gravity pull on all living enemies inside pullRadius
+      for (const enemy of this.enemies) {
+        if (enemy.dead) continue;
+        const dx = bh.x - enemy.centerX;
+        const dy = bh.y - enemy.centerY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 6 && dist <= bh.pullRadius) {
+          const pullDir = normalize(dx, dy);
+          const isBoss = isBossEnemyKind(enemy.kind);
+          const freezeFactor = enemy.frozen ? 0.35 : 1.0;
+          const strength = bh.pullStrength * (isBoss ? bh.bossPullMult : 1.0) * freezeFactor;
+          const step = Math.min(dist - 4, strength * dt);
+          enemy.x = Math.max(ts + 1, Math.min(maxWorldX - enemy.w - 1, enemy.x + pullDir.x * step));
+          enemy.y = Math.max(ts + 1, Math.min(maxWorldY - enemy.h - 1, enemy.y + pullDir.y * step));
+        }
+      }
+
+      if (bh.life <= 0) {
+        this.particles.addRing({
+          x: bh.x,
+          y: bh.y,
+          maxRadius: bh.damageRadius * 1.25,
+          color: '#c084fc',
+          life: 0.45,
+          maxLife: 0.45,
+        });
+        this.particles.burst(bh.x, bh.y, 24, '#a855f7', 55, 240);
+        this.particles.addText(bh.x, bh.y - 20, '¡COLAPSO!', '#f0abfc', 1.15);
+        this.broadcastNetEvent({
+          kind: 'ring',
+          x: bh.x,
+          y: bh.y,
+          maxRadius: bh.damageRadius * 1.25,
+          color: '#c084fc',
+          life: 0.45,
+        });
+        this.broadcastNetEvent({
+          kind: 'burst',
+          x: bh.x,
+          y: bh.y,
+          count: 24,
+          color: '#a855f7',
+        });
+        this.broadcastNetEvent({
+          kind: 'text',
+          x: bh.x,
+          y: bh.y - 20,
+          text: '¡COLAPSO!',
+          color: '#f0abfc',
+          scale: 1.15,
+        });
+        this.camera.shake(7, 0.2);
+        this.applyAoEDamage(
+          bh.x,
+          bh.y,
+          bh.damageRadius,
+          bh.collapseDamage,
+          '#c084fc',
+          owner.actor,
+          owner.actorBuild,
+        );
+        this.blackHoles.splice(i, 1);
+        continue;
+      }
+
+      bh.tickTimer -= dt;
+      if (bh.tickTimer <= 0) {
+        bh.tickTimer += bh.tickInterval;
+        this.applyAoEDamage(
+          bh.x,
+          bh.y,
+          bh.damageRadius,
+          bh.tickDamage,
+          '#a855f7',
+          owner.actor,
+          owner.actorBuild,
+        );
+      }
+    }
+
+    // 3. Update Engineer Turrets
+    for (let i = this.turrets.length - 1; i >= 0; i--) {
+      const turret = this.turrets[i];
+      turret.life -= dt;
+      if (turret.invulnTimer > 0) turret.invulnTimer = Math.max(0, turret.invulnTimer - dt);
+      if (turret.hurtFlashTimer > 0) {
+        turret.hurtFlashTimer = Math.max(0, turret.hurtFlashTimer - dt);
+      }
+      if (turret.muzzleFlashTimer > 0) {
+        turret.muzzleFlashTimer = Math.max(0, turret.muzzleFlashTimer - dt);
+      }
+
+      if (turret.hp <= 0 || turret.life <= 0) {
+        if (turret.life <= 0 && turret.hp > 0) {
+          this.particles.burst(
+            turret.x + turret.w * 0.5,
+            turret.y + turret.h * 0.5,
+            10,
+            '#38bdf8',
+            30,
+            140,
+          );
+        }
+        this.turrets.splice(i, 1);
+        continue;
+      }
+
+      const tx = turret.x + turret.w * 0.5;
+      const ty = turret.y + turret.h * 0.5;
+      let nearest: Enemy | null = null;
+      let nearestDist = turret.range;
+      for (const enemy of this.enemies) {
+        if (enemy.dead) continue;
+        const d = Math.hypot(enemy.centerX - tx, enemy.centerY - ty);
+        if (d <= nearestDist) {
+          nearestDist = d;
+          nearest = enemy;
+        }
+      }
+
+      if (nearest) {
+        turret.aimAngle = Math.atan2(nearest.centerY - ty, nearest.centerX - tx);
+      }
+
+      turret.fireTimer -= dt;
+      if (turret.fireTimer <= 0 && nearest) {
+        const owner = this.resolveOwnerActor(turret.ownerId);
+        const fireInterval = turret.fireInterval * owner.stats.attackCooldownMult;
+        turret.fireTimer = Math.max(0.12, fireInterval);
+        turret.muzzleFlashTimer = 0.12;
+
+        const elem = owner.actorBuild.getWeaponElement(owner.actor.activeWeapon);
+        const color = this.getElementAccent(elem) ?? '#f59e0b';
+        const ca = Math.cos(turret.aimAngle);
+        const sa = Math.sin(turret.aimAngle);
+        const pid = this.nextEntityId++;
+        this.turretProjectileOwners.set(pid, turret.ownerId);
+        this.projectiles.push({
+          id: pid,
+          x: tx + ca * 16,
+          y: ty + sa * 16,
+          vx: ca * turret.projectileSpeed,
+          vy: sa * turret.projectileSpeed,
+          radius: 6,
+          damage: turret.baseDamage,
+          fromPlayer: true,
+          life: 1.2,
+          maxLife: 1.2,
+          color,
+          gravity: 0,
+          pierce: 0,
+          element: elem,
+          hitIds: new Set(),
+          shape: 'orb',
+        });
+        this.sound.playShoot();
+        this.particles.burst(tx + ca * 16, ty + sa * 16, 4, '#fde047', 25, 95, 1.5, 3, 0, 0.06, 0.16);
+      }
     }
   }
 
@@ -2796,6 +3757,9 @@ export class Game {
       lifeState: slot.lifeState,
       reviveProgress: Math.round(slot.reviveProgress * 100) / 100,
       connected: slot.connected,
+      characterId: slot.characterId,
+      classAbilityCooldown: Math.round(slot.player.getClassAbilityCooldown() * 100) / 100,
+      orcRoarActive: slot.player.isOrcRoarActive(),
     }));
 
     const enemies: NetEnemySnapshot[] = this.enemies
@@ -2880,6 +3844,41 @@ export class Game {
             activated: this.redBossOrb.activated,
           }
         : null,
+      blackHoles: this.blackHoles.map((bh) => ({
+        id: bh.id,
+        x: Math.round(bh.x),
+        y: Math.round(bh.y),
+        radius: Math.round(bh.radius),
+        pullRadius: Math.round(bh.pullRadius),
+        life: Math.round(bh.life * 100) / 100,
+        maxLife: Math.round(bh.maxLife * 100) / 100,
+      })),
+      turrets: this.turrets.map((t) => ({
+        id: t.id,
+        ownerId: t.ownerId,
+        x: Math.round(t.x * 10) / 10,
+        y: Math.round(t.y * 10) / 10,
+        hp: Math.round(t.hp),
+        maxHp: Math.round(t.maxHp),
+        aimAngle: Math.round(t.aimAngle * 1000) / 1000,
+        life: Math.round(t.life * 100) / 100,
+        maxLife: Math.round(t.maxLife * 100) / 100,
+        hurtFlashTimer: Math.round(t.hurtFlashTimer * 100) / 100,
+        muzzleFlashTimer: Math.round(t.muzzleFlashTimer * 100) / 100,
+      })),
+      shadowClones: this.shadowClones.map((c) => ({
+        ownerId: c.ownerId,
+        x: Math.round(c.x * 10) / 10,
+        y: Math.round(c.y * 10) / 10,
+        facing: c.facing,
+        aimAngle: Math.round(c.aimAngle * 1000) / 1000,
+        activeWeapon: c.activeWeapon,
+        comboStep: c.comboStep,
+        activeElement: this.resolveOwnerActor(c.ownerId).actorBuild.getWeaponElement(c.activeWeapon),
+        attackVisualTimer: Math.round(c.attackVisualTimer * 100) / 100,
+        life: Math.round(c.life * 100) / 100,
+        maxLife: Math.round(c.maxLife * 100) / 100,
+      })),
     });
   }
 
@@ -2930,6 +3929,13 @@ export class Game {
       const localSnap = snap.players.find((p) => p.id === this.coopLocalPlayerId);
       if (localSnap) {
         applyPlayerSnapshotToEntity(this.player, localSnap);
+        if (localSnap.characterId) {
+          this.player.characterId = localSnap.characterId;
+        }
+        if (localSnap.classAbilityCooldown !== undefined) {
+          this.player.classAbilityCooldown = localSnap.classAbilityCooldown;
+        }
+        this.player.orcRoarBuffTimer = localSnap.orcRoarActive ? 0.2 : 0;
         this.player.animTime += dt;
         const ts = this.level.tileSize;
         this.camera.update(
@@ -3032,6 +4038,8 @@ export class Game {
       aimAngle = Math.atan2(moveVec.y, moveVec.x);
     }
 
+    const meleeHeld = this.input.isDown('melee');
+    const shootHeld = this.input.isDown('shoot');
     const actions = encodeActionMask({
       melee: this.input.isPressed('melee'),
       shoot: this.input.isPressed('shoot'),
@@ -3040,10 +4048,14 @@ export class Game {
       switchWeapon: this.input.isPressed('switchWeapon'),
       weaponBlade: this.input.isPressed('weaponBlade'),
       weaponWhip: this.input.isPressed('weaponWhip'),
+      meleeHeld,
+      shootHeld,
+      weaponHammer: this.input.isPressed('weaponHammer'),
+      weaponBoomerang: this.input.isPressed('weaponBoomerang'),
     });
 
     this.coopInputAccum += dt;
-    if (actions !== 0 || this.coopInputAccum >= 0.033) {
+    if (actions !== 0 || meleeHeld || shootHeld || this.coopInputAccum >= 0.033) {
       this.coopInputAccum = 0;
       this.coopInputSeq += 1;
       this.coopTransport.sendToHost({
@@ -3271,12 +4283,12 @@ export class Game {
         this.sound.playWeaponSwitch();
       }
       if (res.action === 'start') {
-        this.loadArena(1, true);
-        this.titleMenu.reset();
-        this.titleKeyQueue = [];
+        this.characterSelect.reset(this.selectedCharacterId);
+        this.charSelectKeyQueue = [];
+        this.input.consumeClick();
+        this.input.consumeQueued();
         this.canvas.style.cursor = 'default';
-        this.mode = 'playing';
-        this.beginVerifiedSoloRun();
+        this.mode = 'character_select';
       } else if (res.action === 'open_coop') {
         this.coopModal?.open(this.getDefaultCoopName());
       } else if (res.action === 'open_leaderboard' || res.action === 'refresh_leaderboard') {
@@ -3306,6 +4318,53 @@ export class Game {
     if (click && this.mode === 'title') {
       const res = this.titleMenu.handleClick(click.x, click.y, this.width, this.height);
       applyTitleResult(res);
+    }
+  }
+
+  private updateCharacterSelect(): void {
+    if (!this.input.touchMode && this.input.hasMouseMoved) {
+      this.characterSelect.updateHover(
+        this.input.mouseX,
+        this.input.mouseY,
+        this.width,
+        this.height,
+      );
+    }
+
+    const applyCharResult = (
+      res: ReturnType<CharacterSelectController['handleKey']>,
+    ): void => {
+      if (res.action === 'select') {
+        this.selectedCharacterId = res.characterId;
+        this.sound.playWeaponSwitch();
+      } else if (res.action === 'start') {
+        this.selectedCharacterId = res.characterId;
+        this.sound.playCheckpoint();
+        this.charSelectKeyQueue = [];
+        this.canvas.style.cursor = 'default';
+        this.loadArena(1, true);
+        this.titleMenu.reset();
+        this.mode = 'playing';
+        this.beginVerifiedSoloRun();
+      } else if (res.action === 'back') {
+        this.sound.playWeaponSwitch();
+        this.charSelectKeyQueue = [];
+        this.titleKeyQueue = [];
+        this.canvas.style.cursor = 'default';
+        this.mode = 'title';
+      }
+    };
+
+    while (this.charSelectKeyQueue.length > 0 && this.mode === 'character_select') {
+      const code = this.charSelectKeyQueue.shift()!;
+      const res = this.characterSelect.handleKey(code);
+      applyCharResult(res);
+    }
+
+    const click = this.input.consumeClick();
+    if (click && this.mode === 'character_select') {
+      const res = this.characterSelect.handleClick(click.x, click.y, this.width, this.height);
+      applyCharResult(res);
     }
   }
 
@@ -3414,11 +4473,11 @@ export class Game {
     this.pauseMenu.setSettingsState(effectiveSettings);
   }
 
-  private spawnAcidPool(x: number, y: number, stats: ComputedStats): void {
+  private spawnAcidPool(x: number, y: number, stats: ComputedStats, damageScale = 1): void {
     const poolRadius = ACID_MAGIC.poolRadius * stats.elementalReactionRadiusMult;
     const tickDamage = Math.max(
       1,
-      Math.round(ACID_MAGIC.poolTickDamage * stats.elementalDamageMult),
+      Math.round(ACID_MAGIC.poolTickDamage * stats.elementalDamageMult * damageScale),
     );
     this.groundZones.push({
       id: this.nextEntityId++,
@@ -3554,30 +4613,46 @@ export class Game {
     }
   }
 
-  private resolveMagicCast(ev: MagicCastEvent, stats: ComputedStats): void {
+  private resolveMagicCast(
+    ev: MagicCastEvent,
+    stats: ComputedStats,
+    actor: Player = this.player,
+    actorBuild: PlayerBuild = this.build,
+    damageScale = 1,
+    fromClone = false,
+  ): void {
     const dirX = Math.cos(ev.angle);
     const dirY = Math.sin(ev.angle);
 
     if (ev.element === 'acid') {
-      this.sound.playMagicAcid();
-      this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_acid' });
-      this.particles.addText(ev.originX, ev.originY - 22, '¡ORBE TÓXICO!', ACID_MAGIC.color, 1.08);
-      this.broadcastNetEvent({
-        kind: 'text',
-        x: ev.originX,
-        y: ev.originY - 22,
-        text: '¡ORBE TÓXICO!',
-        color: ACID_MAGIC.color,
-        scale: 1.08,
-      });
+      if (!fromClone) {
+        this.sound.playMagicAcid();
+        this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_acid' });
+        this.particles.addText(ev.originX, ev.originY - 22, '¡ORBE TÓXICO!', ACID_MAGIC.color, 1.08);
+        this.broadcastNetEvent({
+          kind: 'text',
+          x: ev.originX,
+          y: ev.originY - 22,
+          text: '¡ORBE TÓXICO!',
+          color: ACID_MAGIC.color,
+          scale: 1.08,
+        });
+      }
+      const projId = this.nextEntityId++;
+      if (damageScale !== 1) {
+        this.acidPoolScaleByProj.set(projId, damageScale);
+      }
       this.projectiles.push({
-        id: this.nextEntityId++,
+        id: projId,
         x: ev.originX + dirX * 18,
         y: ev.originY + dirY * 18,
         vx: dirX * ACID_MAGIC.speed,
         vy: dirY * ACID_MAGIC.speed,
         radius: ACID_MAGIC.radius,
-        damage: Math.max(1, Math.round(ACID_MAGIC.impactDamage * stats.elementalDamageMult)),
+        damage: Math.max(
+          1,
+          Math.round(ACID_MAGIC.impactDamage * stats.elementalDamageMult * damageScale),
+        ),
         fromPlayer: true,
         life: ACID_MAGIC.life,
         maxLife: ACID_MAGIC.life,
@@ -3594,21 +4669,27 @@ export class Game {
     }
 
     if (ev.element === 'magma') {
-      this.sound.playMagicMagma();
-      this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_magma' });
-      this.camera.shake(4.5, 0.22);
-      this.particles.addText(ev.originX, ev.originY - 22, '¡LLAMARADA!', MAGMA_MAGIC.color, 1.12);
-      this.broadcastNetEvent({
-        kind: 'text',
-        x: ev.originX,
-        y: ev.originY - 22,
-        text: '¡LLAMARADA!',
-        color: MAGMA_MAGIC.color,
-        scale: 1.12,
-      });
+      if (!fromClone) {
+        this.sound.playMagicMagma();
+        this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_magma' });
+        this.camera.shake(4.5, 0.22);
+        this.particles.addText(ev.originX, ev.originY - 22, '¡LLAMARADA!', MAGMA_MAGIC.color, 1.12);
+        this.broadcastNetEvent({
+          kind: 'text',
+          x: ev.originX,
+          y: ev.originY - 22,
+          text: '¡LLAMARADA!',
+          color: MAGMA_MAGIC.color,
+          scale: 1.12,
+        });
+      }
 
-      const tickDmg = Math.max(1, Math.round(MAGMA_MAGIC.tickDamage * stats.elementalDamageMult));
+      const tickDmg = Math.max(
+        1,
+        Math.round(MAGMA_MAGIC.tickDamage * stats.elementalDamageMult * damageScale),
+      );
       const isLocalOrigin =
+        !fromClone &&
         Math.hypot(ev.originX - this.player.centerX, ev.originY - this.player.centerY) < 4;
       this.flameStreams.push({
         id: this.nextEntityId++,
@@ -3629,19 +4710,24 @@ export class Game {
     }
 
     if (ev.element === 'cryo') {
-      this.sound.playMagicCryo();
-      this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_cryo' });
-      this.particles.addText(ev.originX, ev.originY - 22, '¡ABANICO CRIO!', CRYO_MAGIC.color, 1.1);
-      this.broadcastNetEvent({
-        kind: 'text',
-        x: ev.originX,
-        y: ev.originY - 22,
-        text: '¡ABANICO CRIO!',
-        color: CRYO_MAGIC.color,
-        scale: 1.1,
-      });
+      if (!fromClone) {
+        this.sound.playMagicCryo();
+        this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_cryo' });
+        this.particles.addText(ev.originX, ev.originY - 22, '¡ABANICO CRIO!', CRYO_MAGIC.color, 1.1);
+        this.broadcastNetEvent({
+          kind: 'text',
+          x: ev.originX,
+          y: ev.originY - 22,
+          text: '¡ABANICO CRIO!',
+          color: CRYO_MAGIC.color,
+          scale: 1.1,
+        });
+      }
       const half = Math.floor(CRYO_MAGIC.shardCount / 2);
-      const dmg = Math.max(1, Math.round(CRYO_MAGIC.baseDamage * stats.elementalDamageMult));
+      const dmg = Math.max(
+        1,
+        Math.round(CRYO_MAGIC.baseDamage * stats.elementalDamageMult * damageScale),
+      );
       for (let i = -half; i <= half; i++) {
         const a = ev.angle + i * CRYO_MAGIC.spreadStepRad;
         const ca = Math.cos(a);
@@ -3671,18 +4757,20 @@ export class Game {
     }
 
     // Voltaic: short-duration electrifying lightning beam
-    this.sound.playMagicVoltaic();
-    this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_voltaic' });
-    this.camera.shake(7, 0.16);
-    this.particles.addText(ev.originX, ev.originY - 22, '¡RELÁMPAGO!', VOLTAIC_MAGIC.color, 1.15);
-    this.broadcastNetEvent({
-      kind: 'text',
-      x: ev.originX,
-      y: ev.originY - 22,
-      text: '¡RELÁMPAGO!',
-      color: VOLTAIC_MAGIC.color,
-      scale: 1.15,
-    });
+    if (!fromClone) {
+      this.sound.playMagicVoltaic();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'magic_voltaic' });
+      this.camera.shake(7, 0.16);
+      this.particles.addText(ev.originX, ev.originY - 22, '¡RELÁMPAGO!', VOLTAIC_MAGIC.color, 1.15);
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 22,
+        text: '¡RELÁMPAGO!',
+        color: VOLTAIC_MAGIC.color,
+        scale: 1.15,
+      });
+    }
 
     const ts = this.level.tileSize;
     let endX = ev.originX + dirX * VOLTAIC_MAGIC.range;
@@ -3718,7 +4806,10 @@ export class Game {
       color: VOLTAIC_MAGIC.color,
     });
 
-    const dmg = Math.max(1, Math.round(VOLTAIC_MAGIC.baseDamage * stats.elementalDamageMult));
+    const dmg = Math.max(
+      1,
+      Math.round(VOLTAIC_MAGIC.baseDamage * stats.elementalDamageMult * damageScale),
+    );
     const hitRadiusBonus = VOLTAIC_MAGIC.beamWidth * 0.45;
     for (const enemy of this.enemies) {
       if (enemy.dead) continue;
@@ -3742,6 +4833,8 @@ export class Game {
           knockY: dirY * VOLTAIC_MAGIC.knockback,
           isHeavy: true,
           elementOverride: 'voltaic',
+          actor,
+          actorBuild,
         });
       }
     }
@@ -5523,6 +6616,10 @@ export class Game {
 
   private render(): void {
     const ctx = this.ctx;
+    if (this.mode === 'character_select') {
+      this.characterSelect.render(ctx, this.width, this.height, this.worldTime);
+      return;
+    }
     const pal = this.level.palette;
 
     // Arena backdrop
@@ -5545,6 +6642,33 @@ export class Game {
       this.worldTime,
       this.arenaCleared,
     );
+
+    // Mage Black Hole zones (ground space)
+    if (this.coopRole === 'client') {
+      for (const bh of this.clientBlackHoles) {
+        drawBlackHole(
+          ctx,
+          bh.x,
+          bh.y,
+          bh.radius,
+          bh.pullRadius,
+          this.worldTime,
+          bh.life / Math.max(0.01, bh.maxLife),
+        );
+      }
+    } else {
+      for (const bh of this.blackHoles) {
+        drawBlackHole(
+          ctx,
+          bh.x,
+          bh.y,
+          bh.radius,
+          bh.pullRadius,
+          this.worldTime,
+          bh.life / Math.max(0.01, bh.maxLife),
+        );
+      }
+    }
 
     // Optional Red Boss Orb (voluntary challenge summon)
     const activeOrb = this.coopRole === 'client' ? this.clientRedBossOrb : this.redBossOrb;
@@ -5670,6 +6794,13 @@ export class Game {
           this.clientPlayerCache.set(pSnap.id, pEntity);
         }
         applyPlayerSnapshotToEntity(pEntity, pSnap);
+        if (pSnap.characterId) {
+          pEntity.characterId = pSnap.characterId;
+        }
+        if (pSnap.classAbilityCooldown !== undefined) {
+          pEntity.classAbilityCooldown = pSnap.classAbilityCooldown;
+        }
+        pEntity.orcRoarBuffTimer = pSnap.orcRoarActive ? 0.2 : 0;
         pEntity.animTime = this.worldTime;
         drawables.push({
           sortY: pEntity.y + pEntity.h,
@@ -5680,6 +6811,60 @@ export class Game {
               slotIndex: pSnap.slotIndex,
               downed: pSnap.lifeState === 'downed',
               reviveProgress: pSnap.reviveProgress,
+              characterId: pSnap.characterId ?? pEntity!.characterId,
+              orcRoarActive: Boolean(pSnap.orcRoarActive),
+            }),
+        });
+      }
+      for (const t of this.clientTurrets) {
+        drawables.push({
+          sortY: t.y + 28,
+          draw: () =>
+            drawEngineerTurret(
+              ctx,
+              {
+                x: t.x,
+                y: t.y,
+                w: 28,
+                h: 28,
+                hp: t.hp,
+                maxHp: t.maxHp,
+                aimAngle: t.aimAngle,
+                life: t.life,
+                maxLife: t.maxLife,
+                hurtFlashTimer: t.hurtFlashTimer,
+                muzzleFlashTimer: t.muzzleFlashTimer,
+              },
+              this.worldTime,
+            ),
+        });
+      }
+      for (const c of this.clientShadowClones) {
+        drawables.push({
+          sortY: c.y + 28,
+          draw: () =>
+            renderPlayerSprite(ctx, {
+              x: c.x,
+              y: c.y,
+              w: 26,
+              h: 28,
+              vx: 0,
+              vy: 0,
+              facing: c.facing,
+              grounded: true,
+              animTime: this.worldTime,
+              scaleX: 1,
+              scaleY: 1,
+              invulnTimer: 0,
+              dashTimer: 0,
+              hurtStunTimer: 0,
+              attackVisualTimer: c.attackVisualTimer,
+              activeWeapon: c.activeWeapon,
+              comboStep: c.comboStep,
+              aimAngle: c.aimAngle,
+              activeElement: c.activeElement,
+              characterId: 'ninja',
+              isShadowClone: true,
             }),
         });
       }
@@ -5697,6 +6882,45 @@ export class Game {
           draw: () => enemy.render(ctx),
         });
       }
+      for (const turret of this.turrets) {
+        if (turret.hp <= 0 || turret.life <= 0) continue;
+        drawables.push({
+          sortY: turret.y + turret.h,
+          draw: () => drawEngineerTurret(ctx, turret, this.worldTime),
+        });
+      }
+      for (const clone of this.shadowClones) {
+        if (clone.life <= 0) continue;
+        const cloneOwner = this.resolveOwnerActor(clone.ownerId);
+        const cloneElem = cloneOwner.actorBuild.getWeaponElement(clone.activeWeapon);
+        drawables.push({
+          sortY: clone.y + clone.h,
+          draw: () =>
+            renderPlayerSprite(ctx, {
+              x: clone.x,
+              y: clone.y,
+              w: clone.w,
+              h: clone.h,
+              vx: 0,
+              vy: 0,
+              facing: clone.facing,
+              grounded: true,
+              animTime: this.worldTime,
+              scaleX: 1,
+              scaleY: 1,
+              invulnTimer: 0,
+              dashTimer: 0,
+              hurtStunTimer: 0,
+              attackVisualTimer: clone.attackVisualTimer,
+              activeWeapon: clone.activeWeapon,
+              comboStep: clone.comboStep,
+              aimAngle: clone.aimAngle,
+              activeElement: cloneElem,
+              characterId: 'ninja',
+              isShadowClone: true,
+            }),
+        });
+      }
       if (this.coopRole === 'host' && this.coopSlots.length > 0) {
         for (const slot of this.coopSlots) {
           if (!slot.connected) continue;
@@ -5710,6 +6934,8 @@ export class Game {
                 slotIndex: slot.slotIndex,
                 downed: slot.lifeState === 'downed',
                 reviveProgress: slot.reviveProgress,
+                characterId: slot.characterId,
+                orcRoarActive: slot.player.isOrcRoarActive(),
               });
               if (
                 slot.lifeState === 'alive' &&
@@ -5728,17 +6954,17 @@ export class Game {
         drawables.push({
           sortY: this.player.y + this.player.h,
           draw: () => {
-            this.player.render(
-              ctx,
-              activeElement,
-              soloName
+            this.player.render(ctx, activeElement, {
+              ...(soloName
                 ? {
                     displayName: soloName,
                     nameColor: soloPalette.nameColor,
                     slotIndex: soloPalette.slotIndex,
                   }
-                : undefined,
-            );
+                : {}),
+              characterId: this.player.characterId,
+              orcRoarActive: this.player.isOrcRoarActive(),
+            });
             if (this.build.hasRelic('escudo_atenea') && this.build.holyShieldReady) {
               this.drawHolyShieldRing(ctx, this.player);
             }
@@ -6441,51 +7667,118 @@ export class Game {
       slotX += slotSize + slotGap;
     }
 
-    // Compact [F] Elemental Magic icon slot right beside weapon icons
-    const magicCd = this.player.getMagicCooldown();
-    const magicMaxCd = this.player.getMagicMaxCooldown(activeMagicEl);
-    const magicReady = this.player.isMagicReady(activeMagicEl);
-    const magicHasEnergy = this.player.energy >= magicCfg.energyCost;
-    const magicRatio = magicMaxCd > 0 ? Math.max(0, Math.min(1, 1 - magicCd / magicMaxCd)) : 1;
-    const magicX = slotX + 4;
+    // Compact [F] Character Class Ability slot right beside weapon icons
+    const classMeta = getCharacterMeta(this.player.characterId);
+    const classCd = this.player.getClassAbilityCooldown();
+    const classMaxCd = this.player.getClassAbilityMaxCooldown();
+    const classReady = this.player.isClassAbilityReady();
+    const classHasEnergy = this.player.energy >= classMeta.ability.energyCost;
+    const classRatio = classMaxCd > 0 ? Math.max(0, Math.min(1, 1 - classCd / classMaxCd)) : 1;
+    const classX = slotX + 4;
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-    ctx.strokeStyle = magicReady ? magicCfg.color : 'rgba(100, 116, 139, 0.45)';
-    ctx.lineWidth = magicReady ? 2 : 1;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.strokeStyle = classReady ? classMeta.color : 'rgba(100, 116, 139, 0.45)';
+    ctx.lineWidth = classReady ? 2 : 1;
     ctx.beginPath();
-    ctx.roundRect(magicX, slotsY, slotSize, slotSize, 8);
+    ctx.roundRect(classX, slotsY, slotSize, slotSize, 8);
     ctx.fill();
     ctx.stroke();
 
-    if (magicRatio > 0) {
+    if (classRatio > 0) {
       ctx.save();
-      ctx.globalAlpha = magicReady ? 0.28 : 0.16;
-      ctx.fillStyle = magicHasEnergy ? magicCfg.color : '#64748b';
-      const fillH = slotSize * magicRatio;
+      ctx.globalAlpha = classReady ? 0.3 : 0.16;
+      ctx.fillStyle = classHasEnergy ? classMeta.color : '#64748b';
+      const fillH = slotSize * classRatio;
       ctx.beginPath();
-      ctx.roundRect(magicX, slotsY + (slotSize - fillH), slotSize, fillH, 8);
+      ctx.roundRect(classX, slotsY + (slotSize - fillH), slotSize, fillH, 8);
       ctx.fill();
       ctx.restore();
     }
 
-    drawElementIcon(ctx, magicX + slotSize * 0.5, slotsY + slotSize * 0.5, 18, activeMagicEl);
+    drawClassEmblem(ctx, classX + slotSize * 0.5, slotsY + slotSize * 0.5, 22, this.player.characterId);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.font = '800 8.5px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillStyle = magicReady ? magicCfg.color : '#94a3b8';
-    ctx.fillText('F', magicX + 4, slotsY + 3);
+    ctx.fillStyle = classReady ? classMeta.color : '#94a3b8';
+    ctx.fillText('F', classX + 4, slotsY + 3);
 
-    if (magicCd > 0) {
+    if (classCd > 0) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = '800 10px ui-sans-serif, system-ui, sans-serif';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(9, 13, 24, 0.92)';
-      const cdText = `${magicCd.toFixed(1)}`;
-      ctx.strokeText(cdText, magicX + slotSize * 0.5, slotsY + slotSize * 0.5);
+      const classCdText = `${classCd.toFixed(1)}`;
+      ctx.strokeText(classCdText, classX + slotSize * 0.5, slotsY + slotSize * 0.5);
       ctx.fillStyle = '#f8fafc';
-      ctx.fillText(cdText, magicX + slotSize * 0.5, slotsY + slotSize * 0.5);
+      ctx.fillText(classCdText, classX + slotSize * 0.5, slotsY + slotSize * 0.5);
+    }
+
+    // Compact Elemental Magic badge beside [F] slot (hold Shoot to charge)
+    const magicCd = this.player.getMagicCooldown();
+    const magicMaxCd = this.player.getMagicMaxCooldown(activeMagicEl);
+    const magicReady = this.player.isMagicReady(activeMagicEl);
+    const magicHasEnergy = this.player.energy >= magicCfg.energyCost;
+    const magicRatio = magicMaxCd > 0 ? Math.max(0, Math.min(1, 1 - magicCd / magicMaxCd)) : 1;
+    const magicChargeRatio = this.player.getMagicChargeRatio();
+    const magicSize = 30;
+    const magicX = classX + slotSize + 8;
+    const magicY = slotsY + (slotSize - magicSize) * 0.5;
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+    ctx.strokeStyle =
+      magicChargeRatio > 0.04
+        ? '#fef08a'
+        : magicReady
+          ? magicCfg.color
+          : 'rgba(100, 116, 139, 0.42)';
+    ctx.lineWidth = magicChargeRatio > 0.04 ? 2.2 : magicReady ? 1.6 : 1;
+    ctx.beginPath();
+    ctx.roundRect(magicX, magicY, magicSize, magicSize, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    if (magicChargeRatio > 0.04) {
+      ctx.save();
+      ctx.globalAlpha = 0.48;
+      ctx.fillStyle = magicCfg.glowColor;
+      const chargeH = magicSize * magicChargeRatio;
+      ctx.beginPath();
+      ctx.roundRect(magicX, magicY + (magicSize - chargeH), magicSize, chargeH, 7);
+      ctx.fill();
+      ctx.restore();
+    } else if (magicRatio > 0) {
+      ctx.save();
+      ctx.globalAlpha = magicReady ? 0.24 : 0.14;
+      ctx.fillStyle = magicHasEnergy ? magicCfg.color : '#64748b';
+      const fillH = magicSize * magicRatio;
+      ctx.beginPath();
+      ctx.roundRect(magicX, magicY + (magicSize - fillH), magicSize, fillH, 7);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawElementIcon(ctx, magicX + magicSize * 0.5, magicY + magicSize * 0.5, 16, activeMagicEl);
+
+    if (magicChargeRatio > 0.04) {
+      const barY = magicY + magicSize + 3;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillRect(magicX, barY, magicSize, 3.5);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(magicX, barY, magicSize * magicChargeRatio, 3.5);
+    }
+
+    if (magicCd > 0) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '800 9.5px ui-sans-serif, system-ui, sans-serif';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(9, 13, 24, 0.92)';
+      const cdText = `${magicCd.toFixed(1)}`;
+      ctx.strokeText(cdText, magicX + magicSize * 0.5, magicY + magicSize * 0.5);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(cdText, magicX + magicSize * 0.5, magicY + magicSize * 0.5);
     }
 
     ctx.restore();
@@ -6605,7 +7898,11 @@ export class Game {
       ctx.textAlign = 'left';
       ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
       ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
-      ctx.fillText('J/X Atacar · K Disparo · F Magia · Shift Dash · Q Arma', 14, this.height - 10);
+      ctx.fillText(
+        'J/X Atacar (Mant.: Hab.) · K/Der Disparo (Mant.: Magia) · F Clase · Shift Dash · Q Arma',
+        14,
+        this.height - 10,
+      );
       ctx.restore();
     }
   }

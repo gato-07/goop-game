@@ -1,3 +1,10 @@
+import {
+  CHARACTER_CATALOG,
+  DEFAULT_CHARACTER_ID,
+  isCharacterId,
+  type CharacterId,
+} from '../systems/characters';
+
 export interface CoopLobbySlotView {
   id: string;
   slotIndex: 0 | 1 | 2 | 3;
@@ -6,12 +13,14 @@ export interface CoopLobbySlotView {
   isHost: boolean;
   ready: boolean;
   connected: boolean;
+  characterId?: CharacterId;
 }
 
 export interface CoopLobbyRoomView {
   roomCode: string;
   isHost: boolean;
   localPlayerId: string;
+  localCharacterId?: CharacterId;
   players: CoopLobbySlotView[];
   canStart: boolean;
 }
@@ -20,6 +29,7 @@ export interface CoopLobbyCallbacks {
   onCreateRoom: (nickname: string) => void;
   onJoinRoom: (roomCode: string, nickname: string) => void;
   onToggleReady: () => void;
+  onSelectCharacter?: (characterId: CharacterId) => void;
   onStartMatch: () => void;
   onLeaveRoom: () => void;
   onClose: () => void;
@@ -92,6 +102,8 @@ export class CoopLobbyModalController {
   private readonly roomCodeDisplayEl: HTMLElement | null;
   private readonly copyCodeBtn: HTMLButtonElement | null;
   private readonly copyLinkBtn: HTMLButtonElement | null;
+  private readonly characterPickerEl: HTMLElement | null;
+  private readonly characterButtons: HTMLButtonElement[];
   private readonly playerListEl: HTMLElement | null;
   private readonly readyBtn: HTMLButtonElement | null;
   private readonly startBtn: HTMLButtonElement | null;
@@ -105,6 +117,7 @@ export class CoopLobbyModalController {
   private loading = false;
   private currentRoomCode = '';
   private currentCanStart = false;
+  private currentCharacterId: CharacterId = DEFAULT_CHARACTER_ID;
 
   constructor() {
     if (typeof document === 'undefined') {
@@ -118,6 +131,8 @@ export class CoopLobbyModalController {
       this.roomCodeDisplayEl = null;
       this.copyCodeBtn = null;
       this.copyLinkBtn = null;
+      this.characterPickerEl = null;
+      this.characterButtons = [];
       this.playerListEl = null;
       this.readyBtn = null;
       this.startBtn = null;
@@ -138,6 +153,10 @@ export class CoopLobbyModalController {
     this.roomCodeDisplayEl = document.getElementById('coop-room-code-display');
     this.copyCodeBtn = document.getElementById('coop-btn-copy-code') as HTMLButtonElement | null;
     this.copyLinkBtn = document.getElementById('coop-btn-copy-link') as HTMLButtonElement | null;
+    this.characterPickerEl = document.getElementById('coop-character-picker');
+    this.characterButtons = this.characterPickerEl
+      ? Array.from(this.characterPickerEl.querySelectorAll<HTMLButtonElement>('.coop-class-btn'))
+      : [];
     this.playerListEl = document.getElementById('coop-player-list');
     this.readyBtn = document.getElementById('coop-btn-ready') as HTMLButtonElement | null;
     this.startBtn = document.getElementById('coop-btn-start') as HTMLButtonElement | null;
@@ -222,6 +241,12 @@ export class CoopLobbyModalController {
     this.renderPlayerList(room);
 
     const localSlot = room.players.find((p) => p.id === room.localPlayerId);
+    const selectedChar = isCharacterId(room.localCharacterId)
+      ? room.localCharacterId
+      : isCharacterId(localSlot?.characterId)
+        ? localSlot.characterId
+        : this.currentCharacterId;
+    this.updateCharacterPicker(selectedChar);
     if (this.readyBtn) {
       if (room.isHost) {
         this.readyBtn.classList.add('hidden');
@@ -350,6 +375,42 @@ export class CoopLobbyModalController {
         );
       });
     });
+
+    for (const btn of this.characterButtons) {
+      const charRaw = btn.dataset.character;
+      if (isCharacterId(charRaw)) {
+        const meta = CHARACTER_CATALOG[charRaw];
+        btn.style.setProperty('--class-color', meta.color);
+        btn.style.setProperty('--class-accent', meta.accent);
+      }
+      btn.addEventListener('click', () => {
+        if (this.loading) {
+          return;
+        }
+        const selected = btn.dataset.character;
+        if (!isCharacterId(selected)) {
+          return;
+        }
+        this.setError('');
+        this.updateCharacterPicker(selected);
+        this.callbacks?.onSelectCharacter?.(selected);
+      });
+    }
+  }
+
+  private updateCharacterPicker(selectedId: CharacterId): void {
+    this.currentCharacterId = selectedId;
+    for (const btn of this.characterButtons) {
+      const btnChar = btn.dataset.character;
+      if (isCharacterId(btnChar)) {
+        const meta = CHARACTER_CATALOG[btnChar];
+        btn.style.setProperty('--class-color', meta.color);
+        btn.style.setProperty('--class-accent', meta.accent);
+      }
+      const isSelected = btnChar === selectedId;
+      btn.classList.toggle('is-selected', isSelected);
+      btn.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+    }
   }
 
   private getNickname(): string {
@@ -394,6 +455,9 @@ export class CoopLobbyModalController {
     }
     if (this.leaveBtn) {
       this.leaveBtn.disabled = this.loading;
+    }
+    for (const btn of this.characterButtons) {
+      btn.disabled = this.loading;
     }
   }
 
@@ -447,6 +511,24 @@ export class CoopLobbyModalController {
 
       left.appendChild(dot);
       left.appendChild(nameEl);
+
+      const classId = isCharacterId(slot.characterId) ? slot.characterId : DEFAULT_CHARACTER_ID;
+      const classMeta = CHARACTER_CATALOG[classId];
+      const classBadge = document.createElement('span');
+      classBadge.className = 'coop-player-class-badge';
+      classBadge.style.borderColor = classMeta.color;
+      classBadge.style.color = classMeta.color;
+
+      const classDot = document.createElement('span');
+      classDot.className = 'coop-player-class-dot';
+      classDot.style.backgroundColor = classMeta.color;
+
+      const classLabel = document.createElement('span');
+      classLabel.textContent = classMeta.name;
+
+      classBadge.appendChild(classDot);
+      classBadge.appendChild(classLabel);
+      left.appendChild(classBadge);
 
       const badges = document.createElement('div');
       badges.className = 'coop-player-badges';

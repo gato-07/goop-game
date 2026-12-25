@@ -315,4 +315,32 @@ describe('InputManager touch and virtual inputs', () => {
     input.setTouchMode(false);
     expect(input.touchMode).toBe(false);
   });
+
+  it('tracks right-click hold-to-shoot across updates until mouseup button 2', () => {
+    fakeCanvas.dispatch('mousedown', makeMouseEvent(250, 150, 2));
+    input.update();
+
+    expect(input.isDown('shoot')).toBe(true);
+    expect(input.isPressed('shoot')).toBe(true);
+    expect(input.isReleased('shoot')).toBe(false);
+
+    input.consumeQueued();
+    input.update();
+
+    expect(input.isDown('shoot')).toBe(true);
+    expect(input.isPressed('shoot')).toBe(false);
+    expect(input.isReleased('shoot')).toBe(false);
+
+    // Left mouseup should not release right-click shoot hold
+    fakeWindow.dispatch('mouseup', makeMouseEvent(250, 150, 0));
+    input.update();
+    expect(input.isDown('shoot')).toBe(true);
+
+    fakeWindow.dispatch('mouseup', makeMouseEvent(250, 150, 2));
+    input.update();
+
+    expect(input.isDown('shoot')).toBe(false);
+    expect(input.isPressed('shoot')).toBe(false);
+    expect(input.isReleased('shoot')).toBe(true);
+  });
 });

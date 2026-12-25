@@ -48,15 +48,16 @@ function createMinimalSpyContext(): { ctx: CanvasRenderingContext2D; texts: stri
 }
 
 describe('controlsPanel', () => {
-  it('defines all 9 PC control bindings', () => {
-    expect(PC_CONTROLS_MAP).toHaveLength(9);
+  it('defines all 10 PC control bindings', () => {
+    expect(PC_CONTROLS_MAP).toHaveLength(10);
     expect(PC_CONTROLS_MAP).toEqual([
       expect.objectContaining({ action: 'Moverse', keys: 'WASD / Flechas' }),
       expect.objectContaining({ action: 'Dash / Esquivar', keys: 'Shift / Espacio / L' }),
       expect.objectContaining({ action: 'Atacar (Combo)', keys: 'Clic Izq / J / X' }),
       expect.objectContaining({ action: 'Hab. Arma (Cargada)', keys: 'Mantener Clic Izq / J / X' }),
       expect.objectContaining({ action: 'Disparo Goop', keys: 'Clic Der / K / C' }),
-      expect.objectContaining({ action: 'Magia Elemental', keys: 'F / U / V / Clic Medio' }),
+      expect.objectContaining({ action: 'Magia Elemental', keys: 'Mantener Clic Der / K / C' }),
+      expect.objectContaining({ action: 'Habilidad de Clase', keys: 'F / U / V / Clic Medio' }),
       expect.objectContaining({ action: 'Cambiar Arma', keys: 'Q / Tab / 1–4' }),
       expect.objectContaining({ action: 'Pausa / Menú', keys: 'P / Esc' }),
       expect.objectContaining({ action: 'Silenciar Audio', keys: 'M' }),
@@ -87,7 +88,7 @@ describe('controlsPanel', () => {
     }
   });
 
-  it('renders heading, all 9 bindings, tip, and back button without using roundRect or measureText', () => {
+  it('renders heading, all 10 bindings, tip, and back button without using roundRect or measureText', () => {
     const { ctx, texts } = createMinimalSpyContext();
     renderControlsPanel(ctx, 960, 540, false, 0);
 

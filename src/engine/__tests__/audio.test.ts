@@ -761,4 +761,170 @@ describe('SoundEngine sword & whip synthesis', () => {
     expect(ctx.bufferSources.length).toBe(0);
     expect(ctx.gains.length).toBe(0);
   });
+
+  it('plays ninja playShadowClone SFX safely, disconnects nodes on end, and respects mute', () => {
+    const mutedEngine = new SoundEngine();
+    expect(mutedEngine.toggleMute()).toBe(true);
+    mutedEngine.playShadowClone();
+    expect(MockAudioContext.instances.length).toBe(0);
+
+    const engine = new SoundEngine();
+    expect(() => engine.playShadowClone()).not.toThrow();
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+
+    // Two staggered harmonic twin chimes (2 * 4 = 8 oscs) + smoke-poof & vanish whoosh noises
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(8);
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(2);
+
+    // Smoke-poof bandpass sweep 1900 -> 420 Hz
+    expect(ctx.filters[0]?.type).toBe('bandpass');
+    expect(ctx.filters[0]?.frequency.events[0]?.value).toBeCloseTo(1900, 1);
+    expect(ctx.filters[0]?.frequency.events.at(-1)?.value).toBeCloseTo(420, 1);
+
+    // Ghostly twin chime fundamentals around 660 / 990 Hz, staggered in time
+    expect(ctx.oscillators[0]?.frequency.events[0]?.value).toBeCloseTo(660, 1);
+    expect(ctx.oscillators[4]?.frequency.events[0]?.value).toBeCloseTo(990, 1);
+    expect(ctx.oscillators[4]?.startTime ?? 0).toBeGreaterThan(ctx.oscillators[0]?.startTime ?? 0);
+
+    assertAudioSafetyInvariants(ctx);
+
+    for (const osc of ctx.oscillators) osc.triggerEnded();
+    for (const src of ctx.bufferSources) src.triggerEnded();
+    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+    for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+    // Zero nodes created when muted after initialization.
+    ctx.resetRecordedNodes();
+    expect(engine.toggleMute()).toBe(true);
+    engine.playShadowClone();
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
+
+  it('plays mage playBlackHole SFX safely, disconnects nodes on end, and respects mute', () => {
+    const mutedEngine = new SoundEngine();
+    expect(mutedEngine.toggleMute()).toBe(true);
+    mutedEngine.playBlackHole();
+    expect(MockAudioContext.instances.length).toBe(0);
+
+    const engine = new SoundEngine();
+    expect(() => engine.playBlackHole()).not.toThrow();
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+
+    // Deep sub sweep (1 osc) + crystalline hum ring (4 oscs) + upper warp drift (1 osc)
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(6);
+    // Resonant bandpass swirl + secondary pull noise
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(2);
+
+    // Deep plunging sub sweep 220 -> 42 Hz
+    expect(ctx.oscillators[0]?.frequency.events[0]?.value).toBeCloseTo(220, 1);
+    expect(ctx.oscillators[0]?.frequency.events.at(-1)?.value).toBeCloseTo(42, 1);
+
+    // Resonant bandpass swirl 900 -> 180 -> 620 Hz
+    expect(ctx.filters[0]?.type).toBe('bandpass');
+    expect(ctx.filters[0]?.frequency.events[0]?.value).toBeCloseTo(900, 1);
+    expect(ctx.filters[0]?.frequency.events[1]?.value).toBeCloseTo(180, 1);
+    expect(ctx.filters[0]?.frequency.events[2]?.value).toBeCloseTo(620, 1);
+
+    assertAudioSafetyInvariants(ctx);
+
+    for (const osc of ctx.oscillators) osc.triggerEnded();
+    for (const src of ctx.bufferSources) src.triggerEnded();
+    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+    for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+    // Zero nodes created when muted after initialization.
+    ctx.resetRecordedNodes();
+    expect(engine.toggleMute()).toBe(true);
+    engine.playBlackHole();
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
+
+  it('plays orc playOrcRoar SFX safely, disconnects nodes on end, and respects mute', () => {
+    const mutedEngine = new SoundEngine();
+    expect(mutedEngine.toggleMute()).toBe(true);
+    mutedEngine.playOrcRoar();
+    expect(MockAudioContext.instances.length).toBe(0);
+
+    const engine = new SoundEngine();
+    expect(() => engine.playOrcRoar()).not.toThrow();
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+
+    // Low sawtooth roar + triangle body + mid growl formant sweep
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(3);
+    // Shockwave air blast + breath edge noise bursts
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(2);
+
+    // Low roar 165 -> 78 Hz and mid growl 290 -> 110 Hz
+    expect(ctx.oscillators[0]?.frequency.events[0]?.value).toBeCloseTo(165, 1);
+    expect(ctx.oscillators[0]?.frequency.events.at(-1)?.value).toBeCloseTo(78, 1);
+    expect(ctx.oscillators[2]?.frequency.events[0]?.value).toBeCloseTo(290, 1);
+    expect(ctx.oscillators[2]?.frequency.events.at(-1)?.value).toBeCloseTo(110, 1);
+
+    assertAudioSafetyInvariants(ctx);
+
+    for (const osc of ctx.oscillators) osc.triggerEnded();
+    for (const src of ctx.bufferSources) src.triggerEnded();
+    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+    for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+    // Zero nodes created when muted after initialization.
+    ctx.resetRecordedNodes();
+    expect(engine.toggleMute()).toBe(true);
+    engine.playOrcRoar();
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
+
+  it('plays engineer playTurretDeploy SFX safely, disconnects nodes on end, and respects mute', () => {
+    const mutedEngine = new SoundEngine();
+    expect(mutedEngine.toggleMute()).toBe(true);
+    mutedEngine.playTurretDeploy();
+    expect(MockAudioContext.instances.length).toBe(0);
+
+    const engine = new SoundEngine();
+    expect(() => engine.playTurretDeploy()).not.toThrow();
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+
+    // Metallic drop thud + 2 latch clicks + ascending lock-on beep pair
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(5);
+    // Double mechanical ratchet noises
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(2);
+
+    // Drop thud 280 -> 95 Hz
+    expect(ctx.oscillators[0]?.frequency.events[0]?.value).toBeCloseTo(280, 1);
+    expect(ctx.oscillators[0]?.frequency.events.at(-1)?.value).toBeCloseTo(95, 1);
+
+    // Ascending lock-on beep pair 680 -> 1020 Hz, staggered in order
+    expect(ctx.oscillators[3]?.frequency.events[0]?.value).toBeCloseTo(680, 1);
+    expect(ctx.oscillators[4]?.frequency.events[0]?.value).toBeCloseTo(1020, 1);
+    expect(ctx.oscillators[4]?.startTime ?? 0).toBeGreaterThan(ctx.oscillators[3]?.startTime ?? 0);
+
+    assertAudioSafetyInvariants(ctx);
+
+    for (const osc of ctx.oscillators) osc.triggerEnded();
+    for (const src of ctx.bufferSources) src.triggerEnded();
+    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+    for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+    // Zero nodes created when muted after initialization.
+    ctx.resetRecordedNodes();
+    expect(engine.toggleMute()).toBe(true);
+    engine.playTurretDeploy();
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
 });

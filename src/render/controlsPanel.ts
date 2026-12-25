@@ -12,7 +12,8 @@ export const PC_CONTROLS_MAP: readonly ControlsMappingEntry[] = [
   { action: 'Atacar (Combo)', keys: 'Clic Izq / J / X', accent: '#fbbf24' },
   { action: 'Hab. Arma (Cargada)', keys: 'Mantener Clic Izq / J / X', accent: '#f59e0b' },
   { action: 'Disparo Goop', keys: 'Clic Der / K / C', accent: '#34d399' },
-  { action: 'Magia Elemental', keys: 'F / U / V / Clic Medio', accent: '#c084fc' },
+  { action: 'Magia Elemental', keys: 'Mantener Clic Der / K / C', accent: '#a78bfa' },
+  { action: 'Habilidad de Clase', keys: 'F / U / V / Clic Medio', accent: '#c084fc' },
   { action: 'Cambiar Arma', keys: 'Q / Tab / 1–4', accent: '#fb923c' },
   { action: 'Pausa / Menú', keys: 'P / Esc', accent: '#94a3b8' },
   { action: 'Silenciar Audio', keys: 'M', accent: '#f472b6' },
@@ -164,7 +165,7 @@ export function renderControlsPanel(
   ctx.lineTo(panel.x + panel.w - 24, dividerY);
   ctx.stroke();
 
-  // 2-column keycap grid (8 paired rows + 9th centered cleanly)
+  // 2-column keycap grid (5 paired rows)
   const padX = panel.w < 380 ? 12 : veryCompact ? 14 : 20;
   const colGap = veryCompact ? 8 : 12;
   const rowGap = veryCompact ? 4 : compact ? 5 : 7;

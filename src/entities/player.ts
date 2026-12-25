@@ -10,7 +10,17 @@ import {
   WHIP_SPECIAL,
   getWeaponSpecialConfig,
 } from '../systems/specials';
-import { getElementalMagicConfig } from '../systems/magic';
+import {
+  MAGIC_CHARGE_DURATION,
+  getElementalMagicConfig,
+} from '../systems/magic';
+import {
+  CHARACTER_CATALOG,
+  DEFAULT_CHARACTER_ID,
+  getCharacterMeta,
+  type CharacterId,
+  type ClassAbilityId,
+} from '../systems/characters';
 import type { InputManager } from '../engine/input';
 import type {
   ElementType,
@@ -160,18 +170,30 @@ export interface MagicCastEvent {
   angle: number;
 }
 
+export interface ClassAbilityEvent {
+  characterId: CharacterId;
+  abilityId: ClassAbilityId;
+  originX: number;
+  originY: number;
+  angle: number;
+}
+
 export interface PlayerRenderOptions {
   displayName?: string;
   nameColor?: string;
   slotIndex?: number;
   downed?: boolean;
   reviveProgress?: number;
+  characterId?: CharacterId;
+  isShadowClone?: boolean;
+  orcRoarActive?: boolean;
 }
 
 export interface PlayerUpdateOutput {
   attack: AttackEvent | null;
   special: SpecialEvent | null;
   magic: MagicCastEvent | null;
+  classAbility: ClassAbilityEvent | null;
   switchedWeapon: MeleeWeapon | null;
   shoot: ShootEvent | null;
   dashed: boolean;
@@ -207,6 +229,7 @@ export class Player {
   public boostTimer = 0;
 
   // Combat
+  public characterId: CharacterId = DEFAULT_CHARACTER_ID;
   public activeWeapon: MeleeWeapon = 'blade';
   private meleeCooldown = 0;
   public comboStep: 0 | 1 | 2 | 3 = 0;
@@ -217,8 +240,13 @@ export class Player {
   public hammerSpecialCooldown = 0;
   public boomerangSpecialCooldown = 0;
   public weaponChargeTimer = 0;
+  public magicChargeTimer = 0;
   public magicCooldown = 0;
+  public classAbilityCooldown = 0;
+  public orcRoarBuffTimer = 0;
   private cachedChargeDuration = WEAPON_CHARGE_DURATION;
+  private cachedMagicChargeDuration = MAGIC_CHARGE_DURATION;
+  private cachedSpecialCooldownMult = 1;
   private cachedSpecialEnergyCostMult = 1;
   private whipFlurryRemaining = 0;
   private whipFlurryTimer = 0;
@@ -255,7 +283,10 @@ export class Player {
     this.hammerSpecialCooldown = 0;
     this.boomerangSpecialCooldown = 0;
     this.weaponChargeTimer = 0;
+    this.magicChargeTimer = 0;
     this.magicCooldown = 0;
+    this.classAbilityCooldown = 0;
+    this.orcRoarBuffTimer = 0;
     this.whipFlurryRemaining = 0;
     this.whipFlurryTimer = 0;
     this.whipFlurryStrikeIndex = 0;
@@ -276,6 +307,8 @@ export class Player {
     this.maxEnergy = stats.maxEnergy;
     this.energy = Math.min(this.maxEnergy, this.energy);
     this.cachedChargeDuration = WEAPON_CHARGE_DURATION * stats.chargeDurationMult;
+    this.cachedMagicChargeDuration = MAGIC_CHARGE_DURATION * stats.chargeDurationMult;
+    this.cachedSpecialCooldownMult = stats.specialCooldownMult;
     this.cachedSpecialEnergyCostMult = stats.specialEnergyCostMult;
   }
 
@@ -334,6 +367,13 @@ export class Player {
     return Math.max(0, Math.min(1, this.weaponChargeTimer / Math.max(0.01, duration)));
   }
 
+  getMagicChargeRatio(stats?: ComputedStats): number {
+    const duration = stats
+      ? MAGIC_CHARGE_DURATION * stats.chargeDurationMult
+      : this.cachedMagicChargeDuration;
+    return Math.max(0, Math.min(1, this.magicChargeTimer / Math.max(0.05, duration)));
+  }
+
   getMagicCooldown(): number {
     return this.magicCooldown;
   }
@@ -344,6 +384,28 @@ export class Player {
 
   isMagicReady(element: MagicElement): boolean {
     return this.magicCooldown <= 0 && this.energy >= getElementalMagicConfig(element).energyCost;
+  }
+
+  getClassAbilityCooldown(): number {
+    return this.classAbilityCooldown;
+  }
+
+  getClassAbilityMaxCooldown(stats?: ComputedStats): number {
+    return (
+      CHARACTER_CATALOG[this.characterId].ability.cooldown *
+      (stats?.specialCooldownMult ?? this.cachedSpecialCooldownMult)
+    );
+  }
+
+  isClassAbilityReady(_stats?: ComputedStats): boolean {
+    return (
+      this.classAbilityCooldown <= 0 &&
+      this.energy >= CHARACTER_CATALOG[this.characterId].ability.energyCost
+    );
+  }
+
+  isOrcRoarActive(): boolean {
+    return this.orcRoarBuffTimer > 0;
   }
 
   private createWhipFlurryStrikeEvent(
@@ -450,6 +512,7 @@ export class Player {
       attack: null,
       special: null,
       magic: null,
+      classAbility: null,
       switchedWeapon: null,
       shoot: null,
       dashed: false,
@@ -479,6 +542,12 @@ export class Player {
     }
     if (this.magicCooldown > 0) {
       this.magicCooldown = Math.max(0, this.magicCooldown - dt);
+    }
+    if (this.classAbilityCooldown > 0) {
+      this.classAbilityCooldown = Math.max(0, this.classAbilityCooldown - dt);
+    }
+    if (this.orcRoarBuffTimer > 0) {
+      this.orcRoarBuffTimer = Math.max(0, this.orcRoarBuffTimer - dt);
     }
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.hurtStunTimer > 0) {
@@ -551,7 +620,9 @@ export class Player {
       this.vy = approach(this.vy, 0, 900 * dt);
     } else {
       const flurryMult = this.whipFlurryRemaining > 0 ? WHIP_SPECIAL.moveSpeedMult : 1;
-      const speed = stats.moveSpeed * (this.boostTimer > 0 ? 1.4 : 1) * flurryMult;
+      const orcMoveMult =
+        this.orcRoarBuffTimer > 0 ? CHARACTER_CATALOG.orc.ability.moveSpeedMult : 1;
+      const speed = stats.moveSpeed * (this.boostTimer > 0 ? 1.4 : 1) * flurryMult * orcMoveMult;
       if (moveVec.x !== 0 || moveVec.y !== 0) {
         this.vx = approach(this.vx, moveVec.x * speed, 2200 * dt);
         this.vy = approach(this.vy, moveVec.y * speed, 2200 * dt);
@@ -596,6 +667,7 @@ export class Player {
         this.comboStep = 0;
         this.comboResetTimer = 0;
         this.weaponChargeTimer = 0;
+        this.magicChargeTimer = 0;
         out.switchedWeapon = desiredWeapon;
       }
     }
@@ -701,24 +773,57 @@ export class Player {
 
     const suppressStandardActions = channelingFlurry || this.isWhipFlurryActive();
 
-    // Elemental Magic cast on 'special' press
+    // Elemental Magic cast by holding 'shoot'
+    if (
+      !suppressStandardActions &&
+      !this.isWhipFlurryActive() &&
+      this.hurtStunTimer <= 0 &&
+      input.isDown('shoot') &&
+      this.isMagicReady(activeMagicElement)
+    ) {
+      this.magicChargeTimer += dt;
+      if (this.magicChargeTimer >= MAGIC_CHARGE_DURATION * stats.chargeDurationMult) {
+        const magicCfg = getElementalMagicConfig(activeMagicElement);
+        this.magicChargeTimer = 0;
+        this.energy -= magicCfg.energyCost;
+        this.magicCooldown = magicCfg.cooldown * stats.magicCooldownMult;
+        this.attackVisualTimer = 0.2;
+        out.magic = {
+          element: activeMagicElement,
+          originX: this.centerX,
+          originY: this.centerY,
+          angle: this.aimAngle,
+        };
+      }
+    } else {
+      this.magicChargeTimer = 0;
+    }
+
+    // Character Class Ability on 'special' press (F/U/V/Middle-Click/Touch Special)
     if (
       !suppressStandardActions &&
       input.isPressed('special') &&
       this.hurtStunTimer <= 0 &&
-      this.isMagicReady(activeMagicElement)
+      this.isClassAbilityReady(stats)
     ) {
-      const magicCfg = getElementalMagicConfig(activeMagicElement);
-      this.energy -= magicCfg.energyCost;
-      this.magicCooldown = magicCfg.cooldown * stats.magicCooldownMult;
-      this.attackVisualTimer = 0.2;
-      out.magic = {
-        element: activeMagicElement,
+      const meta = getCharacterMeta(this.characterId);
+      this.energy -= meta.ability.energyCost;
+      this.classAbilityCooldown = meta.ability.cooldown * stats.specialCooldownMult;
+      if (this.characterId === 'orc') {
+        this.orcRoarBuffTimer = CHARACTER_CATALOG.orc.ability.buffDuration;
+      }
+      this.attackVisualTimer = 0.22;
+      out.classAbility = {
+        characterId: this.characterId,
+        abilityId: meta.ability.id,
         originX: this.centerX,
         originY: this.centerY,
         angle: this.aimAngle,
       };
     }
+
+    const orcAttackCooldownMult =
+      this.orcRoarBuffTimer > 0 ? CHARACTER_CATALOG.orc.ability.attackCooldownMult : 1;
 
     // 360° Melee Attack (Hoja Goop combo arc or Látigo Goop elastic line)
     if (
@@ -734,7 +839,8 @@ export class Player {
         const nextStep = ((this.comboStep % 3) + 1) as 1 | 2 | 3;
         this.comboStep = nextStep;
         this.comboResetTimer = 0.56;
-        this.meleeCooldown = (nextStep === 3 ? 0.34 : 0.2) * stats.attackCooldownMult;
+        this.meleeCooldown =
+          (nextStep === 3 ? 0.34 : 0.2) * stats.attackCooldownMult * orcAttackCooldownMult;
         this.attackVisualTimer = 0.16;
 
         if (this.dashTimer <= 0) {
@@ -763,7 +869,7 @@ export class Player {
       } else if (this.activeWeapon === 'whip') {
         this.comboStep = 1;
         this.comboResetTimer = 0.36;
-        this.meleeCooldown = 0.36 * stats.attackCooldownMult;
+        this.meleeCooldown = 0.36 * stats.attackCooldownMult * orcAttackCooldownMult;
         this.attackVisualTimer = 0.22;
 
         if (this.dashTimer <= 0) {
@@ -796,7 +902,7 @@ export class Player {
       } else if (this.activeWeapon === 'hammer') {
         this.comboStep = 1;
         this.comboResetTimer = 0.56;
-        this.meleeCooldown = 0.56 * stats.attackCooldownMult;
+        this.meleeCooldown = 0.56 * stats.attackCooldownMult * orcAttackCooldownMult;
         this.attackVisualTimer = 0.26;
         this.scaleX = 1.24;
         this.scaleY = 0.8;
@@ -821,7 +927,7 @@ export class Player {
       } else {
         this.comboStep = 1;
         this.comboResetTimer = 0.44;
-        this.meleeCooldown = 0.44 * stats.attackCooldownMult;
+        this.meleeCooldown = 0.44 * stats.attackCooldownMult * orcAttackCooldownMult;
         this.attackVisualTimer = 0.2;
 
         out.attack = {
@@ -851,7 +957,7 @@ export class Player {
       this.hurtStunTimer <= 0
     ) {
       this.energy -= energyCost;
-      this.shootCooldown = 0.28;
+      this.shootCooldown = 0.28 * orcAttackCooldownMult;
       this.scaleX = 0.86;
       this.scaleY = 1.14;
       const cosA = Math.cos(this.aimAngle);
@@ -915,6 +1021,9 @@ export class Player {
       slotIndex: options?.slotIndex,
       downed: options?.downed,
       reviveProgress: options?.reviveProgress,
+      characterId: options?.characterId ?? this.characterId,
+      isShadowClone: options?.isShadowClone,
+      orcRoarActive: options?.orcRoarActive ?? this.isOrcRoarActive(),
     });
   }
 }

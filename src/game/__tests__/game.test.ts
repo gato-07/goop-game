@@ -21,6 +21,8 @@ import {
 import { getArenaEnemyLevelRange, rollEnemyLevelForArena } from '../../systems/scaling';
 import { createDefaultStats } from '../../entities/player';
 import { PlayerBuild, RELIC_CATALOG, RELIC_ORDER } from '../../systems/stats';
+import { CHARACTER_CATALOG, CHARACTER_ORDER } from '../../systems/characters';
+import { MAGIC_CHARGE_DURATION } from '../../systems/magic';
 
 function createMockInput(
   pressed: string[] = [],
@@ -417,9 +419,19 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
     expect(build.getStats().magicCooldownMult).toBeCloseTo(0.6, 4);
     player.magicCooldown = 0;
     player.energy = player.maxEnergy;
+    const magicChargeOut = player.update(
+      0.1,
+      createMockInput([], ['shoot']),
+      level,
+      build.getStats(),
+      0,
+      0,
+      'acid',
+    );
+    expect(magicChargeOut.magic).toBeNull();
     const magicOut = player.update(
-      0.016,
-      createMockInput(['special']),
+      0.1,
+      createMockInput([], ['shoot']),
       level,
       build.getStats(),
       0,
@@ -624,5 +636,105 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
         expect(bossLvl).toBe(range.max + 1);
       }
     }
+  });
+});
+
+describe('Hold-Shoot Magic & Character Class Abilities', () => {
+  it('emits classAbility with expected cooldown and energy cost for all 4 character classes on special press', () => {
+    const level = parseLevel(LEVELS[0]);
+    const stats = { ...createDefaultStats(), energyRegen: 0 };
+
+    for (const characterId of CHARACTER_ORDER) {
+      const meta = CHARACTER_CATALOG[characterId];
+      const player = new Player(level.playerSpawn.x, level.playerSpawn.y);
+      player.characterId = characterId;
+      player.energy = 100;
+
+      const out = player.update(0.016, createMockInput(['special']), level, stats);
+      expect(out.classAbility).not.toBeNull();
+      expect(out.classAbility?.characterId).toBe(characterId);
+      expect(out.classAbility?.abilityId).toBe(meta.ability.id);
+      expect(out.magic).toBeNull();
+      expect(player.energy).toBe(100 - meta.ability.energyCost);
+      expect(player.getClassAbilityCooldown()).toBeCloseTo(meta.ability.cooldown, 4);
+      expect(player.isClassAbilityReady(stats)).toBe(false);
+
+      // Enforces cooldown
+      const blocked = player.update(0.016, createMockInput(['special']), level, stats);
+      expect(blocked.classAbility).toBeNull();
+    }
+  });
+
+  it('fires Goop Bolt on quick shoot tap and casts Elemental Magic after holding >= MAGIC_CHARGE_DURATION', () => {
+    const level = parseLevel(LEVELS[0]);
+    const stats = { ...createDefaultStats(), energyRegen: 0 };
+    const player = new Player(level.playerSpawn.x, level.playerSpawn.y);
+    player.energy = 100;
+
+    // Quick tap fires bolt, not magic
+    const tapOut = player.update(0.016, createMockInput(['shoot'], ['shoot']), level, stats, 0, 0, 'magma');
+    expect(tapOut.shoot).not.toBeNull();
+    expect(tapOut.magic).toBeNull();
+
+    // Release resets charge
+    player.update(0.016, createMockInput(), level, stats, 0, 0, 'magma');
+    expect(player.getMagicChargeRatio(stats)).toBe(0);
+
+    // Hold >= MAGIC_CHARGE_DURATION casts Elemental Magic
+    player.energy = 100;
+    const partial = player.update(
+      MAGIC_CHARGE_DURATION * 0.5,
+      createMockInput([], ['shoot']),
+      level,
+      stats,
+      0,
+      0,
+      'magma',
+    );
+    expect(partial.magic).toBeNull();
+    const castOut = player.update(
+      MAGIC_CHARGE_DURATION * 0.52,
+      createMockInput([], ['shoot']),
+      level,
+      stats,
+      0,
+      0,
+      'magma',
+    );
+    expect(castOut.magic?.element).toBe('magma');
+    expect(player.getMagicCooldown()).toBeGreaterThan(0);
+  });
+
+  it('boosts Orc movement speed by 1.28x and lowers attack cooldowns by 0.70x during Orc Roar', () => {
+    const level = parseLevel(LEVELS[0]);
+    const stats = { ...createDefaultStats(), energyRegen: 0 };
+    const baseline = new Player(level.playerSpawn.x, level.playerSpawn.y);
+    const orc = new Player(level.playerSpawn.x, level.playerSpawn.y);
+    orc.characterId = 'orc';
+    orc.energy = 100;
+
+    const roarOut = orc.update(0.016, createMockInput(['special']), level, stats);
+    expect(roarOut.classAbility?.abilityId).toBe('orc_roar');
+    expect(orc.isOrcRoarActive()).toBe(true);
+
+    for (let i = 0; i < 16; i++) {
+      baseline.update(0.016, createMockInput([], ['right']), level, stats);
+      orc.update(0.016, createMockInput([], ['right']), level, stats);
+    }
+    expect(orc.vx).toBeCloseTo(baseline.vx * 1.28, 1);
+
+    // Normal melee cooldown: 0.20s vs 0.14s (0.20 * 0.70)
+    baseline.update(0.016, createMockInput(['melee']), level, stats);
+    orc.update(0.016, createMockInput(['melee']), level, stats);
+    expect(baseline.update(0.145, createMockInput(['melee']), level, stats).attack).toBeNull();
+    expect(orc.update(0.145, createMockInput(['melee']), level, stats).attack).not.toBeNull();
+
+    // Goop Bolt cooldown: 0.28s vs 0.196s (0.28 * 0.70)
+    baseline.energy = 100;
+    orc.energy = 100;
+    baseline.update(0.016, createMockInput(['shoot']), level, stats);
+    orc.update(0.016, createMockInput(['shoot']), level, stats);
+    expect(baseline.update(0.20, createMockInput(['shoot']), level, stats).shoot).toBeNull();
+    expect(orc.update(0.20, createMockInput(['shoot']), level, stats).shoot).not.toBeNull();
   });
 });

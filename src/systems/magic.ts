@@ -1,5 +1,7 @@
 import type { ElementType, MagicElement } from '../engine/types';
 
+export const MAGIC_CHARGE_DURATION = 0.45;
+
 export interface ElementalMagicConfig {
   element: MagicElement;
   name: string;

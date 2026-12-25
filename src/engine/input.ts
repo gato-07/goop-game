@@ -165,12 +165,15 @@ export class InputManager {
       this.queuedPressed.add('special');
     } else if (e.button === 2) {
       this.queuedPressed.add('shoot');
+      this.mouseHeld.add('shoot');
     }
   };
 
   private readonly onMouseUp = (e: MouseEvent): void => {
     if (e.button === 0) {
       this.mouseHeld.delete('melee');
+    } else if (e.button === 2) {
+      this.mouseHeld.delete('shoot');
     }
   };
 

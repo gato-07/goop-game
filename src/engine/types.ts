@@ -60,6 +60,7 @@ export type PickupKind = 'orb' | 'heart' | 'energy';
 
 export type GameMode =
   | 'title'
+  | 'character_select'
   | 'playing'
   | 'paused'
   | 'upgrade'

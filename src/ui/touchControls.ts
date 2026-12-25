@@ -1,5 +1,6 @@
 export type TouchAction = 'melee' | 'shoot' | 'dash' | 'swapWeapon' | 'special' | 'pause' | 'mute';
 export type TouchDisplayMode = 'auto' | 'on' | 'off';
+export type TouchCharacterId = 'ninja' | 'mage' | 'orc' | 'engineer';
 
 export interface TouchInputSink {
   setTouchMode(enabled: boolean): void;
@@ -20,8 +21,12 @@ export interface TouchControlsHudState {
   magicElement?: 'acid' | 'magma' | 'cryo' | 'voltaic';
   magicReady?: boolean;
   magicCooldownSec?: number;
+  magicChargeRatio?: number;
   weaponChargeRatio?: number;
   unlockedWeaponCount?: number;
+  characterId?: TouchCharacterId;
+  classAbilityReady?: boolean;
+  classAbilityCooldownSec?: number;
 }
 
 interface ButtonBinding {
@@ -39,7 +44,19 @@ interface JoystickOrigin {
   maxRadius: number;
 }
 
-const SHOOT_REPEAT_MS = 240;
+const CLASS_ABILITY_GLYPHS: Record<TouchCharacterId, string> = {
+  ninja: '影',
+  mage: '✦',
+  orc: '⚡',
+  engineer: '⚙',
+};
+
+const CLASS_ABILITY_NAMES: Record<TouchCharacterId, string> = {
+  ninja: 'Clon de Sombra',
+  mage: 'Black Hole',
+  orc: 'Grito Orko',
+  engineer: 'Torreta Automática',
+};
 
 const WEAPON_LABELS: Record<'blade' | 'whip' | 'hammer' | 'boomerang', string> = {
   blade: 'ESPADA',
@@ -194,7 +211,7 @@ export class TouchControlsController {
 
     this.buttons = [];
     this.registerButton('touch-btn-attack', 'melee', null);
-    this.registerButton('touch-btn-shoot', 'shoot', SHOOT_REPEAT_MS);
+    this.registerButton('touch-btn-shoot', 'shoot', null);
     this.registerButton('touch-btn-dash', 'dash', null);
     this.registerButton('touch-btn-weapon', 'swapWeapon', null);
     this.registerButton('touch-btn-special', 'special', null);
@@ -237,6 +254,10 @@ export class TouchControlsController {
 
     if (this.btnAttack) {
       this.btnAttack.classList.remove('charging');
+    }
+
+    if (this.btnShoot) {
+      this.btnShoot.classList.remove('charging');
     }
 
     if (this.btnWeapon) {
@@ -297,13 +318,22 @@ export class TouchControlsController {
       this.btnAttack.classList.toggle('charging', charging);
     }
 
+    if (this.btnShoot) {
+      const magicCharging =
+        shouldShow &&
+        Number.isFinite(state.magicChargeRatio) &&
+        (state.magicChargeRatio ?? 0) > 0.08;
+      this.btnShoot.classList.toggle('charging', magicCharging);
+      this.setDataAttribute(this.btnShoot, 'element', state.magicElement);
+    }
+
     if (this.weaponLabel) {
       this.weaponLabel.textContent = WEAPON_LABELS[state.weapon];
     }
     this.btnWeapon?.setAttribute('aria-label', `Cambiar arma: ${WEAPON_LABELS[state.weapon]}`);
     this.btnAttack?.setAttribute('aria-label', `Atacar con ${WEAPON_LABELS[state.weapon]}`);
     this.btnDash?.setAttribute('aria-label', 'Dash evasivo');
-    this.btnShoot?.setAttribute('aria-label', 'Disparar proyectil Goop');
+    this.btnShoot?.setAttribute('aria-label', 'Disparar Goop (Mantener: Magia Elemental)');
 
     if (this.btnWeapon) {
       const onlyOneUnlocked =
@@ -312,19 +342,44 @@ export class TouchControlsController {
       this.btnWeapon.setAttribute('aria-disabled', String(onlyOneUnlocked));
     }
 
-    const effectiveReady = state.magicReady ?? state.specialReady;
-    const effectiveCooldownSec = state.magicCooldownSec ?? state.specialCooldownSec;
+    const useClassAbilityMode = state.classAbilityReady !== undefined;
+    const effectiveReady = useClassAbilityMode
+      ? Boolean(state.classAbilityReady)
+      : (state.magicReady ?? state.specialReady);
+    const effectiveCooldownSec = useClassAbilityMode
+      ? (state.classAbilityCooldownSec ?? 0)
+      : (state.magicCooldownSec ?? state.specialCooldownSec);
 
-    if (this.specialLabel) {
-      this.specialLabel.textContent = '✦';
-      this.specialLabel.classList.add('touch-symbol');
-    }
-    if (this.btnSpecial) {
-      const specialName = state.magicElement
-        ? `Magia elemental ${MAGIC_ELEMENT_LABELS[state.magicElement]}`
-        : `Ataque cargado ${SPECIAL_LABELS[state.weapon]}`;
-      this.btnSpecial.setAttribute('aria-label', specialName);
-      this.btnSpecial.title = specialName;
+    if (useClassAbilityMode) {
+      if (this.specialLabel) {
+        this.specialLabel.textContent = state.characterId
+          ? CLASS_ABILITY_GLYPHS[state.characterId]
+          : '✦';
+        this.specialLabel.classList?.add('touch-symbol');
+      }
+      if (this.btnSpecial) {
+        if (state.characterId) {
+          const abilityLabel = `Habilidad de clase: ${CLASS_ABILITY_NAMES[state.characterId]}`;
+          this.btnSpecial.setAttribute('aria-label', abilityLabel);
+          this.btnSpecial.title = abilityLabel;
+        }
+        this.setDataAttribute(this.btnSpecial, 'character', state.characterId);
+        this.setDataAttribute(this.btnSpecial, 'element', undefined);
+      }
+    } else {
+      if (this.specialLabel) {
+        this.specialLabel.textContent = '✦';
+        this.specialLabel.classList?.add('touch-symbol');
+      }
+      if (this.btnSpecial) {
+        const specialName = state.magicElement
+          ? `Magia elemental ${MAGIC_ELEMENT_LABELS[state.magicElement]}`
+          : `Ataque cargado ${SPECIAL_LABELS[state.weapon]}`;
+        this.btnSpecial.setAttribute('aria-label', specialName);
+        this.btnSpecial.title = specialName;
+        this.setDataAttribute(this.btnSpecial, 'character', undefined);
+        this.setDataAttribute(this.btnSpecial, 'element', state.magicElement);
+      }
     }
 
     if (this.specialCd) {
@@ -337,17 +392,6 @@ export class TouchControlsController {
     }
 
     if (this.btnSpecial) {
-      if (state.magicElement) {
-        if (this.btnSpecial.dataset) {
-          this.btnSpecial.dataset.element = state.magicElement;
-        }
-        this.btnSpecial.setAttribute('data-element', state.magicElement);
-      } else {
-        if (this.btnSpecial.dataset) {
-          delete this.btnSpecial.dataset.element;
-        }
-        this.btnSpecial.removeAttribute?.('data-element');
-      }
       this.btnSpecial.classList.toggle('on-cooldown', !effectiveReady);
       this.btnSpecial.setAttribute('aria-disabled', String(!effectiveReady));
     }
@@ -382,11 +426,29 @@ export class TouchControlsController {
     });
   }
 
+  private setDataAttribute(el: HTMLElement, name: string, value: string | undefined): void {
+    const attrName = `data-${name}`;
+    if (value) {
+      if (el.dataset) {
+        el.dataset[name] = value;
+      }
+      el.setAttribute?.(attrName, value);
+    } else {
+      if (el.dataset) {
+        delete el.dataset[name];
+      }
+      el.removeAttribute?.(attrName);
+    }
+  }
+
   private setButtonGlyph(button: HTMLElement | null, glyph: string): void {
-    const mainLabel = button?.querySelector<HTMLElement>('.touch-btn-main');
+    if (!button || typeof button.querySelector !== 'function') {
+      return;
+    }
+    const mainLabel = button.querySelector<HTMLElement>('.touch-btn-main');
     if (mainLabel) {
       mainLabel.textContent = glyph;
-      mainLabel.classList.add('touch-symbol');
+      mainLabel.classList?.add('touch-symbol');
     }
   }
 

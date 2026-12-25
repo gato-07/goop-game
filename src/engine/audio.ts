@@ -1409,6 +1409,254 @@ export class SoundEngine {
     });
   }
 
+  public playShadowClone(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Airy ninja smoke-poof burst
+    this.playWetNoise(ctx, {
+      filterStart: 1900,
+      filterEnd: 420,
+      filterType: 'bandpass',
+      q: 2.8,
+      duration: 0.22,
+      gainPeak: 0.26,
+      attack: 0.004,
+    });
+    // Short ninja vanish whoosh
+    this.playWetNoise(ctx, {
+      filterStart: 3200,
+      filterMid: 1350,
+      filterEnd: 580,
+      midRatio: 0.42,
+      filterType: 'bandpass',
+      q: 4.0,
+      duration: 0.16,
+      gainPeak: 0.16,
+      attack: 0.003,
+      delay: 0.018,
+    });
+
+    // Ghostly twin harmonic chimes (660 / 990 Hz staggered)
+    this.playMetallicRing(ctx, {
+      baseFreq: 660,
+      duration: 0.28,
+      gainPeak: 0.12,
+      attack: 0.003,
+      delay: 0.02,
+      detuneHz: 4.5,
+      partials: [1.0, 2.0, 3.0],
+      decayRatio: 0.68,
+    });
+    this.playMetallicRing(ctx, {
+      baseFreq: 990,
+      duration: 0.3,
+      gainPeak: 0.1,
+      attack: 0.003,
+      delay: 0.055,
+      detuneHz: 6.0,
+      partials: [1.0, 1.5, 2.0],
+      decayRatio: 0.66,
+    });
+  }
+
+  public playBlackHole(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Deep plunging gravity sub sweep
+    this.playToneBurst(ctx, {
+      freqStart: 220,
+      freqEnd: 42,
+      duration: 0.52,
+      oscType: 'sine',
+      gainPeak: 0.34,
+      attack: 0.025,
+    });
+
+    // Resonant bandpass vortex swirl
+    this.playWetNoise(ctx, {
+      filterStart: 900,
+      filterMid: 180,
+      filterEnd: 620,
+      midRatio: 0.55,
+      filterType: 'bandpass',
+      q: 5.2,
+      duration: 0.56,
+      gainPeak: 0.26,
+      attack: 0.03,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 1800,
+      filterEnd: 280,
+      filterType: 'bandpass',
+      q: 3.4,
+      duration: 0.44,
+      gainPeak: 0.14,
+      attack: 0.02,
+      delay: 0.04,
+    });
+
+    // Eerie high crystalline hum
+    this.playMetallicRing(ctx, {
+      baseFreq: 740,
+      duration: 0.52,
+      gainPeak: 0.095,
+      attack: 0.05,
+      delay: 0.05,
+      detuneHz: 7.5,
+      partials: [1.0, 1.498, 2.0],
+      decayRatio: 0.8,
+    });
+    this.playToneBurst(ctx, {
+      freqStart: 1110,
+      freqEnd: 740,
+      duration: 0.46,
+      oscType: 'sine',
+      gainPeak: 0.075,
+      attack: 0.06,
+      delay: 0.08,
+    });
+  }
+
+  public playOrcRoar(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Thick low berserker roar
+    this.playToneBurst(ctx, {
+      freqStart: 165,
+      freqEnd: 78,
+      duration: 0.46,
+      oscType: 'sawtooth',
+      gainPeak: 0.26,
+      attack: 0.018,
+    });
+    this.playToneBurst(ctx, {
+      freqStart: 132,
+      freqEnd: 64,
+      duration: 0.44,
+      oscType: 'triangle',
+      gainPeak: 0.22,
+      attack: 0.02,
+      delay: 0.01,
+    });
+
+    // Layered mid growl formant sweep
+    this.playFormantSweep(ctx, {
+      freqStart: 290,
+      freqEnd: 110,
+      filterStart: 920,
+      filterMid: 1450,
+      filterEnd: 460,
+      midRatio: 0.35,
+      filterType: 'bandpass',
+      q: 4.5,
+      oscType: 'sawtooth',
+      duration: 0.42,
+      gainPeak: 0.2,
+      attack: 0.02,
+      delay: 0.015,
+    });
+
+    // Powerful shockwave air blast
+    this.playWetNoise(ctx, {
+      filterStart: 1600,
+      filterEnd: 260,
+      filterType: 'bandpass',
+      q: 2.2,
+      duration: 0.4,
+      gainPeak: 0.32,
+      attack: 0.008,
+      delay: 0.01,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 2600,
+      filterEnd: 780,
+      filterType: 'highpass',
+      q: 1.4,
+      duration: 0.26,
+      gainPeak: 0.14,
+      attack: 0.012,
+      delay: 0.03,
+    });
+  }
+
+  public playTurretDeploy(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Metallic drop thud
+    this.playToneBurst(ctx, {
+      freqStart: 280,
+      freqEnd: 95,
+      duration: 0.14,
+      oscType: 'triangle',
+      gainPeak: 0.3,
+      attack: 0.002,
+    });
+
+    // Double crisp mechanical latch click/ratchet
+    this.playToneBurst(ctx, {
+      freqStart: 1850,
+      freqEnd: 720,
+      duration: 0.026,
+      oscType: 'square',
+      gainPeak: 0.14,
+      attack: 0.0015,
+      delay: 0.045,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 2800,
+      filterEnd: 5400,
+      filterType: 'highpass',
+      q: 1.6,
+      duration: 0.03,
+      gainPeak: 0.16,
+      attack: 0.0015,
+      delay: 0.045,
+    });
+    this.playToneBurst(ctx, {
+      freqStart: 2250,
+      freqEnd: 880,
+      duration: 0.024,
+      oscType: 'square',
+      gainPeak: 0.14,
+      attack: 0.0015,
+      delay: 0.095,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 3200,
+      filterEnd: 6200,
+      filterType: 'highpass',
+      q: 1.6,
+      duration: 0.028,
+      gainPeak: 0.15,
+      attack: 0.0015,
+      delay: 0.095,
+    });
+
+    // Ascending lock-on beep pair (680 -> 1020 Hz)
+    this.playToneBurst(ctx, {
+      freqStart: 680,
+      freqEnd: 686,
+      duration: 0.06,
+      oscType: 'sine',
+      gainPeak: 0.18,
+      attack: 0.003,
+      delay: 0.145,
+    });
+    this.playToneBurst(ctx, {
+      freqStart: 1020,
+      freqEnd: 1030,
+      duration: 0.095,
+      oscType: 'sine',
+      gainPeak: 0.2,
+      attack: 0.003,
+      delay: 0.22,
+    });
+  }
+
   playWhip(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

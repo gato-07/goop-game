@@ -1,4 +1,5 @@
 import type { CoopPlayerPalette, ElementType, Facing } from '../engine/types';
+import type { CharacterId } from '../systems/characters';
 import { drawSantaHat } from './christmasTheme';
 
 export type WeaponKind = 'blade' | 'whip' | 'hammer' | 'boomerang';
@@ -66,6 +67,219 @@ export interface PlayerRenderState {
   downed?: boolean;
   reviveProgress?: number;
   weaponChargeRatio?: number;
+  characterId?: CharacterId;
+  isShadowClone?: boolean;
+  orcRoarActive?: boolean;
+}
+
+interface ClassVisualStyle {
+  bodyStops: [string, string, string, string, string];
+  dashBodyStops: [string, string, string, string];
+  outerContour: string;
+  dashContour: string;
+  coreGlowInner: string;
+  coreGlowOuter: string;
+  depthShade: string;
+  bounceRim: string;
+  bubbleTint: string;
+  scarfBack: [string, string];
+  scarfFront: [string, string, string];
+  scarfTrim: string;
+  scarfStitch: string;
+  bandStops: [string, string, string];
+  bandTailBack: string;
+  bandTailFront: string;
+  bandSeam: string;
+  bandHighlight: string;
+  bandKnot: string;
+  visorBezel: string;
+  eyeIdle: string;
+  eyeGlow: string;
+  handFill: string;
+  handStroke: string;
+  handDashFill: string;
+  handDashStroke: string;
+}
+
+const DEFAULT_CLASS_STYLE: ClassVisualStyle = {
+  bodyStops: [
+    'rgba(253, 230, 138, 0.96)',
+    'rgba(251, 191, 36, 0.93)',
+    'rgba(245, 158, 11, 0.91)',
+    'rgba(217, 119, 6, 0.94)',
+    'rgba(180, 83, 9, 0.96)',
+  ],
+  dashBodyStops: ['#fefce8', '#fef08a', '#fbbf24', '#f59e0b'],
+  outerContour: 'rgba(120, 53, 15, 0.85)',
+  dashContour: '#fef08a',
+  coreGlowInner: 'rgba(254, 249, 195, 0.5)',
+  coreGlowOuter: 'rgba(251, 191, 36, 0.14)',
+  depthShade: 'rgba(146, 64, 14, 0.28)',
+  bounceRim: 'rgba(254, 240, 138, 0.34)',
+  bubbleTint: '254, 249, 195',
+  scarfBack: ['#7f1d1d', '#991b1b'],
+  scarfFront: ['#b91c1c', '#dc2626', '#ef4444'],
+  scarfTrim: 'rgba(248, 250, 252, 0.92)',
+  scarfStitch: 'rgba(34, 197, 94, 0.88)',
+  bandStops: ['#f87171', '#ef4444', '#b91c1c'],
+  bandTailBack: '#b91c1c',
+  bandTailFront: '#ef4444',
+  bandSeam: '#7f1d1d',
+  bandHighlight: 'rgba(254, 202, 202, 0.65)',
+  bandKnot: '#dc2626',
+  visorBezel: '#312e81',
+  eyeIdle: '#fef9c3',
+  eyeGlow: 'rgba(253, 224, 71, 0.42)',
+  handFill: '#f59e0b',
+  handStroke: '#78350f',
+  handDashFill: '#fef08a',
+  handDashStroke: '#fbbf24',
+};
+
+const CLASS_VISUAL_STYLES: Record<CharacterId, ClassVisualStyle> = {
+  ninja: {
+    bodyStops: [
+      'rgba(165, 180, 252, 0.96)',
+      'rgba(99, 102, 241, 0.94)',
+      'rgba(67, 56, 202, 0.93)',
+      'rgba(49, 46, 129, 0.95)',
+      'rgba(30, 27, 75, 0.97)',
+    ],
+    dashBodyStops: ['#e0e7ff', '#a5b4fc', '#6366f1', '#f43f5e'],
+    outerContour: 'rgba(15, 23, 42, 0.92)',
+    dashContour: '#c7d2fe',
+    coreGlowInner: 'rgba(253, 224, 71, 0.46)',
+    coreGlowOuter: 'rgba(99, 102, 241, 0.2)',
+    depthShade: 'rgba(15, 23, 42, 0.36)',
+    bounceRim: 'rgba(251, 191, 36, 0.26)',
+    bubbleTint: '224, 231, 255',
+    scarfBack: ['#1e1b4b', '#312e81'],
+    scarfFront: ['#9f1239', '#e11d48', '#f43f5e'],
+    scarfTrim: 'rgba(248, 250, 252, 0.92)',
+    scarfStitch: 'rgba(99, 102, 241, 0.92)',
+    bandStops: ['#fb7185', '#f43f5e', '#be123c'],
+    bandTailBack: '#9f1239',
+    bandTailFront: '#f43f5e',
+    bandSeam: '#4c0519',
+    bandHighlight: 'rgba(255, 228, 230, 0.72)',
+    bandKnot: '#e11d48',
+    visorBezel: '#4338ca',
+    eyeIdle: '#fef08a',
+    eyeGlow: 'rgba(253, 224, 71, 0.48)',
+    handFill: '#4f46e5',
+    handStroke: '#1e1b4b',
+    handDashFill: '#c7d2fe',
+    handDashStroke: '#6366f1',
+  },
+  mage: {
+    bodyStops: [
+      'rgba(233, 213, 255, 0.96)',
+      'rgba(192, 132, 252, 0.94)',
+      'rgba(168, 85, 247, 0.92)',
+      'rgba(126, 34, 206, 0.94)',
+      'rgba(88, 28, 135, 0.96)',
+    ],
+    dashBodyStops: ['#f5f3ff', '#bae6fd', '#c084fc', '#7e22ce'],
+    outerContour: 'rgba(59, 7, 100, 0.9)',
+    dashContour: '#38bdf8',
+    coreGlowInner: 'rgba(56, 189, 248, 0.56)',
+    coreGlowOuter: 'rgba(168, 85, 247, 0.22)',
+    depthShade: 'rgba(59, 7, 100, 0.34)',
+    bounceRim: 'rgba(56, 189, 248, 0.38)',
+    bubbleTint: '186, 230, 253',
+    scarfBack: ['#4c1d95', '#581c87'],
+    scarfFront: ['#6d28d9', '#7c3aed', '#a855f7'],
+    scarfTrim: 'rgba(224, 242, 254, 0.92)',
+    scarfStitch: 'rgba(56, 189, 248, 0.92)',
+    bandStops: ['#d8b4fe', '#a855f7', '#6b21a8'],
+    bandTailBack: '#581c87',
+    bandTailFront: '#c084fc',
+    bandSeam: '#3b0764',
+    bandHighlight: 'rgba(224, 242, 254, 0.72)',
+    bandKnot: '#7e22ce',
+    visorBezel: '#38bdf8',
+    eyeIdle: '#bae6fd',
+    eyeGlow: 'rgba(56, 189, 248, 0.55)',
+    handFill: '#9333ea',
+    handStroke: '#3b0764',
+    handDashFill: '#bae6fd',
+    handDashStroke: '#38bdf8',
+  },
+  orc: {
+    bodyStops: [
+      'rgba(187, 247, 208, 0.96)',
+      'rgba(74, 222, 128, 0.94)',
+      'rgba(34, 197, 94, 0.92)',
+      'rgba(21, 128, 61, 0.95)',
+      'rgba(20, 83, 45, 0.97)',
+    ],
+    dashBodyStops: ['#dcfce7', '#86efac', '#22c55e', '#ea580c'],
+    outerContour: 'rgba(5, 46, 22, 0.92)',
+    dashContour: '#fb923c',
+    coreGlowInner: 'rgba(254, 240, 138, 0.36)',
+    coreGlowOuter: 'rgba(34, 197, 94, 0.2)',
+    depthShade: 'rgba(5, 46, 22, 0.34)',
+    bounceRim: 'rgba(134, 239, 172, 0.32)',
+    bubbleTint: '220, 252, 231',
+    scarfBack: ['#7c2d12', '#9a3412'],
+    scarfFront: ['#b45309', '#ea580c', '#fb923c'],
+    scarfTrim: 'rgba(254, 243, 199, 0.92)',
+    scarfStitch: 'rgba(220, 38, 38, 0.9)',
+    bandStops: ['#fb923c', '#dc2626', '#991b1b'],
+    bandTailBack: '#7f1d1d',
+    bandTailFront: '#ea580c',
+    bandSeam: '#450a0a',
+    bandHighlight: 'rgba(254, 215, 170, 0.72)',
+    bandKnot: '#b45309',
+    visorBezel: '#7c2d12',
+    eyeIdle: '#fed7aa',
+    eyeGlow: 'rgba(251, 146, 60, 0.5)',
+    handFill: '#16a34a',
+    handStroke: '#14532d',
+    handDashFill: '#86efac',
+    handDashStroke: '#fb923c',
+  },
+  engineer: {
+    bodyStops: [
+      'rgba(254, 240, 138, 0.96)',
+      'rgba(251, 191, 36, 0.94)',
+      'rgba(245, 158, 11, 0.92)',
+      'rgba(194, 65, 12, 0.94)',
+      'rgba(124, 45, 18, 0.96)',
+    ],
+    dashBodyStops: ['#fef9c3', '#fde68a', '#f59e0b', '#38bdf8'],
+    outerContour: 'rgba(69, 26, 3, 0.9)',
+    dashContour: '#38bdf8',
+    coreGlowInner: 'rgba(254, 249, 195, 0.5)',
+    coreGlowOuter: 'rgba(245, 158, 11, 0.16)',
+    depthShade: 'rgba(124, 45, 18, 0.32)',
+    bounceRim: 'rgba(56, 189, 248, 0.3)',
+    bubbleTint: '254, 243, 199',
+    scarfBack: ['#1e293b', '#334155'],
+    scarfFront: ['#0369a1', '#0284c7', '#38bdf8'],
+    scarfTrim: 'rgba(248, 250, 252, 0.92)',
+    scarfStitch: 'rgba(251, 191, 36, 0.92)',
+    bandStops: ['#fbbf24', '#b45309', '#78350f'],
+    bandTailBack: '#451a03',
+    bandTailFront: '#d97706',
+    bandSeam: '#451a03',
+    bandHighlight: 'rgba(254, 243, 199, 0.72)',
+    bandKnot: '#92400e',
+    visorBezel: '#d97706',
+    eyeIdle: '#e0f2fe',
+    eyeGlow: 'rgba(56, 189, 248, 0.52)',
+    handFill: '#d97706',
+    handStroke: '#451a03',
+    handDashFill: '#fef08a',
+    handDashStroke: '#38bdf8',
+  },
+};
+
+function getClassVisualStyle(characterId?: CharacterId): ClassVisualStyle {
+  if (characterId && characterId in CLASS_VISUAL_STYLES) {
+    return CLASS_VISUAL_STYLES[characterId];
+  }
+  return DEFAULT_CLASS_STYLE;
 }
 
 const ELEMENT_COLORS: Record<Exclude<ElementType, 'none'>, { core: string; bright: string; aura: string; edge: string }> = {
@@ -220,6 +434,7 @@ function drawScarf(
   runBob: number,
   speedRatio: number,
   dashing: boolean,
+  style: ClassVisualStyle,
 ): void {
   const airLift = !p.grounded ? Math.max(-5, Math.min(6, p.vy * 0.014)) : 0;
   const flutterFreq = dashing ? 26 : 10 + speedRatio * 7;
@@ -229,10 +444,10 @@ function drawScarf(
 
   ctx.save();
 
-  // Rear dark pine-crimson shadow layer
+  // Rear dark shadow layer
   const backGrad = ctx.createLinearGradient(-8, -24 + runBob, -trailLen - 4, -6 + airLift);
-  backGrad.addColorStop(0, '#7f1d1d');
-  backGrad.addColorStop(1, '#991b1b');
+  backGrad.addColorStop(0, style.scarfBack[0]);
+  backGrad.addColorStop(1, style.scarfBack[1]);
   ctx.fillStyle = backGrad;
   ctx.beginPath();
   ctx.moveTo(-8, -23 + runBob);
@@ -241,11 +456,11 @@ function drawScarf(
   ctx.closePath();
   ctx.fill();
 
-  // Main layered festive crimson Christmas scarf
+  // Main layered festive scarf
   const frontGrad = ctx.createLinearGradient(-6, -24 + runBob, -trailLen, -4 + airLift);
-  frontGrad.addColorStop(0, '#b91c1c');
-  frontGrad.addColorStop(0.55, '#dc2626');
-  frontGrad.addColorStop(1, '#ef4444');
+  frontGrad.addColorStop(0, style.scarfFront[0]);
+  frontGrad.addColorStop(0.55, style.scarfFront[1]);
+  frontGrad.addColorStop(1, style.scarfFront[2]);
   ctx.fillStyle = frontGrad;
   ctx.beginPath();
   ctx.moveTo(-7, -24 + runBob);
@@ -262,7 +477,7 @@ function drawScarf(
   ctx.fill();
 
   // Snowy white winter trim stripe along upper/outer scarf edge
-  ctx.strokeStyle = 'rgba(248, 250, 252, 0.92)';
+  ctx.strokeStyle = style.scarfTrim;
   ctx.lineWidth = 1.6;
   ctx.lineCap = 'round';
   ctx.beginPath();
@@ -277,8 +492,8 @@ function drawScarf(
   );
   ctx.stroke();
 
-  // Tiny emerald-pine festive edge stitch near scarf tip
-  ctx.strokeStyle = 'rgba(34, 197, 94, 0.88)';
+  // Class accent festive edge stitch near scarf tip
+  ctx.strokeStyle = style.scarfStitch;
   ctx.lineWidth = 1.25;
   ctx.beginPath();
   ctx.moveTo(-trailLen * 0.72, -11.5 + runBob + wave1 * 0.6 + airLift * 0.45);
@@ -317,6 +532,7 @@ function drawSlimeBody(
   p: PlayerRenderState,
   runBob: number,
   dashing: boolean,
+  style: ClassVisualStyle,
 ): void {
   const topY = -32 + runBob;
 
@@ -325,16 +541,16 @@ function drawSlimeBody(
 
   const bodyGrad = ctx.createLinearGradient(-4, topY, 5, 0);
   if (dashing) {
-    bodyGrad.addColorStop(0, '#fefce8');
-    bodyGrad.addColorStop(0.42, '#fef08a');
-    bodyGrad.addColorStop(0.82, '#fbbf24');
-    bodyGrad.addColorStop(1, '#f59e0b');
+    bodyGrad.addColorStop(0, style.dashBodyStops[0]);
+    bodyGrad.addColorStop(0.42, style.dashBodyStops[1]);
+    bodyGrad.addColorStop(0.82, style.dashBodyStops[2]);
+    bodyGrad.addColorStop(1, style.dashBodyStops[3]);
   } else {
-    bodyGrad.addColorStop(0, 'rgba(253, 230, 138, 0.96)');
-    bodyGrad.addColorStop(0.28, 'rgba(251, 191, 36, 0.93)');
-    bodyGrad.addColorStop(0.66, 'rgba(245, 158, 11, 0.91)');
-    bodyGrad.addColorStop(0.9, 'rgba(217, 119, 6, 0.94)');
-    bodyGrad.addColorStop(1, 'rgba(180, 83, 9, 0.96)');
+    bodyGrad.addColorStop(0, style.bodyStops[0]);
+    bodyGrad.addColorStop(0.28, style.bodyStops[1]);
+    bodyGrad.addColorStop(0.66, style.bodyStops[2]);
+    bodyGrad.addColorStop(0.9, style.bodyStops[3]);
+    bodyGrad.addColorStop(1, style.bodyStops[4]);
   }
   ctx.fillStyle = bodyGrad;
   ctx.fill();
@@ -345,20 +561,20 @@ function drawSlimeBody(
 
   // Soft translucent inner core glow
   const coreGlow = ctx.createRadialGradient(-2, -19 + runBob, 1, -2, -19 + runBob, 14);
-  coreGlow.addColorStop(0, dashing ? 'rgba(255, 255, 255, 0.72)' : 'rgba(254, 249, 195, 0.5)');
-  coreGlow.addColorStop(0.6, 'rgba(251, 191, 36, 0.14)');
-  coreGlow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+  coreGlow.addColorStop(0, dashing ? 'rgba(255, 255, 255, 0.72)' : style.coreGlowInner);
+  coreGlow.addColorStop(0.6, style.coreGlowOuter);
+  coreGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = coreGlow;
   ctx.fillRect(-15, topY - 2, 30, 38);
 
   // Subtle lower-right depth shade
-  ctx.fillStyle = dashing ? 'rgba(217, 119, 6, 0.14)' : 'rgba(146, 64, 14, 0.28)';
+  ctx.fillStyle = dashing ? 'rgba(15, 23, 42, 0.14)' : style.depthShade;
   ctx.beginPath();
   ctx.ellipse(6.5, -5.5 + runBob * 0.2, 11, 9, -0.3, 0, Math.PI * 2);
   ctx.fill();
 
   // Warm bounce highlight along bottom ooze rim
-  ctx.fillStyle = 'rgba(254, 240, 138, 0.34)';
+  ctx.fillStyle = style.bounceRim;
   ctx.beginPath();
   ctx.ellipse(-2, -1.6, 8.5, 2.3, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -375,7 +591,7 @@ function drawSlimeBody(
     const by = -3 - t * 24 + runBob * t;
     const bx = b.baseX + Math.sin(t * Math.PI * 2 + b.phase * 6) * b.drift;
     const alpha = Math.sin(t * Math.PI) * (dashing ? 0.82 : 0.6);
-    ctx.fillStyle = `rgba(254, 249, 195, ${alpha.toFixed(3)})`;
+    ctx.fillStyle = `rgba(${style.bubbleTint}, ${alpha.toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(bx, by, b.r, 0, Math.PI * 2);
     ctx.fill();
@@ -386,7 +602,7 @@ function drawSlimeBody(
     ctx.fill();
   }
 
-  // Diagonal golden-white sheen band during dash
+  // Diagonal sheen band during dash
   if (dashing) {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
     ctx.beginPath();
@@ -402,10 +618,20 @@ function drawSlimeBody(
 
   // Gooey outer contour
   buildSlimeBodyPath(ctx, runBob, p.animTime);
-  ctx.strokeStyle = dashing ? '#fef08a' : 'rgba(120, 53, 15, 0.85)';
+  ctx.strokeStyle = dashing ? style.dashContour : style.outerContour;
   ctx.lineWidth = 1.35;
   ctx.lineJoin = 'round';
   ctx.stroke();
+
+  // Shadow clone indigo spectral tint overlay
+  if (p.isShadowClone) {
+    buildSlimeBodyPath(ctx, runBob, p.animTime);
+    ctx.fillStyle = 'rgba(49, 46, 129, 0.5)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(129, 140, 248, 0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
 
   // Crisp curved upper-left specular jelly highlight
   ctx.fillStyle = dashing ? 'rgba(255, 255, 255, 0.78)' : 'rgba(255, 255, 255, 0.62)';
@@ -436,6 +662,7 @@ function drawHeadband(
   runBob: number,
   speedRatio: number,
   dashing: boolean,
+  style: ClassVisualStyle,
 ): void {
   const bandY = -27.5 + runBob;
   const freq = dashing ? 28 : 12 + speedRatio * 8;
@@ -446,7 +673,7 @@ function drawHeadband(
   ctx.save();
 
   // Twin fluttering knot tails behind the head
-  ctx.fillStyle = '#b91c1c';
+  ctx.fillStyle = style.bandTailBack;
   ctx.beginPath();
   ctx.moveTo(-12.2, bandY + 2);
   ctx.quadraticCurveTo(-12.2 - tailLen * 0.55, bandY + 1 + w2 * 0.6, -12.2 - tailLen, bandY + 6 + w2);
@@ -454,7 +681,7 @@ function drawHeadband(
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = '#ef4444';
+  ctx.fillStyle = style.bandTailFront;
   ctx.beginPath();
   ctx.moveTo(-12.4, bandY + 1.3);
   ctx.quadraticCurveTo(-12.4 - tailLen * 0.55, bandY - 1.5 + w1 * 0.7, -12.4 - tailLen - 2, bandY + 2.5 + w1);
@@ -462,11 +689,11 @@ function drawHeadband(
   ctx.closePath();
   ctx.fill();
 
-  // Curved crimson headband across forehead
+  // Curved headband across forehead
   const bandGrad = ctx.createLinearGradient(0, bandY - 1, 0, bandY + 4);
-  bandGrad.addColorStop(0, '#f87171');
-  bandGrad.addColorStop(0.42, '#ef4444');
-  bandGrad.addColorStop(1, '#b91c1c');
+  bandGrad.addColorStop(0, style.bandStops[0]);
+  bandGrad.addColorStop(0.42, style.bandStops[1]);
+  bandGrad.addColorStop(1, style.bandStops[2]);
   ctx.fillStyle = bandGrad;
   ctx.beginPath();
   ctx.moveTo(-12.7, bandY + 0.3);
@@ -477,7 +704,7 @@ function drawHeadband(
   ctx.fill();
 
   // Dark underside seam
-  ctx.strokeStyle = '#7f1d1d';
+  ctx.strokeStyle = style.bandSeam;
   ctx.lineWidth = 0.9;
   ctx.beginPath();
   ctx.moveTo(-12.7, bandY + 4);
@@ -485,7 +712,7 @@ function drawHeadband(
   ctx.stroke();
 
   // Subtle top highlight trim
-  ctx.strokeStyle = 'rgba(254, 202, 202, 0.65)';
+  ctx.strokeStyle = style.bandHighlight;
   ctx.lineWidth = 0.85;
   ctx.beginPath();
   ctx.moveTo(-11.2, bandY + 0.6);
@@ -493,8 +720,8 @@ function drawHeadband(
   ctx.stroke();
 
   // Tied knot on the rear edge
-  ctx.fillStyle = '#dc2626';
-  ctx.strokeStyle = '#7f1d1d';
+  ctx.fillStyle = style.bandKnot;
+  ctx.strokeStyle = style.bandSeam;
   ctx.lineWidth = 0.8;
   ctx.beginPath();
   ctx.arc(-12.4, bandY + 2.2, 2.2, 0, Math.PI * 2);
@@ -504,7 +731,12 @@ function drawHeadband(
   ctx.restore();
 }
 
-function drawVisorAndEyes(ctx: CanvasRenderingContext2D, p: PlayerRenderState, runBob: number): void {
+function drawVisorAndEyes(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  runBob: number,
+  style: ClassVisualStyle,
+): void {
   const vx = -2.5;
   const vy = -23.5 + runBob;
   const vw = 14.5;
@@ -538,7 +770,7 @@ function drawVisorAndEyes(ctx: CanvasRenderingContext2D, p: PlayerRenderState, r
   ctx.restore();
 
   // Metallic bezel stroke
-  ctx.strokeStyle = '#312e81';
+  ctx.strokeStyle = style.visorBezel;
   ctx.lineWidth = 1.1;
   ctx.beginPath();
   ctx.roundRect(vx, vy, vw, vh, 4.2);
@@ -619,14 +851,14 @@ function drawVisorAndEyes(ctx: CanvasRenderingContext2D, p: PlayerRenderState, r
     // Warm glowing idle/run eyes
     for (const ex of [leftX, rightX]) {
       const glow = ctx.createRadialGradient(ex, eyeY, 0.5, ex, eyeY, 3.6);
-      glow.addColorStop(0, 'rgba(253, 224, 71, 0.42)');
-      glow.addColorStop(1, 'rgba(253, 224, 71, 0)');
+      glow.addColorStop(0, style.eyeGlow);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
       ctx.arc(ex, eyeY, 3.6, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#fef9c3';
+      ctx.fillStyle = style.eyeIdle;
       ctx.beginPath();
       ctx.roundRect(ex - 1.65, eyeY - 2.1, 3.3, 4.2, 1.3);
       ctx.fill();
@@ -638,6 +870,164 @@ function drawVisorAndEyes(ctx: CanvasRenderingContext2D, p: PlayerRenderState, r
     }
   }
 
+  // Class-specific face/visor accents
+  if (p.characterId === 'orc') {
+    // Small twin ivory tusk dots below visor
+    ctx.fillStyle = '#fef9c3';
+    ctx.strokeStyle = '#14532d';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(1.2, vy + vh - 0.2);
+    ctx.lineTo(2.4, vy + vh + 2.8);
+    ctx.lineTo(3.8, vy + vh - 0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(7.4, vy + vh - 0.2);
+    ctx.lineTo(8.8, vy + vh + 2.8);
+    ctx.lineTo(10.0, vy + vh - 0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (p.characterId === 'engineer') {
+    // Brass goggle lens rims encircling the visor eyes
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(leftX, eyeY, 3.25, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(rightX, eyeY, 3.25, 0, Math.PI * 2);
+    ctx.stroke();
+    // Tiny nose bridge rivet between goggle rims
+    ctx.beginPath();
+    ctx.moveTo(leftX + 3.2, eyeY);
+    ctx.lineTo(rightX - 3.2, eyeY);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawClassBodyAccents(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  runBob: number,
+): void {
+  if (p.characterId === 'mage') {
+    // Floating arcane cyan rune sparkle accent beside crown
+    const floatY = -31 + runBob + Math.sin(p.animTime * 4.8) * 2.2;
+    const floatX = -15 + Math.cos(p.animTime * 3.1) * 1.4;
+    ctx.save();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(floatX, floatY - 3.6);
+    ctx.lineTo(floatX + 1.2, floatY - 1.1);
+    ctx.lineTo(floatX + 3.6, floatY);
+    ctx.lineTo(floatX + 1.2, floatY + 1.1);
+    ctx.lineTo(floatX, floatY + 3.6);
+    ctx.lineTo(floatX - 1.2, floatY + 1.1);
+    ctx.lineTo(floatX - 3.6, floatY);
+    ctx.lineTo(floatX - 1.2, floatY - 1.1);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.arc(floatX, floatY, 1.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const s2x = 13.5 + Math.sin(p.animTime * 3.8 + 1.4) * 1.2;
+    const s2y = -27 + runBob + Math.cos(p.animTime * 5.2) * 1.8;
+    ctx.fillStyle = '#c084fc';
+    ctx.beginPath();
+    ctx.arc(s2x, s2y, 1.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (p.characterId === 'engineer') {
+    // Compact copper tech pack with glowing cyan power dot on rear flank
+    const packX = -15.6;
+    const packY = -17.5 + runBob * 0.7;
+    const pulse = 0.65 + 0.35 * Math.sin(p.animTime * 6.5);
+    ctx.save();
+    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 0.9;
+    ctx.fillRect(packX, packY, 5.2, 10.2);
+    ctx.strokeRect(packX, packY, 5.2, 10.2);
+
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(packX + 0.8, packY + 1, 3.6, 2);
+
+    ctx.fillStyle = `rgba(56, 189, 248, ${pulse.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(packX + 2.6, packY + 6.4, 1.85, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.arc(packX + 2.2, packY + 6.0, 0.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawOrcRoarAura(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  cx: number,
+  bottomY: number,
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(p.animTime * 14);
+  const rx = 24 + pulse * 5;
+  const ry = 12 + pulse * 2.5;
+
+  ctx.save();
+  // Pulsing emerald outer shock ring
+  ctx.strokeStyle = '#22c55e';
+  ctx.globalAlpha = 0.52 + pulse * 0.32;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(cx, bottomY - 2, rx, ry, 0, 0, Math.PI * 2);
+  } else {
+    ctx.moveTo(cx + rx, bottomY - 2);
+    for (let i = 1; i <= 16; i += 1) {
+      const a = (i * Math.PI * 2) / 16;
+      ctx.lineTo(cx + Math.cos(a) * rx, bottomY - 2 + Math.sin(a) * ry);
+    }
+  }
+  ctx.stroke();
+
+  // Inner amber warcry pulse ring
+  const irx = rx * 0.76;
+  const iry = ry * 0.76;
+  ctx.strokeStyle = '#fb923c';
+  ctx.globalAlpha = 0.48 + (1 - pulse) * 0.3;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(cx, bottomY - 2, irx, iry, 0, 0, Math.PI * 2);
+  } else {
+    ctx.moveTo(cx + irx, bottomY - 2);
+    for (let i = 1; i <= 16; i += 1) {
+      const a = (i * Math.PI * 2) / 16;
+      ctx.lineTo(cx + Math.cos(a) * irx, bottomY - 2 + Math.sin(a) * iry);
+    }
+  }
+  ctx.stroke();
+
+  // Subtle upward battle sparks around body
+  for (let i = 0; i < 4; i += 1) {
+    const t = (p.animTime * 2.2 + i * 0.25) % 1;
+    const sx = cx + Math.sin(i * 1.9 + p.animTime * 5) * 16;
+    const sy = bottomY - 4 - t * 30;
+    ctx.globalAlpha = Math.sin(t * Math.PI) * 0.85;
+    ctx.fillStyle = i % 2 === 0 ? '#4ade80' : '#facc15';
+    ctx.fillRect(sx - 1.2, sy - 2.2, 2.4, 4.4);
+  }
   ctx.restore();
 }
 
@@ -1171,7 +1561,12 @@ function drawBoomerang(
   ctx.restore();
 }
 
-function drawWeapon(ctx: CanvasRenderingContext2D, p: PlayerRenderState, runBob: number): void {
+function drawWeapon(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  runBob: number,
+  style: ClassVisualStyle,
+): void {
   const attacking = p.attackVisualTimer > 0;
   const swingT = attacking ? Math.max(0, Math.min(1, 1 - p.attackVisualTimer / 0.18)) : 0;
   const combo = getComboPalette(p.comboStep, p.activeElement);
@@ -1202,10 +1597,10 @@ function drawWeapon(ctx: CanvasRenderingContext2D, p: PlayerRenderState, runBob:
     drawBlade(ctx, p, handX, handY, attacking, swingT, combo);
   }
 
-  // Small amber slime hand nub gripping handle
+  // Small class-tinted slime hand nub gripping handle
   ctx.save();
-  ctx.fillStyle = p.dashTimer > 0 ? '#fef08a' : '#f59e0b';
-  ctx.strokeStyle = p.dashTimer > 0 ? '#fbbf24' : '#78350f';
+  ctx.fillStyle = p.dashTimer > 0 ? style.handDashFill : style.handFill;
+  ctx.strokeStyle = p.dashTimer > 0 ? style.handDashStroke : style.handStroke;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.arc(handX - 0.5, handY, 3.1, 0, Math.PI * 2);
@@ -1426,7 +1821,7 @@ function drawPlayerNameTag(
 
 export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRenderState): void {
   // Preserve invulnerability blink cadence when alive
-  if (!p.downed && p.invulnTimer > 0 && Math.floor(p.invulnTimer * 18) % 2 === 0) {
+  if (!p.downed && !p.isShadowClone && p.invulnTimer > 0 && Math.floor(p.invulnTimer * 18) % 2 === 0) {
     return;
   }
 
@@ -1440,21 +1835,31 @@ export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRende
   const dashing = p.dashTimer > 0;
   const lean = dashing ? 0.13 : Math.max(-0.05, Math.min(0.07, (p.vx * p.facing) / 3400));
 
+  const style = getClassVisualStyle(p.characterId);
   const palette = p.slotIndex !== undefined ? getCoopPlayerPalette(p.slotIndex) : null;
   const ringColor = p.nameColor ?? palette?.ringColor;
   const resolvedNameColor = p.nameColor ?? palette?.nameColor ?? '#f8fafc';
 
-  if (ringColor) {
+  if (ringColor && !p.isShadowClone) {
     drawCoopGroundRing(ctx, cx, bottomY, ringColor);
   }
 
-  drawAimIndicator(ctx, p, cx, bottomY);
+  if (p.orcRoarActive && !p.downed) {
+    drawOrcRoarAura(ctx, p, cx, bottomY);
+  }
+
+  if (!p.isShadowClone) {
+    drawAimIndicator(ctx, p, cx, bottomY);
+  }
   drawContactShadow(ctx, p, cx, bottomY);
-  if ((p.weaponChargeRatio ?? 0) > 0.05 && !p.downed) {
+  if ((p.weaponChargeRatio ?? 0) > 0.05 && !p.downed && !p.isShadowClone) {
     drawWeaponChargeAura(ctx, p, cx, bottomY);
   }
 
   ctx.save();
+  if (p.isShadowClone) {
+    ctx.globalAlpha *= 0.58;
+  }
   if (p.downed) {
     ctx.globalAlpha = 0.42;
   }
@@ -1466,10 +1871,11 @@ export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRende
     drawDashAura(ctx, runBob);
   }
 
-  drawScarf(ctx, p, runBob, speedRatio, dashing);
-  drawSlimeBody(ctx, p, runBob, dashing);
-  drawHeadband(ctx, p, runBob, speedRatio, dashing);
-  drawVisorAndEyes(ctx, p, runBob);
+  drawScarf(ctx, p, runBob, speedRatio, dashing, style);
+  drawSlimeBody(ctx, p, runBob, dashing, style);
+  drawClassBodyAccents(ctx, p, runBob);
+  drawHeadband(ctx, p, runBob, speedRatio, dashing, style);
+  drawVisorAndEyes(ctx, p, runBob, style);
   drawSantaHat(ctx, {
     x: -0.5,
     y: -27.2 + runBob,
@@ -1480,7 +1886,7 @@ export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRende
       Math.sin(p.animTime * (dashing ? 22 : 9)) * (2.2 + speedRatio * 2.4) + (dashing ? 3.5 : 0),
     withHolly: true,
   });
-  drawWeapon(ctx, p, runBob);
+  drawWeapon(ctx, p, runBob, style);
 
   ctx.restore();
 
@@ -1488,7 +1894,7 @@ export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRende
     drawDownedOverlay(ctx, cx, centerY, bottomY, p.animTime, p.reviveProgress ?? 0);
   }
 
-  if (p.displayName && p.displayName.trim().length > 0) {
+  if (!p.isShadowClone && p.displayName && p.displayName.trim().length > 0) {
     drawPlayerNameTag(ctx, cx, p.y, p.displayName, resolvedNameColor);
   }
 }

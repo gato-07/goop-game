@@ -109,10 +109,11 @@ describe('Weapon Specials (Hold-to-Charge)', () => {
     player.activeWeapon = 'blade';
     player.energy = 100;
 
-    // Pressing 'special' casts elemental magic, NOT weapon special
+    // Pressing 'special' triggers class ability, NOT weapon special or elemental magic
     const specialPressOut = player.update(0.016, createMockInput(['special']), level, stats);
     expect(specialPressOut.special).toBeNull();
-    expect(specialPressOut.magic).not.toBeNull();
+    expect(specialPressOut.magic).toBeNull();
+    expect(specialPressOut.classAbility).not.toBeNull();
     expect(player.bladeSpecialCooldown).toBe(0);
 
     // Normal tap of 'melee' swings immediately and does not trigger special

@@ -712,4 +712,88 @@ describe('SoundEngine sword & whip synthesis', () => {
     expect(ctx.bufferSources.length).toBe(0);
     expect(ctx.gains.length).toBe(0);
   });
+
+  it('plays ominous playBossSummon SFX safely, disconnects nodes on end, and respects mute', () => {
+    const mutedEngine = new SoundEngine();
+    expect(mutedEngine.toggleMute()).toBe(true);
+    mutedEngine.playBossSummon();
+    expect(MockAudioContext.instances.length).toBe(0);
+
+    const engine = new SoundEngine();
+    expect(() => engine.playBossSummon()).not.toThrow();
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+
+    // 2 low rumble sweeps + 4 bell rings (4 * 4 = 16 oscs)
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(18);
+    // Dark energy bandpass sweep + highpass air swell
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(2);
+
+    // Sub rumble sweep 110 -> 48 Hz
+    const subOsc = ctx.oscillators[0];
+    expect(subOsc?.frequency.events[0]?.value).toBeCloseTo(110, 1);
+    expect(subOsc?.frequency.events[subOsc.frequency.events.length - 1]?.value).toBeCloseTo(48, 1);
+
+    // Dissonant bell chord fundamentals: 220, 261.6, 311.1, 440 Hz
+    const bellFundamentals = [2, 6, 10, 14].map(
+      (idx) => ctx.oscillators[idx]?.frequency.events[0]?.value ?? 0,
+    );
+    expect(bellFundamentals[0]).toBeCloseTo(220, 1);
+    expect(bellFundamentals[1]).toBeCloseTo(261.6, 1);
+    expect(bellFundamentals[2]).toBeCloseTo(311.1, 1);
+    expect(bellFundamentals[3]).toBeCloseTo(440, 1);
+
+    assertAudioSafetyInvariants(ctx);
+
+    for (const osc of ctx.oscillators) osc.triggerEnded();
+    for (const src of ctx.bufferSources) src.triggerEnded();
+    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+    for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+    // Zero nodes created when muted after initialization.
+    ctx.resetRecordedNodes();
+    expect(engine.toggleMute()).toBe(true);
+    engine.playBossSummon();
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
+
+  it('plays radiant playShieldBlock SFX safely, disconnects nodes on end, and respects mute', () => {
+    const mutedEngine = new SoundEngine();
+    expect(mutedEngine.toggleMute()).toBe(true);
+    mutedEngine.playShieldBlock();
+    expect(MockAudioContext.instances.length).toBe(0);
+
+    const engine = new SoundEngine();
+    expect(() => engine.playShieldBlock()).not.toThrow();
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+
+    // 1 deflection pulse + 2 harmonic bell rings (2 * 4 = 8 oscs)
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(9);
+    // Crisp air burst noise
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(1);
+
+    // Crystal bell fundamentals around 880 / 1320 Hz
+    expect(ctx.oscillators[1]?.frequency.events[0]?.value).toBeCloseTo(880, 1);
+    expect(ctx.oscillators[5]?.frequency.events[0]?.value).toBeCloseTo(1320, 1);
+
+    assertAudioSafetyInvariants(ctx);
+
+    for (const osc of ctx.oscillators) osc.triggerEnded();
+    for (const src of ctx.bufferSources) src.triggerEnded();
+    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+    for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+    // Zero nodes created when muted after initialization.
+    ctx.resetRecordedNodes();
+    expect(engine.toggleMute()).toBe(true);
+    engine.playShieldBlock();
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
 });

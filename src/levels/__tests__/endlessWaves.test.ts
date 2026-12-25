@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { isBossEnemyKind, type EnemyKind, type WaveDefinition } from '../../engine/types';
 import {
   ACTIVE_ENDLESS_BOSS_KIND,
+  RED_BOSS_ORB_CHANCE_BOSS_ARENA,
+  RED_BOSS_ORB_CHANCE_NORMAL,
   generateEndlessWaves,
   getArenaCycle,
   isBossArena,
+  pickRedOrbBossKind,
+  rollRedBossOrbSpawn,
 } from '../endlessWaves';
 
 const NON_BOSS_KINDS: readonly EnemyKind[] = [
@@ -78,15 +82,15 @@ describe('endlessWaves', () => {
     const arena1 = generateEndlessWaves(1, createSeededRng(101));
     expect(arena1).toHaveLength(3);
     const total1 = arenaTotal(arena1);
-    expect(total1).toBeGreaterThanOrEqual(20);
-    expect(total1).toBeLessThanOrEqual(26);
+    expect(total1).toBeGreaterThanOrEqual(12);
+    expect(total1).toBeLessThanOrEqual(16);
     expect(arena1[2].spawns.some((s) => s.kind === 'bomber' && s.count === 1)).toBe(true);
 
     const arena2 = generateEndlessWaves(2, createSeededRng(202));
     expect(arena2).toHaveLength(3);
     const total2 = arenaTotal(arena2);
-    expect(total2).toBeGreaterThanOrEqual(26);
-    expect(total2).toBeLessThanOrEqual(32);
+    expect(total2).toBeGreaterThanOrEqual(17);
+    expect(total2).toBeLessThanOrEqual(22);
     const kinds2 = uniqueNonBossKinds(arena2);
     for (const kind of ['charger', 'phantom', 'bomber', 'orbiter'] as const) {
       expect(kinds2.has(kind)).toBe(true);
@@ -94,6 +98,9 @@ describe('endlessWaves', () => {
 
     const arena3 = generateEndlessWaves(3, createSeededRng(303));
     expect(arena3).toHaveLength(4);
+    const total3 = arenaTotal(arena3);
+    expect(total3).toBeGreaterThanOrEqual(22);
+    expect(total3).toBeLessThanOrEqual(28);
     const kinds3 = uniqueNonBossKinds(arena3);
     for (const kind of NON_BOSS_KINDS) {
       expect(kinds3.has(kind)).toBe(true);
@@ -215,5 +222,32 @@ describe('endlessWaves', () => {
       // Arena total should strictly increase from 1p to 4p
       expect(arenaTotal(byPlayers[3])).toBeGreaterThan(arenaTotal(byPlayers[0]));
     }
+  });
+
+  it('rolls optional red boss orb spawns using arena-specific thresholds', () => {
+    expect(RED_BOSS_ORB_CHANCE_NORMAL).toBe(0.45);
+    expect(RED_BOSS_ORB_CHANCE_BOSS_ARENA).toBe(0.30);
+
+    for (const normalArena of [1, 2, 4, 5]) {
+      expect(rollRedBossOrbSpawn(normalArena, () => 0.44)).toBe(true);
+      expect(rollRedBossOrbSpawn(normalArena, () => 0.45)).toBe(false);
+    }
+
+    for (const bossArena of [3, 6, 9, 12]) {
+      expect(rollRedBossOrbSpawn(bossArena, () => 0.29)).toBe(true);
+      expect(rollRedBossOrbSpawn(bossArena, () => 0.30)).toBe(false);
+    }
+  });
+
+  it('picks red orb boss kind based on boss/odd vs even non-boss arenas', () => {
+    expect(pickRedOrbBossKind(0)).toBe('boss');
+    expect(pickRedOrbBossKind(1)).toBe('boss');
+    expect(pickRedOrbBossKind(2)).toBe('grinch_boss');
+    expect(pickRedOrbBossKind(3)).toBe('boss');
+    expect(pickRedOrbBossKind(4)).toBe('grinch_boss');
+    expect(pickRedOrbBossKind(5)).toBe('boss');
+    expect(pickRedOrbBossKind(6)).toBe('boss');
+    expect(pickRedOrbBossKind(8)).toBe('grinch_boss');
+    expect(pickRedOrbBossKind(9)).toBe('boss');
   });
 });

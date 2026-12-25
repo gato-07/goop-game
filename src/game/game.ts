@@ -39,13 +39,23 @@ import {
   type PlayerUpdateOutput,
   type SpecialEvent,
 } from '../entities/player';
-import { generateEndlessWaves, isBossArena } from '../levels/endlessWaves';
+import {
+  generateEndlessWaves,
+  isBossArena,
+  pickRedOrbBossKind,
+  rollRedBossOrbSpawn,
+} from '../levels/endlessWaves';
 import {
   createSeededRng,
   deriveArenaSeed,
   generateProceduralLevel,
 } from '../levels/proceduralMap';
 import { BuildMenuController } from '../render/buildMenu';
+import {
+  drawRedBossOrb,
+  drawRedOrbTouchActionButton,
+  type RedOrbButtonRect,
+} from '../render/redBossOrb';
 import {
   BOSS_CHEST_FALLBACK_ORBS,
   RelicChestModal,
@@ -115,8 +125,10 @@ import {
 import {
   ELEMENT_CATALOG,
   PlayerBuild,
+  RARITY_CATALOG,
   RELIC_CATALOG,
   RELIC_ORDER,
+  type ChestRewardTier,
   type ComputedStats,
   type RelicId,
 } from '../systems/stats';
@@ -175,6 +187,7 @@ interface HitEnemyOptions {
   elementOverride?: ElementType;
   actor?: Player;
   actorBuild?: PlayerBuild;
+  fromSecondaryProc?: boolean;
 }
 
 export class Game {
@@ -281,11 +294,27 @@ export class Game {
   private waveBannerText = '';
   private waveBannerTimer = 0;
   private shopHintCooldown = 0;
-  private bossChest: { x: number; y: number; opened: boolean; claimedIds: Set<string> } | null = null;
+  private bossChest: {
+    x: number;
+    y: number;
+    opened: boolean;
+    claimedIds: Set<string>;
+    tier: ChestRewardTier;
+  } | null = null;
   private readonly relicChestModal = new RelicChestModal();
   private chestKeyQueue: string[] = [];
   private chestHintCooldown = 0;
-  private clientBossChest: { x: number; y: number; claimedIds: string[] } | null = null;
+  private clientBossChest: {
+    x: number;
+    y: number;
+    claimedIds: string[];
+    tier?: ChestRewardTier;
+  } | null = null;
+  private redBossOrb: { x: number; y: number; activated: boolean } | null = null;
+  private redOrbBossTriggered = false;
+  private redOrbBossDefeated = false;
+  private clientRedBossOrb: { x: number; y: number; activated: boolean } | null = null;
+  private redOrbTouchButtonRect: RedOrbButtonRect | null = null;
 
   // Raw keyboard event queues routed exclusively while mode === 'upgrade', 'title', or 'paused'
   private upgradeKeyQueue: string[] = [];
@@ -568,6 +597,11 @@ export class Game {
     this.chestKeyQueue = [];
     this.chestHintCooldown = 0;
     this.clientBossChest = null;
+    this.redBossOrb = null;
+    this.redOrbBossTriggered = false;
+    this.redOrbBossDefeated = false;
+    this.clientRedBossOrb = null;
+    this.redOrbTouchButtonRect = null;
     if (this.coopModal?.isOpen()) {
       this.coopModal.showEntry();
     }
@@ -873,6 +907,19 @@ export class Game {
         build: serializeBuild(slot.build),
       });
       this.broadcastWorldSnapshot();
+      return;
+    }
+
+    if (msg.type === 'activate_red_orb' && this.mode === 'playing') {
+      if (!this.redBossOrb || this.redBossOrb.activated) return;
+      if (slot.lifeState !== 'alive') return;
+      const dist = Math.hypot(
+        slot.player.centerX - this.redBossOrb.x,
+        slot.player.centerY - this.redBossOrb.y,
+      );
+      if (dist <= 110) {
+        this.activateRedBossOrb(slot);
+      }
     }
   }
 
@@ -949,6 +996,7 @@ export class Game {
         this.clientShopTimerSec = msg.shopTimerSec;
         this.clientLocalReady = msg.shopReadyIds.includes(this.coopLocalPlayerId);
         this.clientBossChest = msg.bossChest ?? null;
+        this.clientRedBossOrb = msg.redBossOrb ?? null;
         if (msg.mode !== prevMode) {
           if (msg.mode !== 'playing') {
             this.relicChestModal.close();
@@ -971,7 +1019,7 @@ export class Game {
         const validChoices = msg.fallback
           ? []
           : msg.choices.filter((id): id is RelicId => validSet.has(id as RelicId));
-        this.openLocalChestModal(validChoices);
+        this.openLocalChestModal(validChoices, msg.tier);
         break;
       }
 
@@ -1027,6 +1075,11 @@ export class Game {
     this.chestKeyQueue = [];
     this.chestHintCooldown = 0;
     this.clientBossChest = null;
+    this.redBossOrb = null;
+    this.redOrbBossTriggered = false;
+    this.redOrbBossDefeated = false;
+    this.clientRedBossOrb = null;
+    this.redOrbTouchButtonRect = null;
     this.groundZones = [];
     this.lightningBeams = [];
     this.flameStreams = [];
@@ -1063,6 +1116,8 @@ export class Game {
         else if (ev.sound === 'hammer_hit') this.sound.playHammerHit();
         else if (ev.sound === 'hammer_slam') this.sound.playHammerSlam();
         else if (ev.sound === 'boomerang_throw') this.sound.playBoomerangThrow();
+        else if (ev.sound === 'shield_block') this.sound.playShieldBlock();
+        else if (ev.sound === 'boss_summon') this.sound.playBossSummon();
         else if (ev.sound === 'pickup' && ev.pickupKind) this.sound.playPickup(ev.pickupKind);
         break;
       case 'slash':
@@ -1163,6 +1218,7 @@ export class Game {
 
     const spawns = getCoopSpawnPositions(this.level.playerSpawn, playerCount);
     this.player = new Player(spawns[0].x, spawns[0].y);
+    this.build.resetArenaTransientState();
     const stats = this.build.getStats(0);
     this.player.syncStats(stats, 0);
     if (!resetRun && carryHp !== undefined) {
@@ -1200,6 +1256,7 @@ export class Game {
           const prevSlotWeapon = slot.player.activeWeapon;
           const wasDowned = slot.lifeState === 'downed';
           slot.player = new Player(sp.x, sp.y);
+          slot.build.resetArenaTransientState();
           const slotStats = slot.build.getStats(0);
           slot.player.syncStats(slotStats, 0);
           if (!resetRun && slot.connected) {
@@ -1254,9 +1311,41 @@ export class Game {
     this.chestKeyQueue = [];
     this.chestHintCooldown = 0;
     this.clientBossChest = null;
+    this.redBossOrb = null;
+    this.redOrbBossTriggered = false;
+    this.redOrbBossDefeated = false;
+    this.clientRedBossOrb = null;
+    this.redOrbTouchButtonRect = null;
     for (const slot of this.coopSlots) {
       slot.pendingChestChoices = null;
+      slot.pendingChestTier = undefined;
       slot.chestClaimed = false;
+    }
+
+    const orbRng = createSeededRng((arenaSeed ^ 0x517cc1b7) >>> 0);
+    if (rollRedBossOrbSpawn(safeArena, orbRng)) {
+      const ts = this.level.tileSize;
+      const centerX = this.level.width * ts * 0.5;
+      const centerY = this.level.height * ts * 0.5;
+      const portalCx = this.level.portalRect
+        ? this.level.portalRect.x + this.level.portalRect.w * 0.5
+        : -9999;
+      const portalCy = this.level.portalRect
+        ? this.level.portalRect.y + this.level.portalRect.h * 0.5
+        : -9999;
+      let orbPos = findWalkableSpawnAround(this.level, centerX, centerY, 48, 220);
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const distPlayer = Math.hypot(
+          orbPos.x - this.level.playerSpawn.x,
+          orbPos.y - this.level.playerSpawn.y,
+        );
+        const distPortal = Math.hypot(orbPos.x - portalCx, orbPos.y - portalCy);
+        if (distPlayer >= 140 && distPortal >= 120) {
+          break;
+        }
+        orbPos = findWalkableSpawnAround(this.level, centerX, centerY, 48, 220);
+      }
+      this.redBossOrb = { x: orbPos.x, y: orbPos.y, activated: false };
     }
 
     this.waveIndex = 0;
@@ -1595,23 +1684,34 @@ export class Game {
         this.shopHintCooldown = Math.max(0, this.shopHintCooldown - dt);
       }
       if (this.input.isPressed('menu')) {
-        const hostSlotRef = this.coopRole === 'host' ? this.coopSlots[0] : null;
-        const nearUnopenedChest =
-          this.bossChest !== null &&
-          !(hostSlotRef ? hostSlotRef.chestClaimed : this.bossChest.opened) &&
+        const nearUnactivatedOrb =
+          this.redBossOrb !== null &&
+          !this.redBossOrb.activated &&
           Math.hypot(
-            this.player.centerX - this.bossChest.x,
-            this.player.centerY - this.bossChest.y,
-          ) <= 76;
-        if (!nearUnopenedChest && this.shopHintCooldown <= 0) {
-          this.particles.addText(
-            this.player.centerX,
-            this.player.y - 18,
-            'Tienda al completar la arena',
-            '#94a3b8',
-            0.95,
-          );
-          this.shopHintCooldown = 1.4;
+            this.player.centerX - this.redBossOrb.x,
+            this.player.centerY - this.redBossOrb.y,
+          ) <= 92;
+        if (nearUnactivatedOrb) {
+          this.activateRedBossOrb();
+        } else {
+          const hostSlotRef = this.coopRole === 'host' ? this.coopSlots[0] : null;
+          const nearUnopenedChest =
+            this.bossChest !== null &&
+            !(hostSlotRef ? hostSlotRef.chestClaimed : this.bossChest.opened) &&
+            Math.hypot(
+              this.player.centerX - this.bossChest.x,
+              this.player.centerY - this.bossChest.y,
+            ) <= 76;
+          if (!nearUnopenedChest && this.shopHintCooldown <= 0) {
+            this.particles.addText(
+              this.player.centerX,
+              this.player.y - 18,
+              'Tienda al completar la arena',
+              '#94a3b8',
+              0.95,
+            );
+            this.shopHintCooldown = 1.4;
+          }
         }
       }
       if (this.input.isPressed('pause')) {
@@ -1634,7 +1734,8 @@ export class Game {
       }
 
       // Discard clicks when not in upgrade menu (mouse clicks queue melee via InputManager)
-      this.input.consumeClick();
+      const pendingClick = this.input.consumeClick();
+      this.tryActivateRedOrbFromTouchClick(pendingClick);
     }
 
     // Boss chest proximity trigger (auto-open on walk-over or [E] nearby)
@@ -1654,15 +1755,20 @@ export class Game {
             dist <= 76 &&
             this.input.isPressed('menu');
           if (dist <= 46 || pressedOpen) {
-            const choices = slot.build.rollChestRelicChoices(3);
+            const choices = slot.build.rollChestRelicChoices(3, {
+              arenaNumber: this.arenaNumber,
+              tier: this.bossChest.tier,
+            });
             slot.pendingChestChoices = choices;
+            slot.pendingChestTier = this.bossChest.tier;
             if (slot.isHost) {
-              this.openLocalChestModal(choices);
+              this.openLocalChestModal(choices, this.bossChest.tier);
             } else {
               this.coopTransport.sendTo(slot.id, {
                 type: 'chest_offer',
                 choices,
                 fallback: choices.length === 0,
+                tier: this.bossChest.tier,
               });
             }
           }
@@ -1673,8 +1779,11 @@ export class Game {
           this.player.centerY - this.bossChest.y,
         );
         if (dist <= 46 || (dist <= 76 && this.input.isPressed('menu'))) {
-          const choices = this.build.rollChestRelicChoices(3);
-          this.openLocalChestModal(choices);
+          const choices = this.build.rollChestRelicChoices(3, {
+            arenaNumber: this.arenaNumber,
+            tier: this.bossChest.tier,
+          });
+          this.openLocalChestModal(choices, this.bossChest.tier);
           this.particles.update(dt);
           this.input.consumeQueued();
           return;
@@ -1919,6 +2028,33 @@ export class Game {
           this.particles.trail(proj.x, proj.y, proj.color, 2.8);
         }
       } else {
+        if (proj.homing && proj.fromPlayer) {
+          let nearest: Enemy | null = null;
+          let nearestDist = 520;
+          for (const candidate of this.enemies) {
+            if (candidate.dead || proj.hitIds.has(candidate.id)) continue;
+            const d = Math.hypot(candidate.centerX - proj.x, candidate.centerY - proj.y);
+            if (d < nearestDist) {
+              nearestDist = d;
+              nearest = candidate;
+            }
+          }
+          if (nearest) {
+            const speed = Math.max(120, Math.hypot(proj.vx, proj.vy) || 380);
+            const curAngle = Math.atan2(proj.vy, proj.vx);
+            const targetAngle = Math.atan2(nearest.centerY - proj.y, nearest.centerX - proj.x);
+            let diff = targetAngle - curAngle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            const maxTurn = 7.5 * dt;
+            const nextAngle = curAngle + Math.max(-maxTurn, Math.min(maxTurn, diff));
+            proj.vx = Math.cos(nextAngle) * speed;
+            proj.vy = Math.sin(nextAngle) * speed;
+            proj.angle = nextAngle;
+          } else {
+            proj.angle = Math.atan2(proj.vy, proj.vx);
+          }
+        }
         proj.vy += proj.gravity * dt;
         proj.x += proj.vx * dt;
         proj.y += proj.vy * dt;
@@ -1963,7 +2099,7 @@ export class Game {
               this.particles.addText(
                 other.x,
                 other.y - 12,
-                stats.hasCorazonVampirico ? 'PARRY +CRIT!' : 'PARRY!',
+                stats.hasEscudoAtenea ? 'PARRY +CRIT!' : 'PARRY!',
                 '#fde047',
                 1.1,
               );
@@ -1979,14 +2115,16 @@ export class Game {
             const kbDir = normalize(proj.vx, proj.vy);
             const isParry = this.parriedProjectileIds.has(proj.id);
             const isSlashWave = proj.shape === 'slash_wave';
+            const isSpectralDagger = proj.shape === 'spectral_dagger';
             this.hitEnemy(enemy, stats, {
               baseDamage: proj.damage,
               kind: isParry ? 'parry' : isSlashWave ? 'melee' : 'ranged',
-              weapon: isParry ? undefined : isSlashWave ? 'blade' : this.player.activeWeapon,
-              knockX: kbDir.x * 190,
-              knockY: kbDir.y * 190,
+              weapon: isParry || isSpectralDagger ? undefined : isSlashWave ? 'blade' : this.player.activeWeapon,
+              knockX: kbDir.x * (isSpectralDagger ? 110 : 190),
+              knockY: kbDir.y * (isSpectralDagger ? 110 : 190),
               isHeavy: isParry || isSlashWave,
               elementOverride: proj.element,
+              fromSecondaryProc: isSpectralDagger,
             });
             if (proj.pierce <= 0) {
               remove = true;
@@ -2060,25 +2198,37 @@ export class Game {
         this.broadcastNetEvent({ kind: 'sfx', sound: 'pickup', pickupKind: pickup.kind });
         if (pickup.kind === 'orb') {
           if (this.coopRole === 'host') {
-            const orbVal = getCoopOrbShareValue(this.arenaNumber, playerCount);
+            const baseOrbVal = getCoopOrbShareValue(this.arenaNumber, playerCount);
+            let displayOrbVal = baseOrbVal;
             for (const slot of this.coopSlots) {
               if (slot.connected) {
-                slot.build.addOrbs(orbVal);
+                const slotMult = slot.build.getStats(this.comboCount).orbValueMult;
+                const slotOrbVal = Math.round(baseOrbVal * slotMult);
+                slot.build.addOrbs(slotOrbVal);
+                if (slot.isHost) {
+                  displayOrbVal = slotOrbVal;
+                }
               }
             }
             this.score += 50;
             this.particles.burst(pickup.x, pickup.y, 8, '#facc15', 30, 130);
-            this.particles.addText(pickup.x, pickup.y - 8, `+${orbVal} ORB (Equipo)`, '#fde047', 0.9);
+            this.particles.addText(
+              pickup.x,
+              pickup.y - 8,
+              `+${displayOrbVal} ORB (Equipo)`,
+              '#fde047',
+              0.9,
+            );
             this.broadcastNetEvent({
               kind: 'text',
               x: pickup.x,
               y: pickup.y - 8,
-              text: `+${orbVal} ORB`,
+              text: `+${displayOrbVal} ORB`,
               color: '#fde047',
               scale: 0.9,
             });
           } else {
-            const orbVal = getOrbPickupValue(this.arenaNumber);
+            const orbVal = Math.round(getOrbPickupValue(this.arenaNumber) * stats.orbValueMult);
             this.build.addOrbs(orbVal);
             this.arenaOrbsCollected += 1;
             this.score += 50;
@@ -2132,47 +2282,19 @@ export class Game {
               y: this.level.portalRect.y + this.level.portalRect.h * 0.5,
             }
           : { x: this.player.centerX, y: this.player.centerY };
-        if (isBossArena(this.arenaNumber)) {
-          const chestPos = findWalkableSpawnAround(
-            this.level,
-            burstCenter.x,
-            burstCenter.y + ts * 2,
-            0,
-            140,
-          );
-          this.bossChest = {
-            x: chestPos.x,
-            y: chestPos.y,
-            opened: false,
-            claimedIds: new Set<string>(),
-          };
-          for (const slot of this.coopSlots) {
-            slot.pendingChestChoices = null;
-            slot.chestClaimed = false;
-          }
-          this.waveBannerText = '¡JEFE DERROTADO! · ¡ABRE EL COFRE DE RELIQUIA!';
-          this.waveBannerTimer = 3.8;
-          this.particles.burst(chestPos.x, chestPos.y, 28, '#fde047', 65, 220);
-          this.particles.addRing({
-            x: chestPos.x,
-            y: chestPos.y,
-            maxRadius: 96,
-            color: '#facc15',
-            life: 0.7,
-            maxLife: 0.7,
-          });
-          this.broadcastNetEvent({
-            kind: 'ring',
-            x: chestPos.x,
-            y: chestPos.y,
-            maxRadius: 96,
-            color: '#facc15',
-            life: 0.7,
-          });
-        } else {
-          this.waveBannerText = '¡ARENA DESPEJADA! · PORTAL ABIERTO';
-          this.waveBannerTimer = 3.2;
-        }
+        const chestTier: ChestRewardTier = this.redOrbBossDefeated
+          ? 'challenge'
+          : isBossArena(this.arenaNumber)
+            ? 'boss'
+            : 'normal';
+        this.spawnArenaChest(chestTier);
+        this.waveBannerText =
+          chestTier === 'challenge'
+            ? '¡DESAFÍO SUPERADO! · ¡COFRE ÉPICO+ JUNTO AL PORTAL!'
+            : chestTier === 'boss'
+              ? '¡JEFE DERROTADO! · ¡ABRE EL COFRE JUNTO AL PORTAL!'
+              : '¡ARENA DESPEJADA! · ¡COFRE DE RELIQUIA JUNTO AL PORTAL!';
+        this.waveBannerTimer = chestTier === 'normal' ? 3.4 : 3.8;
         this.sound.playLevelClear();
         this.broadcastNetEvent({ kind: 'sfx', sound: 'level_clear' });
         this.broadcastNetEvent({
@@ -2241,7 +2363,7 @@ export class Game {
             this.particles.addText(
               this.player.centerX,
               this.player.y - 20,
-              '¡Abre el Cofre de Reliquia primero!',
+              '¡Abre el Cofre de Reliquia junto al portal primero!',
               '#fde047',
               1.05,
             );
@@ -2468,6 +2590,52 @@ export class Game {
     invulnDuration: number,
   ): void {
     if (!slot.connected || slot.lifeState === 'downed') return;
+    if (
+      !slot.player.isDashing() &&
+      slot.player.invulnTimer <= 0 &&
+      slot.build.tryAbsorbHitWithShield()
+    ) {
+      slot.player.invulnTimer = 0.75;
+      this.sound.playShieldBlock();
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'shield_block' });
+      if (slot.isHost) {
+        this.camera.shake(4, 0.12);
+      }
+      this.particles.addRing({
+        x: slot.player.centerX,
+        y: slot.player.centerY,
+        maxRadius: 48,
+        color: '#c084fc',
+        life: 0.38,
+        maxLife: 0.38,
+      });
+      this.particles.burst(slot.player.centerX, slot.player.centerY, 14, '#e0f2fe', 45, 160);
+      this.particles.addText(slot.player.centerX, slot.player.y - 16, '¡ESCUDO!', '#e0f2fe', 1.15);
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: slot.player.centerX,
+        y: slot.player.centerY,
+        maxRadius: 48,
+        color: '#c084fc',
+        life: 0.38,
+      });
+      this.broadcastNetEvent({
+        kind: 'burst',
+        x: slot.player.centerX,
+        y: slot.player.centerY,
+        count: 14,
+        color: '#e0f2fe',
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: slot.player.centerX,
+        y: slot.player.y - 16,
+        text: '¡ESCUDO!',
+        color: '#e0f2fe',
+        scale: 1.15,
+      });
+      return;
+    }
     const hurt = slot.player.takeDamage(amount, fromX, fromY, invulnDuration);
     if (!hurt) return;
     this.sound.playPlayerHurt();
@@ -2518,7 +2686,11 @@ export class Game {
     if (this.bossChest) {
       for (const slot of this.coopSlots) {
         if (!slot.connected || slot.chestClaimed) continue;
-        const autoChoice = slot.build.rollChestRelicChoices(1)[0] ?? null;
+        const autoChoice =
+          slot.build.rollChestRelicChoices(1, {
+            arenaNumber: this.arenaNumber,
+            tier: this.bossChest.tier,
+          })[0] ?? null;
         this.applyLocalRelicClaim(autoChoice, slot.player, slot.build);
         slot.chestClaimed = true;
         slot.pendingChestChoices = null;
@@ -2698,6 +2870,14 @@ export class Game {
             x: Math.round(this.bossChest.x),
             y: Math.round(this.bossChest.y),
             claimedIds: Array.from(this.bossChest.claimedIds),
+            tier: this.bossChest.tier,
+          }
+        : null,
+      redBossOrb: this.redBossOrb
+        ? {
+            x: Math.round(this.redBossOrb.x),
+            y: Math.round(this.redBossOrb.y),
+            activated: this.redBossOrb.activated,
           }
         : null,
     });
@@ -2820,7 +3000,20 @@ export class Game {
       return;
     }
 
-    this.input.consumeClick();
+    if (
+      this.input.isPressed('menu') &&
+      this.clientRedBossOrb &&
+      !this.clientRedBossOrb.activated &&
+      Math.hypot(
+        this.player.centerX - this.clientRedBossOrb.x,
+        this.player.centerY - this.clientRedBossOrb.y,
+      ) <= 92
+    ) {
+      this.coopTransport.sendToHost({ type: 'activate_red_orb' });
+    }
+
+    const pendingClick = this.input.consumeClick();
+    this.tryActivateRedOrbFromTouchClick(pendingClick);
     this.updateTouchAutoAim();
 
     const moveVec = this.input.getMoveVector();
@@ -4294,7 +4487,7 @@ export class Game {
       this.particles.addText(
         proj.x,
         proj.y - 12,
-        stats.hasCorazonVampirico ? 'PARRY +CRIT!' : 'PARRY!',
+        stats.hasEscudoAtenea ? 'PARRY +CRIT!' : 'PARRY!',
         '#fde047',
         1.1,
       );
@@ -4310,6 +4503,8 @@ export class Game {
     const triggerActor = opts.actor ?? this.player;
     const triggerBuild = opts.actorBuild ?? this.build;
     const hasElementalStatus = enemy.corroded || enemy.burning || enemy.chilled || enemy.frozen;
+    const targetIsBoss = isBossEnemyKind(enemy.kind);
+    const targetHpRatio = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 0;
     const roll = triggerBuild.rollDamage({
       baseDamage: opts.baseDamage,
       kind: opts.kind,
@@ -4318,11 +4513,48 @@ export class Game {
       isComboFinisher: opts.isComboFinisher,
       targetCorroded: enemy.corroded,
       targetHasElementalStatus: hasElementalStatus,
+      targetHpRatio,
+      targetIsBoss,
       comboCount: this.comboCount,
     });
 
     const isHeavy = Boolean(opts.isHeavy || roll.isCrit);
-    const killed = enemy.takeDamage(roll.damage, opts.knockX, opts.knockY);
+    let killed = enemy.takeDamage(roll.damage, opts.knockX, opts.knockY);
+    if (
+      !killed &&
+      !targetIsBoss &&
+      stats.executeThreshold > 0 &&
+      enemy.maxHp > 0 &&
+      enemy.hp > 0 &&
+      enemy.hp / enemy.maxHp <= stats.executeThreshold
+    ) {
+      enemy.hp = 0;
+      enemy.dead = true;
+      killed = true;
+      this.particles.burst(enemy.centerX, enemy.centerY, 16, '#f43f5e', 55, 210);
+      this.particles.addText(
+        enemy.centerX,
+        enemy.y - enemy.jumpZ - 42,
+        '¡EJECUTADO!',
+        '#f43f5e',
+        1.15,
+      );
+      this.broadcastNetEvent({
+        kind: 'burst',
+        x: enemy.centerX,
+        y: enemy.centerY,
+        count: 16,
+        color: '#f43f5e',
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: enemy.centerX,
+        y: enemy.y - enemy.jumpZ - 42,
+        text: '¡EJECUTADO!',
+        color: '#f43f5e',
+        scale: 1.15,
+      });
+    }
     this.comboCount += 1;
     if (this.comboCount > this.arenaMaxCombo) {
       this.arenaMaxCombo = this.comboCount;
@@ -4358,6 +4590,25 @@ export class Game {
         '#facc15',
         1.05,
       );
+      const { healAmount } = triggerBuild.triggerCrit();
+      if (healAmount > 0) {
+        triggerActor.heal(healAmount);
+        this.particles.addText(
+          triggerActor.centerX,
+          triggerActor.y - 32,
+          `+${healAmount} HP`,
+          '#fb7185',
+          0.95,
+        );
+        this.broadcastNetEvent({
+          kind: 'text',
+          x: triggerActor.centerX,
+          y: triggerActor.y - 32,
+          text: `+${healAmount} HP`,
+          color: '#fb7185',
+          scale: 0.95,
+        });
+      }
     }
 
     const rewardReactionEnergy = (): void => {
@@ -4468,13 +4719,178 @@ export class Game {
       }
     }
 
+    // Primary-hit relic procs (recursion-safe: skipped on secondary procs)
+    if (!opts.fromSecondaryProc) {
+      if (
+        stats.ukeleleProcChance > 0 &&
+        triggerBuild.rollChanceWithLuck(stats.ukeleleProcChance)
+      ) {
+        const candidates = this.enemies
+          .filter((other) => !other.dead && other.id !== enemy.id)
+          .map((other) => ({
+            enemy: other,
+            dist: Math.hypot(other.centerX - enemy.centerX, other.centerY - enemy.centerY),
+          }))
+          .filter((item) => item.dist <= 210)
+          .sort((a, b) => a.dist - b.dist)
+          .slice(0, Math.max(0, stats.ukeleleTargets));
+        if (candidates.length > 0) {
+          const zapDmg = Math.max(1, Math.round(roll.damage * stats.ukeleleDamageRatio));
+          let prevX = enemy.centerX;
+          let prevY = enemy.centerY;
+          for (const { enemy: target } of candidates) {
+            this.particles.addLightningArc({
+              x1: prevX,
+              y1: prevY,
+              x2: target.centerX,
+              y2: target.centerY,
+              color: '#c084fc',
+              life: 0.24,
+              maxLife: 0.24,
+            });
+            this.particles.addLightningArc({
+              x1: prevX,
+              y1: prevY,
+              x2: target.centerX,
+              y2: target.centerY,
+              color: '#7dd3fc',
+              life: 0.16,
+              maxLife: 0.16,
+            });
+            this.broadcastNetEvent({
+              kind: 'lightning',
+              x1: prevX,
+              y1: prevY,
+              x2: target.centerX,
+              y2: target.centerY,
+              color: '#c084fc',
+            });
+            this.particles.addText(target.centerX, target.y - 20, 'ZAP!', '#7dd3fc', 0.95);
+            this.applyBonusDamage(target, zapDmg, '#c084fc', 0, 0, triggerActor, triggerBuild, 0);
+            prevX = target.centerX;
+            prevY = target.centerY;
+          }
+        }
+      }
+
+      if (stats.divineSplashRatio > 0) {
+        const splashRadius = 78;
+        const splashDmg = Math.max(1, Math.round(roll.damage * stats.divineSplashRatio));
+        this.particles.addRing({
+          x: enemy.centerX,
+          y: enemy.centerY,
+          maxRadius: splashRadius,
+          color: '#facc15',
+          life: 0.3,
+          maxLife: 0.3,
+        });
+        this.broadcastNetEvent({
+          kind: 'ring',
+          x: enemy.centerX,
+          y: enemy.centerY,
+          maxRadius: splashRadius,
+          color: '#facc15',
+          life: 0.3,
+        });
+        for (const other of this.enemies) {
+          if (other.dead || other.id === enemy.id) continue;
+          const d = Math.hypot(other.centerX - enemy.centerX, other.centerY - enemy.centerY);
+          if (d <= splashRadius + (other.w + other.h) * 0.25) {
+            this.applyBonusDamage(
+              other,
+              splashDmg,
+              '#facc15',
+              0,
+              0,
+              triggerActor,
+              triggerBuild,
+              0,
+            );
+          }
+        }
+      }
+
+      const { divineStrike } = triggerBuild.triggerHit();
+      if (divineStrike) {
+        const strikeRadius = 65;
+        this.particles.addRing({
+          x: enemy.centerX,
+          y: enemy.centerY,
+          maxRadius: strikeRadius,
+          color: '#fef08a',
+          life: 0.44,
+          maxLife: 0.44,
+        });
+        this.particles.addLightningArc({
+          x1: enemy.centerX,
+          y1: enemy.centerY - 220,
+          x2: enemy.centerX,
+          y2: enemy.centerY,
+          color: '#fef08a',
+          life: 0.34,
+          maxLife: 0.34,
+        });
+        this.particles.addLightningArc({
+          x1: enemy.centerX + 4,
+          y1: enemy.centerY - 220,
+          x2: enemy.centerX,
+          y2: enemy.centerY,
+          color: '#facc15',
+          life: 0.28,
+          maxLife: 0.28,
+        });
+        this.particles.burst(enemy.centerX, enemy.centerY, 18, '#fef08a', 60, 220);
+        this.particles.addText(
+          enemy.centerX,
+          enemy.y - enemy.jumpZ - 48,
+          '¡RAYO DIVINO!',
+          '#fef08a',
+          1.2,
+        );
+        this.broadcastNetEvent({
+          kind: 'ring',
+          x: enemy.centerX,
+          y: enemy.centerY,
+          maxRadius: strikeRadius,
+          color: '#fef08a',
+          life: 0.44,
+        });
+        this.broadcastNetEvent({
+          kind: 'lightning',
+          x1: enemy.centerX,
+          y1: enemy.centerY - 220,
+          x2: enemy.centerX,
+          y2: enemy.centerY,
+          color: '#fef08a',
+        });
+        this.broadcastNetEvent({
+          kind: 'text',
+          x: enemy.centerX,
+          y: enemy.y - enemy.jumpZ - 48,
+          text: '¡RAYO DIVINO!',
+          color: '#fef08a',
+          scale: 1.2,
+        });
+        this.applyAoEDamage(
+          enemy.centerX,
+          enemy.centerY,
+          strikeRadius,
+          stats.divineStrikeDamage,
+          '#facc15',
+          triggerActor,
+          triggerBuild,
+          0,
+        );
+      }
+    }
+
     if (killed) {
       this.handleEnemyKilled(enemy, triggerActor, triggerBuild);
-    } else {
+    } else if (!enemy.dead) {
       this.sound.playEnemyHit();
     }
 
-    return { killed, isCrit: roll.isCrit };
+    return { killed: killed || enemy.dead, isCrit: roll.isCrit };
   }
 
   private applyAoEDamage(
@@ -4485,6 +4901,7 @@ export class Game {
     color: string,
     actor: Player = this.player,
     actorBuild: PlayerBuild = this.build,
+    deathNovaDepth = 0,
   ): void {
     for (const target of this.enemies) {
       if (target.dead) continue;
@@ -4493,7 +4910,16 @@ export class Game {
       const dist = Math.hypot(dx, dy);
       if (dist <= radius + (target.w + target.h) * 0.25) {
         const push = normalize(dx, dy);
-        this.applyBonusDamage(target, damage, color, push.x * 160, push.y * 160, actor, actorBuild);
+        this.applyBonusDamage(
+          target,
+          damage,
+          color,
+          push.x * 160,
+          push.y * 160,
+          actor,
+          actorBuild,
+          deathNovaDepth,
+        );
       }
     }
   }
@@ -4506,12 +4932,13 @@ export class Game {
     knockY: number,
     actor: Player = this.player,
     actorBuild: PlayerBuild = this.build,
+    deathNovaDepth = 0,
   ): void {
     if (target.dead) return;
     const killed = target.takeDamage(damage, knockX, knockY);
     this.particles.addText(target.centerX, target.y - target.jumpZ - 8, `${damage}`, color, 0.95);
     if (killed) {
-      this.handleEnemyKilled(target, actor, actorBuild);
+      this.handleEnemyKilled(target, actor, actorBuild, deathNovaDepth);
     }
   }
 
@@ -4519,8 +4946,12 @@ export class Game {
     enemy: Enemy,
     actor: Player = this.player,
     actorBuild: PlayerBuild = this.build,
+    deathNovaDepth = 0,
   ): void {
     const isBoss = isBossEnemyKind(enemy.kind);
+    if (this.redOrbBossTriggered && isBoss) {
+      this.redOrbBossDefeated = true;
+    }
     const bonus = Math.min(3, 1 + Math.floor(this.comboCount / 4) * 0.5);
     const pts = Math.round(enemy.scoreValue * bonus);
     this.score += pts;
@@ -4550,6 +4981,86 @@ export class Game {
       this.particles.addText(actor.centerX, actor.y - 32, `+${healAmount} HP`, '#fb7185', 0.95);
     }
 
+    if (deathNovaDepth < 2) {
+      const killStats = actorBuild.getStats(this.comboCount);
+      if (killStats.deathNovaDamage > 0) {
+        const novaRadius = killStats.deathNovaRadius;
+        this.particles.addRing({
+          x: enemy.centerX,
+          y: enemy.centerY,
+          maxRadius: novaRadius,
+          color: '#fb923c',
+          life: 0.42,
+          maxLife: 0.42,
+        });
+        this.particles.addRing({
+          x: enemy.centerX,
+          y: enemy.centerY,
+          maxRadius: novaRadius * 0.72,
+          color: '#c084fc',
+          life: 0.34,
+          maxLife: 0.34,
+        });
+        this.particles.burst(enemy.centerX, enemy.centerY, 18, '#fb923c', 55, 220);
+        this.particles.addText(enemy.centerX, enemy.centerY - 30, '¡NOVA!', '#fb923c', 1.15);
+        this.broadcastNetEvent({
+          kind: 'ring',
+          x: enemy.centerX,
+          y: enemy.centerY,
+          maxRadius: novaRadius,
+          color: '#fb923c',
+          life: 0.42,
+        });
+        this.broadcastNetEvent({
+          kind: 'text',
+          x: enemy.centerX,
+          y: enemy.centerY - 30,
+          text: '¡NOVA!',
+          color: '#fb923c',
+          scale: 1.15,
+        });
+        this.applyAoEDamage(
+          enemy.centerX,
+          enemy.centerY,
+          novaRadius,
+          killStats.deathNovaDamage,
+          '#fb923c',
+          actor,
+          actorBuild,
+          deathNovaDepth + 1,
+        );
+      }
+
+      if (killStats.ceremonialDaggerCount > 0) {
+        const count = killStats.ceremonialDaggerCount;
+        const baseAngle = Math.random() * Math.PI * 2;
+        for (let i = 0; i < count; i++) {
+          const a = baseAngle + (i * Math.PI * 2) / count;
+          const speed = 380;
+          this.projectiles.push({
+            id: this.nextEntityId++,
+            x: enemy.centerX + Math.cos(a) * 10,
+            y: enemy.centerY + Math.sin(a) * 10,
+            vx: Math.cos(a) * speed,
+            vy: Math.sin(a) * speed,
+            radius: 8,
+            damage: killStats.ceremonialDaggerDamage,
+            fromPlayer: true,
+            life: 2.6,
+            maxLife: 2.6,
+            color: '#f43f5e',
+            gravity: 0,
+            pierce: 0,
+            shape: 'spectral_dagger',
+            homing: true,
+            angle: a,
+            hitIds: new Set(),
+          });
+        }
+        this.particles.burst(enemy.centerX, enemy.centerY, 10, '#f43f5e', 40, 150);
+      }
+    }
+
     if (isBoss) {
       this.camera.shake(12, 0.35);
     }
@@ -4577,8 +5088,242 @@ export class Game {
     }
   }
 
-  private openLocalChestModal(choices: RelicId[]): void {
-    this.relicChestModal.open(choices);
+  private spawnArenaChest(tier: ChestRewardTier): void {
+    const ts = this.level.tileSize;
+    const portalCenter: Vec2 = this.level.portalRect
+      ? {
+          x: this.level.portalRect.x + this.level.portalRect.w * 0.5,
+          y: this.level.portalRect.y + this.level.portalRect.h * 0.5,
+        }
+      : { x: this.player.centerX, y: this.player.centerY };
+
+    const isWalkablePos = (px: number, py: number): boolean => {
+      const c = Math.floor(px / ts);
+      const r = Math.floor(py / ts);
+      if (r < 0 || c < 0 || r >= this.level.height || c >= this.level.width) {
+        return false;
+      }
+      const tile = this.level.tiles[r][c];
+      return tile !== 'wall' && tile !== 'hazard';
+    };
+
+    const candidates: Vec2[] = [
+      { x: portalCenter.x + ts * 2.1, y: portalCenter.y + ts * 0.4 },
+      { x: portalCenter.x - ts * 2.1, y: portalCenter.y + ts * 0.4 },
+    ];
+    let chestPos: Vec2 | null = null;
+    for (const cand of candidates) {
+      if (isWalkablePos(cand.x, cand.y)) {
+        chestPos = cand;
+        break;
+      }
+    }
+    if (!chestPos) {
+      chestPos = findWalkableSpawnAround(
+        this.level,
+        portalCenter.x,
+        portalCenter.y + ts * 1.8,
+        0,
+        120,
+      );
+    }
+
+    this.bossChest = {
+      x: chestPos.x,
+      y: chestPos.y,
+      opened: false,
+      claimedIds: new Set<string>(),
+      tier,
+    };
+    for (const slot of this.coopSlots) {
+      slot.pendingChestChoices = null;
+      slot.pendingChestTier = tier;
+      slot.chestClaimed = false;
+    }
+
+    const tierColor =
+      tier === 'challenge' ? '#c084fc' : tier === 'boss' ? '#facc15' : '#38bdf8';
+    this.particles.burst(chestPos.x, chestPos.y, 28, tierColor, 65, 220);
+    this.particles.addRing({
+      x: chestPos.x,
+      y: chestPos.y,
+      maxRadius: 96,
+      color: tierColor,
+      life: 0.7,
+      maxLife: 0.7,
+    });
+    this.broadcastNetEvent({
+      kind: 'ring',
+      x: chestPos.x,
+      y: chestPos.y,
+      maxRadius: 96,
+      color: tierColor,
+      life: 0.7,
+    });
+  }
+
+  private activateRedBossOrb(requester?: CoopPlayerSlot): boolean {
+    if (!this.redBossOrb || this.redBossOrb.activated) return false;
+    const actor = requester ? requester.player : this.player;
+    const dist = Math.hypot(actor.centerX - this.redBossOrb.x, actor.centerY - this.redBossOrb.y);
+    if (dist > 110) return false;
+
+    this.redBossOrb.activated = true;
+    this.redOrbBossTriggered = true;
+    if (this.arenaCleared) {
+      this.arenaCleared = false;
+    }
+
+    const bossKind = pickRedOrbBossKind(this.arenaNumber);
+    const biomeId = this.level.biomeId ?? 1;
+    const playerCount = this.getActivePlayerCount();
+    const spawnPos = findWalkableSpawnAround(
+      this.level,
+      this.redBossOrb.x,
+      this.redBossOrb.y,
+      48,
+      120,
+    );
+    const bossLevel = rollEnemyLevelForArena(
+      this.arenaNumber,
+      bossKind,
+      Math.random,
+      playerCount,
+    );
+    this.enemies.push(
+      new Enemy(
+        this.nextEntityId++,
+        bossKind,
+        spawnPos.x,
+        spawnPos.y,
+        biomeId,
+        bossLevel,
+        playerCount,
+      ),
+    );
+
+    this.sound.playBossSummon();
+    this.broadcastNetEvent({ kind: 'sfx', sound: 'boss_summon' });
+    this.camera.shake(10, 0.32);
+    this.broadcastNetEvent({ kind: 'shake', intensity: 10, duration: 0.32 });
+
+    this.particles.addRing({
+      x: this.redBossOrb.x,
+      y: this.redBossOrb.y,
+      maxRadius: 110,
+      color: '#ef4444',
+      life: 0.65,
+      maxLife: 0.65,
+    });
+    this.particles.addRing({
+      x: spawnPos.x,
+      y: spawnPos.y,
+      maxRadius: 76,
+      color: '#dc2626',
+      life: 0.55,
+      maxLife: 0.55,
+    });
+    this.particles.burst(this.redBossOrb.x, this.redBossOrb.y, 26, '#ef4444', 60, 220);
+    this.waveBannerText = '¡ORBE ROJO ACTIVADO! · ¡UN JEFE HA DESPERTADO!';
+    this.waveBannerTimer = 3.2;
+    this.broadcastNetEvent({
+      kind: 'ring',
+      x: this.redBossOrb.x,
+      y: this.redBossOrb.y,
+      maxRadius: 110,
+      color: '#ef4444',
+      life: 0.65,
+    });
+    this.broadcastNetEvent({
+      kind: 'ring',
+      x: spawnPos.x,
+      y: spawnPos.y,
+      maxRadius: 76,
+      color: '#dc2626',
+      life: 0.55,
+    });
+    this.broadcastNetEvent({
+      kind: 'burst',
+      x: this.redBossOrb.x,
+      y: this.redBossOrb.y,
+      count: 26,
+      color: '#ef4444',
+    });
+    this.broadcastNetEvent({
+      kind: 'banner',
+      text: this.waveBannerText,
+      duration: this.waveBannerTimer,
+    });
+
+    if (this.coopRole === 'host') {
+      this.broadcastWorldSnapshot();
+    }
+    return true;
+  }
+
+  private tryActivateRedOrbFromTouchClick(click: Vec2 | null): boolean {
+    if (!click || !this.input.touchMode) return false;
+    const activeOrb = this.coopRole === 'client' ? this.clientRedBossOrb : this.redBossOrb;
+    if (!activeOrb || activeOrb.activated) return false;
+
+    const rect = this.redOrbTouchButtonRect;
+    const hitButton =
+      rect !== null &&
+      click.x >= rect.x &&
+      click.x <= rect.x + rect.w &&
+      click.y >= rect.y &&
+      click.y <= rect.y + rect.h;
+
+    let hitOrb = false;
+    if (!hitButton) {
+      const playerDist = Math.hypot(
+        this.player.centerX - activeOrb.x,
+        this.player.centerY - activeOrb.y,
+      );
+      if (playerDist <= 120) {
+        const camX = Math.round(this.camera.x + this.camera.offsetX);
+        const camY = Math.round(this.camera.y + this.camera.offsetY);
+        const worldX = click.x + camX;
+        const worldY = click.y + camY;
+        const distToOrbBase = Math.hypot(worldX - activeOrb.x, worldY - activeOrb.y);
+        const distToOrbVisual = Math.hypot(worldX - activeOrb.x, worldY - (activeOrb.y - 34));
+        hitOrb = distToOrbBase <= 38 || distToOrbVisual <= 38;
+      }
+    }
+
+    if (!hitButton && !hitOrb) return false;
+    if (this.coopRole === 'client') {
+      this.coopTransport.sendToHost({ type: 'activate_red_orb' });
+    } else {
+      this.activateRedBossOrb();
+    }
+    return true;
+  }
+
+  private drawHolyShieldRing(ctx: CanvasRenderingContext2D, player: Player): void {
+    const pulse = 0.5 + 0.5 * Math.sin(this.worldTime * 4.5);
+    ctx.save();
+    ctx.globalAlpha = 0.36 + pulse * 0.22;
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    if (typeof ctx.arc === 'function') {
+      ctx.arc(player.centerX, player.centerY, 22 + pulse * 2.5, 0, Math.PI * 2);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 0.22 + pulse * 0.14;
+    ctx.strokeStyle = '#c084fc';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    if (typeof ctx.arc === 'function') {
+      ctx.arc(player.centerX, player.centerY, 23 + pulse * 2.5, 0, Math.PI * 2);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private openLocalChestModal(choices: RelicId[], tier?: ChestRewardTier): void {
+    this.relicChestModal.open(choices, tier);
     this.chestKeyQueue = [];
     this.input.consumeClick();
     this.input.consumeQueued();
@@ -4596,41 +5341,40 @@ export class Game {
       actor.syncStats(actorBuild.getStats(this.comboCount), res.hpDelta);
       this.sound.playCheckpoint();
       const meta = RELIC_CATALOG[relicId];
-      const badgeText =
-        res.action === 'unlocked_equipped' ? '+RELIQUIA EQUIPADA' : '+RELIQUIA GUARDADA';
-      this.particles.burst(actor.centerX, actor.centerY, 22, meta.color, 60, 210);
+      const rarity = RARITY_CATALOG[meta.rarity];
+      const relicText = `+${meta.name} (${rarity.label})`;
+      this.particles.burst(actor.centerX, actor.centerY, 22, rarity.color, 60, 210);
       this.particles.addRing({
         x: actor.centerX,
         y: actor.centerY,
         maxRadius: 72,
-        color: meta.color,
+        color: rarity.color,
         life: 0.5,
         maxLife: 0.5,
       });
-      this.particles.addText(actor.centerX, actor.y - 28, badgeText, '#fde047', 1.1);
-      this.particles.addText(actor.centerX, actor.y - 12, meta.name, meta.color, 1.0);
+      this.particles.addText(actor.centerX, actor.y - 20, relicText, rarity.color, 1.1);
       this.broadcastNetEvent({
         kind: 'burst',
         x: actor.centerX,
         y: actor.centerY,
         count: 22,
-        color: meta.color,
+        color: rarity.color,
+      });
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: actor.centerX,
+        y: actor.centerY,
+        maxRadius: 72,
+        color: rarity.color,
+        life: 0.5,
       });
       this.broadcastNetEvent({
         kind: 'text',
         x: actor.centerX,
-        y: actor.y - 28,
-        text: badgeText,
-        color: '#fde047',
+        y: actor.y - 20,
+        text: relicText,
+        color: rarity.color,
         scale: 1.1,
-      });
-      this.broadcastNetEvent({
-        kind: 'text',
-        x: actor.centerX,
-        y: actor.y - 12,
-        text: meta.name,
-        color: meta.color,
-        scale: 1.0,
       });
     } else {
       actorBuild.addOrbs(BOSS_CHEST_FALLBACK_ORBS);
@@ -4745,6 +5489,26 @@ export class Game {
   }
 
   private damagePlayer(amount: number, fromX: number, fromY: number, invulnDuration: number): void {
+    if (
+      !this.player.isDashing() &&
+      this.player.invulnTimer <= 0 &&
+      this.build.tryAbsorbHitWithShield()
+    ) {
+      this.player.invulnTimer = 0.75;
+      this.sound.playShieldBlock();
+      this.camera.shake(4, 0.12);
+      this.particles.addRing({
+        x: this.player.centerX,
+        y: this.player.centerY,
+        maxRadius: 48,
+        color: '#c084fc',
+        life: 0.38,
+        maxLife: 0.38,
+      });
+      this.particles.burst(this.player.centerX, this.player.centerY, 14, '#e0f2fe', 45, 160);
+      this.particles.addText(this.player.centerX, this.player.y - 16, '¡ESCUDO!', '#e0f2fe', 1.15);
+      return;
+    }
     const hurt = this.player.takeDamage(amount, fromX, fromY, invulnDuration);
     if (!hurt) return;
     this.sound.playPlayerHurt();
@@ -4782,7 +5546,25 @@ export class Game {
       this.arenaCleared,
     );
 
-    // Boss Reward Chest (world space)
+    // Optional Red Boss Orb (voluntary challenge summon)
+    const activeOrb = this.coopRole === 'client' ? this.clientRedBossOrb : this.redBossOrb;
+    if (activeOrb) {
+      const orbDist = Math.hypot(
+        this.player.centerX - activeOrb.x,
+        this.player.centerY - activeOrb.y,
+      );
+      drawRedBossOrb(
+        ctx,
+        activeOrb.x,
+        activeOrb.y,
+        this.worldTime,
+        activeOrb.activated,
+        !activeOrb.activated && orbDist <= 105,
+        this.input.touchMode,
+      );
+    }
+
+    // Arena Reward Chest (world space)
     if (this.coopRole === 'client') {
       if (this.clientBossChest) {
         const opened = this.clientBossChest.claimedIds.includes(this.coopLocalPlayerId);
@@ -4797,6 +5579,7 @@ export class Game {
           this.worldTime,
           opened,
           !opened && dist <= 90,
+          this.clientBossChest.tier,
         );
       }
     } else if (this.bossChest) {
@@ -4815,6 +5598,7 @@ export class Game {
         this.worldTime,
         opened,
         !opened && dist <= 90,
+        this.bossChest.tier,
       );
     }
 
@@ -4919,14 +5703,22 @@ export class Game {
           const elem = slot.build.getWeaponElement(slot.player.activeWeapon);
           drawables.push({
             sortY: slot.player.y + slot.player.h,
-            draw: () =>
+            draw: () => {
               slot.player.render(ctx, elem, {
                 displayName: slot.name,
                 nameColor: slot.nameColor,
                 slotIndex: slot.slotIndex,
                 downed: slot.lifeState === 'downed',
                 reviveProgress: slot.reviveProgress,
-              }),
+              });
+              if (
+                slot.lifeState === 'alive' &&
+                slot.build.hasRelic('escudo_atenea') &&
+                slot.build.holyShieldReady
+              ) {
+                this.drawHolyShieldRing(ctx, slot.player);
+              }
+            },
           });
         }
       } else {
@@ -4935,7 +5727,7 @@ export class Game {
         const soloPalette = getCoopPlayerPalette(this.getLocalSlotIndex());
         drawables.push({
           sortY: this.player.y + this.player.h,
-          draw: () =>
+          draw: () => {
             this.player.render(
               ctx,
               activeElement,
@@ -4946,7 +5738,11 @@ export class Game {
                     slotIndex: soloPalette.slotIndex,
                   }
                 : undefined,
-            ),
+            );
+            if (this.build.hasRelic('escudo_atenea') && this.build.holyShieldReady) {
+              this.drawHolyShieldRing(ctx, this.player);
+            }
+          },
         });
       }
     }
@@ -5065,6 +5861,42 @@ export class Game {
             ctx.fill();
           }
         }
+      } else if (proj.shape === 'spectral_dagger') {
+        const angle = proj.angle ?? Math.atan2(proj.vy, proj.vx);
+        const canTransform =
+          typeof ctx.translate === 'function' && typeof ctx.rotate === 'function';
+        if (canTransform) {
+          ctx.translate(proj.x, proj.y);
+          ctx.rotate(angle);
+        }
+        const dx = canTransform ? 0 : proj.x;
+        const dy = canTransform ? 0 : proj.y;
+        const r = proj.radius;
+        ctx.shadowColor = '#f43f5e';
+        ctx.shadowBlur = 14;
+        ctx.fillStyle = '#f43f5e';
+        ctx.beginPath();
+        ctx.moveTo(dx + r * 1.9, dy);
+        ctx.lineTo(dx - r * 0.4, dy - r * 0.65);
+        ctx.lineTo(dx - r * 1.25, dy);
+        ctx.lineTo(dx - r * 0.4, dy + r * 0.65);
+        ctx.closePath();
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#fff1f2';
+        ctx.beginPath();
+        ctx.moveTo(dx + r * 1.4, dy);
+        ctx.lineTo(dx - r * 0.3, dy - r * 0.32);
+        ctx.lineTo(dx - r * 0.85, dy);
+        ctx.lineTo(dx - r * 0.3, dy + r * 0.32);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#fda4af';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(dx - r * 0.5, dy - r * 0.72);
+        ctx.lineTo(dx - r * 0.5, dy + r * 0.72);
+        ctx.stroke();
       } else if (proj.shape === 'acid_glob') {
         ctx.fillStyle = '#22c55e';
         ctx.shadowColor = '#4ade80';
@@ -5459,6 +6291,24 @@ export class Game {
         statusLine: statusLine || null,
         statusTone,
       });
+    }
+
+    this.redOrbTouchButtonRect = null;
+    if (
+      this.mode === 'playing' &&
+      !this.relicChestModal.isOpen &&
+      !this.coopLocalPaused &&
+      this.input.touchMode &&
+      activeOrb &&
+      !activeOrb.activated &&
+      Math.hypot(this.player.centerX - activeOrb.x, this.player.centerY - activeOrb.y) <= 120
+    ) {
+      this.redOrbTouchButtonRect = drawRedOrbTouchActionButton(
+        ctx,
+        this.width,
+        this.height,
+        this.worldTime,
+      );
     }
 
     if (this.relicChestModal.isOpen) {

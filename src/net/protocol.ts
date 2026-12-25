@@ -5,6 +5,7 @@ import type {
   MeleeWeapon,
   PickupKind,
 } from '../engine/types';
+import type { ChestRewardTier } from '../systems/stats';
 
 export const MAX_COOP_PLAYERS = 4;
 export const ROOM_CODE_LENGTH = 5;
@@ -170,7 +171,14 @@ export interface NetProjectileSnapshot {
   radius: number;
   color: string;
   fromPlayer: boolean;
-  shape?: 'orb' | 'slash_wave' | 'acid_glob' | 'cryo_shard' | 'boomerang' | 'gift_bomb';
+  shape?:
+    | 'orb'
+    | 'slash_wave'
+    | 'acid_glob'
+    | 'cryo_shard'
+    | 'boomerang'
+    | 'gift_bomb'
+    | 'spectral_dagger';
   angle?: number;
   arcWidth?: number;
   life: number;
@@ -267,13 +275,15 @@ export type NetMessage =
       pickups: NetPickupSnapshot[];
       shopReadyIds: string[];
       shopTimerSec: number;
-      bossChest?: { x: number; y: number; claimedIds: string[] } | null;
+      bossChest?: { x: number; y: number; claimedIds: string[]; tier?: ChestRewardTier } | null;
+      redBossOrb?: { x: number; y: number; activated: boolean } | null;
     }
   | { type: 'net_event'; event: NetEventPayload }
   | { type: 'shop_command'; payload: ShopCommandPayload }
   | { type: 'shop_state'; build: NetBuildSnapshot }
-  | { type: 'chest_offer'; choices: string[]; fallback: boolean }
+  | { type: 'chest_offer'; choices: string[]; fallback: boolean; tier?: ChestRewardTier }
   | { type: 'chest_claim'; relicId: string | null }
+  | { type: 'activate_red_orb' }
   | { type: 'player_left'; playerId: string; reason: string }
   | { type: 'return_to_lobby' }
   | { type: 'restart_run'; runSeed: number };
@@ -420,6 +430,22 @@ function isNetBuildSnapshot(v: unknown): v is NetBuildSnapshot {
   );
 }
 
+function isChestTier(v: unknown): v is ChestRewardTier {
+  return v === 'normal' || v === 'boss' || v === 'challenge';
+}
+
+function isProjectileShape(v: unknown): v is NonNullable<NetProjectileSnapshot['shape']> {
+  return (
+    v === 'orb' ||
+    v === 'slash_wave' ||
+    v === 'acid_glob' ||
+    v === 'cryo_shard' ||
+    v === 'boomerang' ||
+    v === 'gift_bomb' ||
+    v === 'spectral_dagger'
+  );
+}
+
 function isBossChestSnapshot(v: unknown): boolean {
   if (v === undefined || v === null) {
     return true;
@@ -430,7 +456,20 @@ function isBossChestSnapshot(v: unknown): boolean {
     isFiniteNumber(v.y) &&
     Array.isArray(v.claimedIds) &&
     v.claimedIds.length <= MAX_COOP_PLAYERS &&
-    v.claimedIds.every((id) => isSafeString(id, 64))
+    v.claimedIds.every((id) => isSafeString(id, 64)) &&
+    (v.tier === undefined || isChestTier(v.tier))
+  );
+}
+
+function isRedBossOrbSnapshot(v: unknown): boolean {
+  if (v === undefined || v === null) {
+    return true;
+  }
+  return (
+    isRecord(v) &&
+    isFiniteNumber(v.x) &&
+    isFiniteNumber(v.y) &&
+    typeof v.activated === 'boolean'
   );
 }
 
@@ -506,12 +545,16 @@ export function isNetMessage(raw: unknown): raw is NetMessage {
         raw.enemies.length <= 200 &&
         Array.isArray(raw.projectiles) &&
         raw.projectiles.length <= 300 &&
+        raw.projectiles.every(
+          (p) => isRecord(p) && (p.shape === undefined || isProjectileShape(p.shape)),
+        ) &&
         Array.isArray(raw.pickups) &&
         raw.pickups.length <= 200 &&
         Array.isArray(raw.shopReadyIds) &&
         raw.shopReadyIds.length <= MAX_COOP_PLAYERS &&
         isFiniteNumber(raw.shopTimerSec) &&
-        isBossChestSnapshot(raw.bossChest)
+        isBossChestSnapshot(raw.bossChest) &&
+        isRedBossOrbSnapshot(raw.redBossOrb)
       );
     case 'net_event':
       return isNetEventPayload(raw.event);
@@ -524,10 +567,13 @@ export function isNetMessage(raw: unknown): raw is NetMessage {
         Array.isArray(raw.choices) &&
         raw.choices.length <= 3 &&
         raw.choices.every((c) => isSafeString(c, 48)) &&
-        typeof raw.fallback === 'boolean'
+        typeof raw.fallback === 'boolean' &&
+        (raw.tier === undefined || isChestTier(raw.tier))
       );
     case 'chest_claim':
       return raw.relicId === null || isSafeString(raw.relicId, 48);
+    case 'activate_red_orb':
+      return true;
     case 'player_left':
       return typeof raw.playerId === 'string' && typeof raw.reason === 'string';
     case 'return_to_lobby':

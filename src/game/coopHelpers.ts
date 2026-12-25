@@ -16,6 +16,7 @@ import {
   RELIC_ORDER,
   WEAPON_ORDER,
   type BranchId,
+  type ChestRewardTier,
   type RelicId,
 } from '../systems/stats';
 import type { MeleeWeapon } from '../engine/types';
@@ -35,6 +36,7 @@ export interface CoopPlayerSlot {
   reviveProgress: number;
   lastInputSeq: number;
   pendingChestChoices: RelicId[] | null;
+  pendingChestTier?: ChestRewardTier;
   chestClaimed: boolean;
 }
 
@@ -112,6 +114,7 @@ export function applyBuildSnapshot(build: PlayerBuild, snap: NetBuildSnapshot): 
     build.branches[branchId] = Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0;
   }
 
+  const hadHolyShield = build.hasRelic('escudo_atenea');
   const validRelics = new Set<RelicId>(RELIC_ORDER);
   build.unlockedRelics = new Set<RelicId>(
     snap.ownedRelics.filter((r): r is RelicId => validRelics.has(r as RelicId)),
@@ -119,6 +122,15 @@ export function applyBuildSnapshot(build: PlayerBuild, snap: NetBuildSnapshot): 
   build.equippedRelics = snap.equippedRelics.filter((r): r is RelicId =>
     validRelics.has(r as RelicId),
   );
+  if (build.hasRelic('escudo_atenea')) {
+    if (!hadHolyShield) {
+      build.holyShieldReady = true;
+      build.holyShieldCooldown = 0;
+    }
+  } else {
+    build.holyShieldReady = false;
+    build.holyShieldCooldown = 0;
+  }
 
   const validWeapons = new Set<MeleeWeapon>(WEAPON_ORDER);
   const unlockedW = (snap.unlockedWeapons ?? ['blade']).filter((w): w is MeleeWeapon =>
@@ -199,6 +211,7 @@ export function makePlayerSlotFromLobby(
     reviveProgress: 0,
     lastInputSeq: 0,
     pendingChestChoices: null,
+    pendingChestTier: 'normal',
     chestClaimed: false,
   };
 }
@@ -226,13 +239,7 @@ export function detectShopCommand(
       return { command: 'buy_weapon', weapon };
     }
   }
-  const beforeEquipped = new Set(before.equippedRelics);
-  const afterEquipped = new Set(after.equippedRelics);
-  for (const relicId of RELIC_ORDER) {
-    if (beforeEquipped.has(relicId) !== afterEquipped.has(relicId)) {
-      return { command: 'toggle_relic', relicId };
-    }
-  }
+  // Collected relics remain permanently active; toggle_relic is intentionally disabled.
   if (after.bladeElement !== before.bladeElement) {
     return { command: 'equip_element', weapon: 'blade', element: after.bladeElement };
   }

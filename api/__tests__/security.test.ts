@@ -805,4 +805,68 @@ describe('API security & anti-tamper hardening', () => {
     expect(limitedUserRes.status).toBe(429);
     expect(Number(limitedUserRes.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
   });
+
+  it('allows one optional Red Boss Orb kill on arena 1 and rejects bossesKilled > 1 with 422', async () => {
+    const cookie = makeCookie('Caski', 'caski');
+    const run = await startRunFor(cookie);
+    vi.advanceTimersByTime(MIN_ARENA_CLEAR_MS + 1000);
+
+    const tooManyBossesRes = await scoresPost(
+      new Request('https://goop.vercel.app/api/scores', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({
+          score: 3500,
+          arena: 1,
+          outcome: 'gameover',
+          runToken: run.runToken,
+          telemetry: {
+            enemiesKilled: 9,
+            bossesKilled: 2,
+            orbsCollected: 10,
+            remainingHp: 200,
+            maxCombo: 4,
+            durationMs: MIN_ARENA_CLEAR_MS + 1000,
+          },
+        }),
+      }),
+    );
+    expect(tooManyBossesRes.status).toBe(422);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          updated: true,
+          bestScore: 3500,
+          bestArena: 1,
+          bestOutcome: 'gameover',
+          rank: 1,
+        }),
+        { status: 200 },
+      ),
+    );
+    const validOptionalBossRes = await scoresPost(
+      new Request('https://goop.vercel.app/api/scores', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({
+          score: 3500,
+          arena: 1,
+          outcome: 'gameover',
+          runToken: run.runToken,
+          telemetry: {
+            enemiesKilled: 9,
+            bossesKilled: 1,
+            orbsCollected: 10,
+            remainingHp: 200,
+            maxCombo: 4,
+            durationMs: MIN_ARENA_CLEAR_MS + 1000,
+          },
+        }),
+      }),
+    );
+    expect(validOptionalBossRes.status).toBe(200);
+  });
 });

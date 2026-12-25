@@ -1547,6 +1547,115 @@ export class SoundEngine {
     });
   }
 
+  public playBossSummon(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Deep ominous summoning rumble
+    this.playToneBurst(ctx, {
+      freqStart: 110,
+      freqEnd: 48,
+      duration: 0.58,
+      oscType: 'sine',
+      gainPeak: 0.34,
+      attack: 0.04,
+    });
+    this.playToneBurst(ctx, {
+      freqStart: 165,
+      freqEnd: 72,
+      duration: 0.48,
+      oscType: 'triangle',
+      gainPeak: 0.16,
+      attack: 0.045,
+      delay: 0.02,
+    });
+
+    // Eerie dissonant bell chord: A3 / C4 / Eb4 / A4
+    const chord = [220, 261.6, 311.1, 440];
+    chord.forEach((freq, idx) => {
+      const isLast = idx === chord.length - 1;
+      this.playMetallicRing(ctx, {
+        baseFreq: freq,
+        duration: isLast ? 0.68 : 0.52 - idx * 0.025,
+        gainPeak: isLast ? 0.13 : 0.1 + idx * 0.008,
+        attack: 0.008,
+        delay: 0.06 + idx * 0.085,
+        detuneHz: 4.5 + idx * 1.1,
+        partials: [1.0, 2.0, 2.98],
+        decayRatio: 0.78,
+      });
+    });
+
+    // Dark energy noise sweep
+    this.playWetNoise(ctx, {
+      filterStart: 180,
+      filterMid: 1350,
+      filterEnd: 260,
+      midRatio: 0.45,
+      filterType: 'bandpass',
+      q: 3.2,
+      duration: 0.65,
+      gainPeak: 0.22,
+      attack: 0.055,
+      delay: 0.02,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 1600,
+      filterEnd: 4200,
+      filterType: 'highpass',
+      q: 1.5,
+      duration: 0.32,
+      gainPeak: 0.09,
+      attack: 0.06,
+      delay: 0.14,
+    });
+  }
+
+  public playShieldBlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Snappy deflection pulse
+    this.playToneBurst(ctx, {
+      freqStart: 620,
+      freqEnd: 180,
+      duration: 0.075,
+      oscType: 'triangle',
+      gainPeak: 0.24,
+      attack: 0.0015,
+    });
+    this.playWetNoise(ctx, {
+      filterStart: 2200,
+      filterEnd: 5200,
+      filterType: 'highpass',
+      q: 1.8,
+      duration: 0.065,
+      gainPeak: 0.12,
+      attack: 0.002,
+    });
+
+    // Radiant barrier harmonic crystal chime
+    this.playMetallicRing(ctx, {
+      baseFreq: 880,
+      duration: 0.28,
+      gainPeak: 0.15,
+      attack: 0.002,
+      detuneHz: 4.0,
+      partials: [1.0, 2.0, 3.0],
+      decayRatio: 0.68,
+    });
+    this.playMetallicRing(ctx, {
+      baseFreq: 1320,
+      duration: 0.24,
+      gainPeak: 0.11,
+      attack: 0.002,
+      delay: 0.018,
+      detuneHz: 5.5,
+      partials: [1.0, 1.5, 2.0],
+      decayRatio: 0.64,
+    });
+  }
+
   playWhip(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

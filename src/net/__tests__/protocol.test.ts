@@ -214,10 +214,37 @@ describe('isNetMessage runtime guard', () => {
       makeSnapshot(1),
       makeSnapshot(2, { bossChest: null }),
       makeSnapshot(3, { bossChest: { x: 320, y: 240, claimedIds: ['p1', 'p2'] } }),
-      { type: 'chest_offer', choices: ['filo_universal', 'nucleo_cargado', 'prisma_elemental'], fallback: false },
-      { type: 'chest_offer', choices: [], fallback: true },
-      { type: 'chest_claim', relicId: 'filo_universal' },
+      makeSnapshot(4, { bossChest: { x: 320, y: 240, claimedIds: ['p1'], tier: 'normal' } }),
+      makeSnapshot(5, { bossChest: { x: 320, y: 240, claimedIds: ['p1'], tier: 'boss' } }),
+      makeSnapshot(6, { bossChest: { x: 320, y: 240, claimedIds: ['p1'], tier: 'challenge' } }),
+      makeSnapshot(7, { redBossOrb: null }),
+      makeSnapshot(8, { redBossOrb: { x: 400, y: 260, activated: false } }),
+      makeSnapshot(9, { redBossOrb: { x: 400, y: 260, activated: true } }),
+      makeSnapshot(10, {
+        projectiles: [
+          {
+            id: 1,
+            x: 50,
+            y: 60,
+            vx: 200,
+            vy: 0,
+            radius: 6,
+            color: '#f43f5e',
+            fromPlayer: true,
+            shape: 'spectral_dagger',
+            angle: 0,
+            life: 0.8,
+            maxLife: 1.0,
+          },
+        ],
+      }),
+      { type: 'chest_offer', choices: ['gafas_criticas', 'bateria_carga', 'prisma_arcano'], fallback: false },
+      { type: 'chest_offer', choices: ['furia_zeus'], fallback: false, tier: 'boss' },
+      { type: 'chest_offer', choices: ['trebol_57'], fallback: false, tier: 'challenge' },
+      { type: 'chest_offer', choices: [], fallback: true, tier: 'normal' },
+      { type: 'chest_claim', relicId: 'gafas_criticas' },
       { type: 'chest_claim', relicId: null },
+      { type: 'activate_red_orb' },
       { type: 'net_event', event: { kind: 'sfx', sound: 'hit' } },
       { type: 'net_event', event: { kind: 'banner', text: 'OLEADA 2', duration: 2 } },
       { type: 'shop_command', payload: { command: 'upgrade_branch', branchId: 'ambar' } },
@@ -290,18 +317,80 @@ describe('isNetMessage runtime guard', () => {
         makeSnapshot(1, { bossChest: { x: 100, y: 100, claimedIds: ['p1', 'p2', 'p3', 'p4', 'p5'] } }),
       ),
     ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          bossChest: { x: 100, y: 100, claimedIds: [], tier: 'mythic' as unknown as 'boss' },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          bossChest: { x: 100, y: 100, claimedIds: [], tier: 123 as unknown as 'normal' },
+        }),
+      ),
+    ).toBe(false);
+
+    // world_snapshot.redBossOrb validation
+    expect(isNetMessage(makeSnapshot(1, { redBossOrb: 'bad' as unknown as null }))).toBe(false);
+    expect(
+      isNetMessage(makeSnapshot(1, { redBossOrb: { x: Number.NaN, y: 100, activated: false } })),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, { redBossOrb: { x: 100, y: Number.POSITIVE_INFINITY, activated: true } }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, { redBossOrb: { x: 100, y: 100, activated: 'yes' as unknown as boolean } }),
+      ),
+    ).toBe(false);
+
+    // world_snapshot.projectiles shape validation
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          projectiles: [
+            {
+              id: 1,
+              x: 0,
+              y: 0,
+              vx: 10,
+              vy: 0,
+              radius: 5,
+              color: '#fff',
+              fromPlayer: true,
+              shape: 'laser_beam' as unknown as 'spectral_dagger',
+              life: 1,
+              maxLife: 1,
+            },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(isNetMessage(makeSnapshot(1, { projectiles: ['bad' as unknown as never] }))).toBe(false);
 
     // chest_offer validation
-    expect(isNetMessage({ type: 'chest_offer', choices: 'filo_universal', fallback: false })).toBe(false);
+    expect(isNetMessage({ type: 'chest_offer', choices: 'gafas_criticas', fallback: false })).toBe(false);
     expect(
       isNetMessage({ type: 'chest_offer', choices: ['a', 'b', 'c', 'd'], fallback: false }),
     ).toBe(false);
-    expect(isNetMessage({ type: 'chest_offer', choices: [123], fallback: false })).toBe(false);
+    expect(
+      isNetMessage({ type: 'chest_offer', choices: [123], fallback: false }),
+    ).toBe(false);
     expect(
       isNetMessage({ type: 'chest_offer', choices: ['r'.repeat(49)], fallback: false }),
     ).toBe(false);
-    expect(isNetMessage({ type: 'chest_offer', choices: ['filo_universal'], fallback: 'no' })).toBe(false);
-    expect(isNetMessage({ type: 'chest_offer', choices: ['filo_universal'] })).toBe(false);
+    expect(isNetMessage({ type: 'chest_offer', choices: ['gafas_criticas'], fallback: 'no' })).toBe(false);
+    expect(isNetMessage({ type: 'chest_offer', choices: ['gafas_criticas'] })).toBe(false);
+    expect(
+      isNetMessage({ type: 'chest_offer', choices: ['gafas_criticas'], fallback: false, tier: 'rare' }),
+    ).toBe(false);
+    expect(
+      isNetMessage({ type: 'chest_offer', choices: ['gafas_criticas'], fallback: false, tier: 42 }),
+    ).toBe(false);
 
     // chest_claim validation
     expect(isNetMessage({ type: 'chest_claim' })).toBe(false);

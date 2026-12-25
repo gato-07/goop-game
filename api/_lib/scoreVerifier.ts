@@ -159,43 +159,46 @@ export function computeArenaMaxCap(arenaNumber: number): {
 } {
   const arena = Math.max(1, Math.floor(arenaNumber));
   let maxNonBoss = 0;
-  let maxBosses = 0;
+  let baseBosses = 0;
   let mapOrbs = 3;
 
   // Arenas 1-3 take the maximum of static LEVELS (src/levels/levels.ts) and procedural endless waves
   if (arena === 1) {
-    // Static: 32 wave + 6 initial = 38 non-boss, 6 orbs. Procedural: 24 + 2 = 26, 3 orbs.
+    // Static: 32 wave + 6 initial = 38 non-boss, 6 orbs. Procedural: 13 + 2 = 15, 3 orbs.
     maxNonBoss = 38;
-    maxBosses = 0;
+    baseBosses = 0;
     mapOrbs = 6;
   } else if (arena === 2) {
-    // Static: 46 wave + 4 initial = 50 non-boss, 6 orbs. Procedural: 29 + 2 = 31, 3 orbs.
+    // Static: 46 wave + 4 initial = 50 non-boss, 6 orbs. Procedural: 19 + 2 = 21, 3 orbs.
     maxNonBoss = 50;
-    maxBosses = 0;
+    baseBosses = 0;
     mapOrbs = 6;
   } else if (arena === 3) {
     // Static: 48 non-boss + 1 boss wave + 4 initial = 52 non-boss, 1 boss, 6 orbs.
-    // Procedural: 41 non-boss + 1 boss wave + 2 initial = 43 non-boss, 1 boss, 3 orbs.
+    // Procedural: 23 non-boss + 1 boss wave + 2 initial = 25 non-boss, 1 boss, 3 orbs.
     maxNonBoss = 52;
-    maxBosses = 1;
+    baseBosses = 1;
     mapOrbs = 6;
   } else {
     const cycle = getArenaCycle(arena);
     const waveCount = arena >= 7 ? 5 : 4;
     const maxWaveEnemies = Math.min(20, 15 + Math.min(5, cycle - 1));
-    const initialEnemies = arena <= 5 ? 3 : 4;
+    const initialEnemies = arena <= 6 ? 3 : 4;
     mapOrbs = 3;
 
     if (isBossArena(arena)) {
       const nonBossWaves = waveCount - 1;
       const bossWaveEscorts = 15;
       maxNonBoss = nonBossWaves * maxWaveEnemies + bossWaveEscorts + initialEnemies;
-      maxBosses = 1;
+      baseBosses = 1;
     } else {
       maxNonBoss = waveCount * maxWaveEnemies + initialEnemies;
-      maxBosses = 0;
+      baseBosses = 0;
     }
   }
+
+  // Allow +1 optional Red Boss Orb spawn per arena
+  const maxBosses = baseBosses + 1;
 
   const maxEnemies = maxNonBoss + maxBosses;
   const maxOrbs =

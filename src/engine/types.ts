@@ -144,7 +144,8 @@ export interface Projectile {
   pierce: number;
   element?: ElementType;
   hitIds: Set<number>;
-  shape?: 'orb' | 'slash_wave' | 'acid_glob' | 'cryo_shard' | 'boomerang' | 'gift_bomb';
+  shape?: 'orb' | 'slash_wave' | 'acid_glob' | 'cryo_shard' | 'boomerang' | 'gift_bomb' | 'spectral_dagger';
+  homing?: boolean;
   angle?: number;
   arcWidth?: number;
   canParry?: boolean;

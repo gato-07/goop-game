@@ -5,14 +5,22 @@ import { moveAndCollideTopDown, resolveSoftSeparation } from '../../engine/physi
 import { Enemy } from '../../entities/enemy';
 import { Player } from '../../entities/player';
 import { LEVELS, parseLevel } from '../../levels/levels';
-import { generateEndlessWaves, isBossArena } from '../../levels/endlessWaves';
+import {
+  RED_BOSS_ORB_CHANCE_BOSS_ARENA,
+  RED_BOSS_ORB_CHANCE_NORMAL,
+  generateEndlessWaves,
+  isBossArena,
+  pickRedOrbBossKind,
+  rollRedBossOrbSpawn,
+} from '../../levels/endlessWaves';
 import {
   createSeededRng,
   deriveArenaSeed,
   generateProceduralLevel,
 } from '../../levels/proceduralMap';
 import { getArenaEnemyLevelRange, rollEnemyLevelForArena } from '../../systems/scaling';
-import { PlayerBuild } from '../../systems/stats';
+import { createDefaultStats } from '../../entities/player';
+import { PlayerBuild, RELIC_CATALOG, RELIC_ORDER } from '../../systems/stats';
 
 function createMockInput(
   pressed: string[] = [],
@@ -326,11 +334,17 @@ describe('Elemental Statuses & Reactions', () => {
 });
 
 describe('PlayerBuild + Player + Enemy Integration', () => {
-  it('syncs branch upgrades, boss-chest relics, and universal relic combat hooks', () => {
+  it('syncs branch upgrades, 20 always-active relics across 5 rarities, and universal combat hooks', () => {
     const level = parseLevel(LEVELS[0]);
     const build = new PlayerBuild();
     build.addOrbs(1000);
     const player = new Player(level.playerSpawn.x, level.playerSpawn.y);
+
+    // Default stats shape stays synchronized with PlayerBuild.getStats()
+    expect(Object.keys(createDefaultStats()).sort()).toEqual(
+      Object.keys(build.getStats()).sort(),
+    );
+    expect(RELIC_ORDER).toHaveLength(20);
 
     // Upgrade Médula (+50 maxHp) & syncStats
     const medRes = build.upgradeBranch('medula');
@@ -339,86 +353,68 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
     expect(player.maxHp).toBe(350);
     expect(player.hp).toBe(350);
 
-    // Boss arena check + rollChestRelicChoices returns 3 unique relics
-    expect(isBossArena(3)).toBe(true);
-    const chestChoices = build.rollChestRelicChoices(3, () => 0.42);
-    expect(chestChoices).toHaveLength(3);
-    expect(new Set(chestChoices).size).toBe(3);
-
-    // Equip corazon_vampirico (+100 HP delta, parry +25 energy/crit, 4-kill heal)
-    const vampUnlock = build.unlockRelic('corazon_vampirico');
-    expect(vampUnlock.ok).toBe(true);
-    expect(vampUnlock.action).toBe('unlocked_equipped');
-    expect(vampUnlock.hpDelta).toBe(100);
-    player.syncStats(build.getStats(), vampUnlock.hpDelta);
-    expect(player.maxHp).toBe(450);
-    expect(player.hp).toBe(450);
+    // escudo_atenea: absorbs hit + 22s recharge + arena reset + parry +30 energy/guaranteed crit
+    const aegisUnlock = build.unlockRelic('escudo_atenea');
+    expect(aegisUnlock.ok).toBe(true);
+    expect(aegisUnlock.action).toBe('unlocked_equipped');
+    expect(build.holyShieldReady).toBe(true);
+    expect(build.tryAbsorbHitWithShield()).toBe(true);
+    expect(build.holyShieldReady).toBe(false);
+    expect(build.tryAbsorbHitWithShield()).toBe(false);
+    build.updateTimers(21.9);
+    expect(build.holyShieldReady).toBe(false);
+    build.updateTimers(0.2);
+    expect(build.holyShieldReady).toBe(true);
+    expect(build.tryAbsorbHitWithShield()).toBe(true);
+    expect(build.holyShieldReady).toBe(false);
+    build.resetArenaTransientState();
+    expect(build.holyShieldReady).toBe(true);
 
     player.energy = 20;
     const parryEnergy = build.triggerParry();
-    expect(parryEnergy).toBe(25);
+    expect(parryEnergy).toBe(30);
     player.gainEnergy(parryEnergy);
-    expect(player.energy).toBeGreaterThanOrEqual(45);
-    const critRoll = build.rollDamage({ baseDamage: 10, kind: 'melee', rng: () => 0.99 });
-    expect(critRoll.isCrit).toBe(true);
-    expect(critRoll.consumedParryCrit).toBe(true);
+    expect(player.energy).toBeGreaterThanOrEqual(50);
+    const parryCritRoll = build.rollDamage({ baseDamage: 10, kind: 'melee', rng: () => 0.99 });
+    expect(parryCritRoll.isCrit).toBe(true);
+    expect(parryCritRoll.consumedParryCrit).toBe(true);
 
-    expect(build.triggerKill().healAmount).toBe(0);
-    expect(build.triggerKill().healAmount).toBe(0);
-    expect(build.triggerKill().healAmount).toBe(0);
-    const fourthKill = build.triggerKill();
-    expect(fourthKill.healAmount).toBe(8);
-    player.hp = 400;
-    player.heal(fourthKill.healAmount);
-    expect(player.hp).toBe(408);
+    // Always-active collection: toggleRelic cannot unequip collected relics
+    expect(build.toggleRelic('escudo_atenea').ok).toBe(false);
+    expect(build.hasRelic('escudo_atenea')).toBe(true);
 
-    // Equip nucleo_cargado (faster charge ratio, lower special energy cost, shorter special cooldown)
+    // corazon_gelatina (+60 HP) & corona_olimpica (+100 HP, +20% reach)
+    const heartUnlock = build.unlockRelic('corazon_gelatina');
+    expect(heartUnlock.hpDelta).toBe(60);
+    player.syncStats(build.getStats(), heartUnlock.hpDelta);
+    expect(player.maxHp).toBe(410);
+    expect(player.hp).toBe(410);
+
+    const crownUnlock = build.unlockRelic('corona_olimpica');
+    expect(crownUnlock.hpDelta).toBe(100);
+    player.syncStats(build.getStats(), crownUnlock.hpDelta);
+    expect(player.maxHp).toBe(510);
+    expect(player.hp).toBe(510);
+
+    // bateria_carga: faster charge, shorter special cooldown, lower energy cost
     const baseBladeCost = player.getSpecialEnergyCost('blade');
-    expect(build.unlockRelic('nucleo_cargado').action).toBe('unlocked_equipped');
+    expect(build.unlockRelic('bateria_carga').action).toBe('unlocked_equipped');
     player.syncStats(build.getStats());
     expect(player.getSpecialEnergyCost('blade')).toBe(Math.round(baseBladeCost * 0.8));
 
-    // Charging for 0.28s exceeds 0.42 * 0.65 = 0.273s -> triggers blade_fan with reduced cooldown
     player.energy = player.maxEnergy;
-    player.update(0.14, createMockInput([], ['melee']), level, build.getStats());
-    const midChargeRatio = player.getWeaponChargeRatio();
-    expect(midChargeRatio).toBeGreaterThan(0.14 / 0.42);
-    const fanOut = player.update(0.14, createMockInput([], ['melee']), level, build.getStats());
+    player.update(0.15, createMockInput([], ['melee']), level, build.getStats());
+    expect(player.getWeaponChargeRatio()).toBeGreaterThan(0.15 / 0.42);
+    const fanOut = player.update(0.16, createMockInput([], ['melee']), level, build.getStats());
     expect(fanOut.special?.kind).toBe('blade_fan');
-    expect(player.bladeSpecialCooldown).toBeCloseTo(4.5 * 0.75, 4);
+    expect(player.bladeSpecialCooldown).toBeCloseTo(4.5 * 0.8, 4);
 
-    // Equip impulso_sismico (wider whip/blade reach & longer hammer slam stagger duration)
-    expect(build.unlockRelic('impulso_sismico').action).toBe('unlocked_equipped');
-    expect(build.equippedRelics).toHaveLength(3);
+    // reloj_cronos: further reduces charge, special, magic, and dash cooldowns (respecting caps)
+    expect(build.unlockRelic('reloj_cronos').action).toBe('unlocked_equipped');
     player.syncStats(build.getStats());
-    for (let i = 0; i < 30; i++) player.update(0.016, createMockInput(), level, build.getStats());
-    const bladeReachOut = player.update(0.016, createMockInput(['melee']), level, build.getStats());
-    expect(bladeReachOut.attack?.range).toBeCloseTo(76 * 1.2, 4);
-
-    player.update(0.016, createMockInput(['weaponWhip']), level, build.getStats());
-    for (let i = 0; i < 30; i++) player.update(0.016, createMockInput(), level, build.getStats());
-    const whipReachOut = player.update(0.016, createMockInput(['melee']), level, build.getStats());
-    expect(whipReachOut.attack?.range).toBeCloseTo(138 * 1.2, 4);
-
-    player.update(0.016, createMockInput(['weaponHammer']), level, build.getStats());
-    player.energy = player.maxEnergy;
-    player.hammerSpecialCooldown = 0;
-    player.update(0.14, createMockInput([], ['melee']), level, build.getStats());
-    const slamOut = player.update(0.15, createMockInput([], ['melee']), level, build.getStats());
-    expect(slamOut.special?.kind).toBe('hammer_slam');
-    if (slamOut.special?.kind === 'hammer_slam') {
-      expect(slamOut.special.staggerDuration).toBeCloseTo(1.45 * 1.35, 4);
-      expect(slamOut.special.radius).toBeCloseTo(155 * 1.2, 4);
-    }
-
-    // Slot cap enforcement: unlocking 4th relic stores it unequipped, toggleRelic swaps cleanly
-    const prismaUnlock = build.unlockRelic('prisma_elemental');
-    expect(prismaUnlock.action).toBe('unlocked');
-    expect(build.hasRelic('prisma_elemental')).toBe(false);
-    expect(build.toggleRelic('impulso_sismico').action).toBe('unequipped');
-    expect(build.toggleRelic('prisma_elemental').action).toBe('equipped');
-
-    // prisma_elemental (shorter magic cooldown)
+    expect(build.getStats().chargeDurationMult).toBeCloseTo(0.42, 4);
+    expect(build.getStats().specialCooldownMult).toBeCloseTo(0.48, 4);
+    expect(build.getStats().magicCooldownMult).toBeCloseTo(0.6, 4);
     player.magicCooldown = 0;
     player.energy = player.maxEnergy;
     const magicOut = player.update(
@@ -431,32 +427,168 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
       'acid',
     );
     expect(magicOut.magic?.element).toBe('acid');
-    expect(player.magicCooldown).toBeCloseTo(4.5 * 0.8, 4);
+    expect(player.magicCooldown).toBeCloseTo(4.5 * 0.6, 4);
 
-    // embestida_elemental (dashDamage = 90)
-    expect(build.toggleRelic('nucleo_cargado').action).toBe('unequipped');
-    expect(build.unlockRelic('embestida_elemental').action).toBe('unlocked_equipped');
-    expect(build.getStats().dashDamage).toBe(90);
+    // guantelete_titan + corona_olimpica: wider reach (1 + 0.18 + 0.20 = 1.38x) & longer stagger (1.30x)
+    expect(build.unlockRelic('guantelete_titan').action).toBe('unlocked_equipped');
+    player.syncStats(build.getStats());
+    expect(build.getStats().weaponReachMult).toBeCloseTo(1.38, 4);
+    for (let i = 0; i < 30; i++) player.update(0.016, createMockInput(), level, build.getStats());
+    const bladeReachOut = player.update(0.016, createMockInput(['melee']), level, build.getStats());
+    expect(bladeReachOut.attack?.range).toBeCloseTo(76 * 1.38, 4);
+
+    player.update(0.016, createMockInput(['weaponWhip']), level, build.getStats());
+    for (let i = 0; i < 30; i++) player.update(0.016, createMockInput(), level, build.getStats());
+    const whipReachOut = player.update(0.016, createMockInput(['melee']), level, build.getStats());
+    expect(whipReachOut.attack?.range).toBeCloseTo(138 * 1.38, 4);
+
+    player.update(0.016, createMockInput(['weaponHammer']), level, build.getStats());
+    player.energy = player.maxEnergy;
+    player.hammerSpecialCooldown = 0;
+    player.update(0.1, createMockInput([], ['melee']), level, build.getStats());
+    const slamOut = player.update(0.1, createMockInput([], ['melee']), level, build.getStats());
+    expect(slamOut.special?.kind).toBe('hammer_slam');
+    if (slamOut.special?.kind === 'hammer_slam') {
+      expect(slamOut.special.staggerDuration).toBeCloseTo(1.45 * 1.3, 4);
+      expect(slamOut.special.radius).toBeCloseTo(155 * 1.38, 4);
+    }
+
+    // pluma_hermes: dashDamage = 85 & elemental dash flag
+    expect(build.unlockRelic('pluma_hermes').action).toBe('unlocked_equipped');
+    expect(build.getStats().dashDamage).toBe(85);
+    expect(build.getStats().hasEmbestidaElemental).toBe(true);
     player.update(0.016, createMockInput(['dash'], ['right']), level, build.getStats());
     expect(player.dashHitIds.size).toBe(0);
     const enemy = new Enemy(1, 'crawler', player.centerX + 20, player.centerY);
     player.dashHitIds.add(enemy.id);
     expect(player.dashHitIds.has(enemy.id)).toBe(true);
 
-    // ritmo_frenetico (triggerKill() reduces dash cooldown universally)
-    const vampUnequip = build.toggleRelic('corazon_vampirico');
-    expect(vampUnequip.action).toBe('unequipped');
-    expect(vampUnequip.hpDelta).toBe(-100);
-    player.syncStats(build.getStats(), vampUnequip.hpDelta);
-    expect(player.maxHp).toBe(350);
-
-    expect(build.unlockRelic('ritmo_frenetico').action).toBe('unlocked_equipped');
+    // pacto_carmesi: kill sprint & 0.30s dash CD reduction + combo >= 4 bonuses
+    expect(build.unlockRelic('pacto_carmesi').action).toBe('unlocked_equipped');
+    const baseSpeedBeforeKill = build.getStats(0).moveSpeed;
     const cdBefore = player.getDashCooldown();
     expect(cdBefore).toBeGreaterThan(0);
-    const { dashCooldownReduction } = build.triggerKill();
-    expect(dashCooldownReduction).toBe(0.25);
-    player.reduceDashCooldown(dashCooldownReduction);
-    expect(player.getDashCooldown()).toBeCloseTo(Math.max(0, cdBefore - 0.25), 4);
+    const killRes = build.triggerKill();
+    expect(killRes.dashCooldownReduction).toBeCloseTo(0.3, 4);
+    player.reduceDashCooldown(killRes.dashCooldownReduction);
+    expect(player.getDashCooldown()).toBeCloseTo(Math.max(0, cdBefore - 0.3), 4);
+    expect(build.getStats(0).moveSpeed).toBeGreaterThan(baseSpeedBeforeKill);
+    expect(build.getStats(4).meleeDamageMult).toBeGreaterThan(build.getStats(0).meleeDamageMult);
+
+    // colmillo_sanguino: heals +6 every 3 crits or 5 kills
+    expect(build.unlockRelic('colmillo_sanguino').action).toBe('unlocked_equipped');
+    expect(build.triggerCrit().healAmount).toBe(0);
+    expect(build.triggerCrit().healAmount).toBe(0);
+    expect(build.triggerCrit().healAmount).toBe(6);
+    for (let i = 0; i < 4; i++) {
+      expect(build.triggerKill().healAmount).toBe(0);
+    }
+    expect(build.triggerKill().healAmount).toBe(6);
+
+    // furia_zeus: splash ratio & 4th-hit divine strike trigger
+    expect(build.unlockRelic('furia_zeus').action).toBe('unlocked_equipped');
+    expect(build.getStats().divineSplashRatio).toBeCloseTo(0.35, 4);
+    expect(build.triggerHit().divineStrike).toBe(false);
+    expect(build.triggerHit().divineStrike).toBe(false);
+    expect(build.triggerHit().divineStrike).toBe(false);
+    expect(build.triggerHit().divineStrike).toBe(true);
+
+    // Dedicated damage-multiplier relics: ojo_ciclope (>=0.8 HP), marca_cazador (boss crit & execute), trebol_57 (luck & orbs)
+    const freshBuild = new PlayerBuild();
+    freshBuild.unlockRelic('ojo_ciclope');
+    const lowHpRoll = freshBuild.rollDamage({
+      baseDamage: 100,
+      kind: 'melee',
+      targetHpRatio: 0.5,
+      rng: () => 0.99,
+    });
+    const highHpRoll = freshBuild.rollDamage({
+      baseDamage: 100,
+      kind: 'melee',
+      targetHpRatio: 0.9,
+      rng: () => 0.99,
+    });
+    expect(highHpRoll.damage).toBe(Math.round(lowHpRoll.damage * 1.45));
+
+    freshBuild.unlockRelic('marca_cazador');
+    expect(freshBuild.getStats().executeThreshold).toBeCloseTo(0.18, 4);
+    const normalCrit = freshBuild.rollDamage({
+      baseDamage: 100,
+      kind: 'melee',
+      targetHpRatio: 0.5,
+      targetIsBoss: false,
+      rng: () => 0.0,
+    });
+    const bossCrit = freshBuild.rollDamage({
+      baseDamage: 100,
+      kind: 'melee',
+      targetHpRatio: 0.5,
+      targetIsBoss: true,
+      rng: () => 0.0,
+    });
+    expect(normalCrit.isCrit).toBe(true);
+    expect(bossCrit.isCrit).toBe(true);
+    expect(bossCrit.damage).toBeGreaterThan(normalCrit.damage);
+
+    freshBuild.unlockRelic('trebol_57');
+    expect(freshBuild.getStats().luckRerolls).toBe(1);
+    expect(freshBuild.getStats().orbValueMult).toBeCloseTo(1.35, 4);
+    let luckCalls = 0;
+    const luckRng = (): number => {
+      luckCalls += 1;
+      return luckCalls === 1 ? 0.95 : 0.05;
+    };
+    expect(freshBuild.rollChanceWithLuck(0.28, luckRng)).toBe(true);
+    expect(luckCalls).toBe(2);
+  });
+
+  it('rolls weighted relic chests per tier without commons on boss or challenge chests', () => {
+    const build = new PlayerBuild();
+
+    // Normal chest can roll 3 unique valid relics
+    const normalChoices = build.rollChestRelicChoices(3, {
+      arenaNumber: 1,
+      tier: 'normal',
+      rng: createSeededRng(1234),
+    });
+    expect(normalChoices).toHaveLength(3);
+    expect(new Set(normalChoices).size).toBe(3);
+
+    // Boss and challenge chests must NEVER roll common relics
+    for (const tier of ['boss', 'challenge'] as const) {
+      for (let seed = 1; seed <= 40; seed++) {
+        const choices = build.rollChestRelicChoices(3, {
+          arenaNumber: tier === 'boss' ? 3 : 4,
+          tier,
+          rng: createSeededRng(seed * 7919),
+        });
+        expect(choices).toHaveLength(3);
+        expect(new Set(choices).size).toBe(3);
+        for (const id of choices) {
+          expect(RELIC_CATALOG[id].rarity).not.toBe('common');
+        }
+      }
+    }
+  });
+
+  it('exposes deterministic Red Boss Orb spawn chances and alternating boss kinds', () => {
+    expect(isBossArena(3)).toBe(true);
+    expect(isBossArena(2)).toBe(false);
+
+    // Normal arena orb chance boundary
+    expect(rollRedBossOrbSpawn(1, () => RED_BOSS_ORB_CHANCE_NORMAL - 0.01)).toBe(true);
+    expect(rollRedBossOrbSpawn(1, () => RED_BOSS_ORB_CHANCE_NORMAL + 0.01)).toBe(false);
+
+    // Boss arena orb chance boundary
+    expect(rollRedBossOrbSpawn(3, () => RED_BOSS_ORB_CHANCE_BOSS_ARENA - 0.01)).toBe(true);
+    expect(rollRedBossOrbSpawn(3, () => RED_BOSS_ORB_CHANCE_BOSS_ARENA + 0.01)).toBe(false);
+
+    // Boss kind selection
+    expect(pickRedOrbBossKind(1)).toBe('boss');
+    expect(pickRedOrbBossKind(2)).toBe('grinch_boss');
+    expect(pickRedOrbBossKind(3)).toBe('boss');
+    expect(pickRedOrbBossKind(4)).toBe('grinch_boss');
+    expect(pickRedOrbBossKind(6)).toBe('boss');
   });
 
   it('integrates procedural infinite arenas, endless waves, and relative enemy level scaling', () => {

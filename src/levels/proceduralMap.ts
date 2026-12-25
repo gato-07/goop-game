@@ -888,7 +888,7 @@ export function generateProceduralLevel(
   }
 
   // 2) Initial enemies (2–4 based on arenaNumber), strictly >= 240px from playerSpawn
-  const enemyTarget = arena <= 2 ? 2 : arena <= 5 ? 3 : 4;
+  const enemyTarget = arena <= 3 ? 2 : arena <= 6 ? 3 : 4;
   const enemyPool = getInitialEnemyPool(arena);
   const enemyCandidates = reachableFloor.filter((cell) => {
     const key = cellKey(cell.r, cell.c);

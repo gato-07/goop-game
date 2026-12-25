@@ -199,8 +199,8 @@ function buildBossWaveSpawns(
     return mergeAndCapSpawns(
       [
         { kind: ACTIVE_ENDLESS_BOSS_KIND, count: 1 },
-        { kind: 'crawler', count: 3 },
-        { kind: 'spitter', count: 2 },
+        { kind: 'crawler', count: 2 },
+        { kind: 'spitter', count: 1 },
       ],
       16,
     );
@@ -211,9 +211,9 @@ function buildBossWaveSpawns(
     return mergeAndCapSpawns(
       [
         { kind: ACTIVE_ENDLESS_BOSS_KIND, count: 1 },
-        { kind: 'crawler', count: 3 },
+        { kind: 'crawler', count: 2 },
         { kind: 'spitter', count: 2 },
-        { kind: escortElite, count: 2 },
+        { kind: escortElite, count: 1 },
       ],
       16,
     );
@@ -267,6 +267,27 @@ export function getArenaCycle(arenaNumber: number): number {
   return Math.floor((normalizeArena(arenaNumber) - 1) / 3) + 1;
 }
 
+export const RED_BOSS_ORB_CHANCE_NORMAL = 0.45;
+export const RED_BOSS_ORB_CHANCE_BOSS_ARENA = 0.30;
+
+export function rollRedBossOrbSpawn(
+  arenaNumber: number,
+  rng: () => number = Math.random,
+): boolean {
+  const chance = isBossArena(arenaNumber)
+    ? RED_BOSS_ORB_CHANCE_BOSS_ARENA
+    : RED_BOSS_ORB_CHANCE_NORMAL;
+  return nextRand(rng) < chance;
+}
+
+export function pickRedOrbBossKind(arenaNumber: number): 'boss' | 'grinch_boss' {
+  const arena = normalizeArena(arenaNumber);
+  if (isBossArena(arena) || arena % 2 === 1) {
+    return 'boss';
+  }
+  return 'grinch_boss';
+}
+
 const COOP_MAX_WAVE_ENEMIES = 26;
 const COOP_MAX_BOSS_WAVE_ENEMIES = 28;
 
@@ -306,28 +327,27 @@ function generateSoloEndlessWaves(
   if (arena === 1) {
     return [
       {
-        delay: 2.5,
+        delay: 2.8,
         spawns: [
-          { kind: 'crawler', count: 4 },
-          { kind: 'jumper', count: 2 },
+          { kind: 'crawler', count: 2 },
+          { kind: 'jumper', count: 1 },
         ],
       },
       {
-        delay: 10.5,
+        delay: 11.5,
         spawns: [
-          { kind: 'crawler', count: 3 },
-          { kind: 'jumper', count: 2 },
-          { kind: 'spitter', count: 2 },
+          { kind: 'crawler', count: 2 },
+          { kind: 'jumper', count: 1 },
+          { kind: 'spitter', count: 1 },
+        ],
+      },
+      {
+        delay: 12.0,
+        spawns: [
+          { kind: 'crawler', count: 2 },
+          { kind: 'jumper', count: 1 },
+          { kind: 'spitter', count: 1 },
           { kind: 'orbiter', count: 1 },
-        ],
-      },
-      {
-        delay: 12,
-        spawns: [
-          { kind: 'crawler', count: 3 },
-          { kind: 'jumper', count: 2 },
-          { kind: 'spitter', count: 2 },
-          { kind: 'orbiter', count: 2 },
           { kind: 'bomber', count: 1 },
         ],
       },
@@ -337,33 +357,32 @@ function generateSoloEndlessWaves(
   if (arena === 2) {
     return [
       {
-        delay: 2.5,
+        delay: 2.6,
         spawns: [
-          { kind: 'crawler', count: 4 },
+          { kind: 'crawler', count: 2 },
           { kind: 'jumper', count: 2 },
           { kind: 'charger', count: 1 },
-          { kind: 'orbiter', count: 1 },
         ],
       },
       {
-        delay: 10.5,
+        delay: 11.0,
         spawns: [
-          { kind: 'jumper', count: 2 },
-          { kind: 'spitter', count: 2 },
-          { kind: 'charger', count: 2 },
-          { kind: 'orbiter', count: 2 },
+          { kind: 'crawler', count: 2 },
+          { kind: 'spitter', count: 1 },
+          { kind: 'charger', count: 1 },
+          { kind: 'orbiter', count: 1 },
           { kind: 'bomber', count: 1 },
         ],
       },
       {
-        delay: 11.5,
+        delay: 11.8,
         spawns: [
-          { kind: 'crawler', count: 3 },
+          { kind: 'crawler', count: 2 },
           { kind: 'spitter', count: 2 },
-          { kind: 'charger', count: 2 },
+          { kind: 'charger', count: 1 },
           { kind: 'orbiter', count: 1 },
-          { kind: 'bomber', count: 2 },
-          { kind: 'phantom', count: 2 },
+          { kind: 'bomber', count: 1 },
+          { kind: 'phantom', count: 1 },
         ],
       },
     ];
@@ -372,39 +391,38 @@ function generateSoloEndlessWaves(
   if (arena === 3) {
     return [
       {
-        delay: 2.4,
+        delay: 2.5,
         spawns: [
-          { kind: 'crawler', count: 3 },
-          { kind: 'jumper', count: 3 },
-          { kind: 'spitter', count: 2 },
-          { kind: 'orbiter', count: 2 },
-          { kind: 'bomber', count: 1 },
+          { kind: 'crawler', count: 2 },
+          { kind: 'jumper', count: 2 },
+          { kind: 'spitter', count: 1 },
+          { kind: 'orbiter', count: 1 },
         ],
       },
       {
-        delay: 10.5,
+        delay: 11.0,
         spawns: [
           { kind: 'jumper', count: 2 },
-          { kind: 'spitter', count: 2 },
-          { kind: 'charger', count: 2 },
-          { kind: 'bulwark', count: 2 },
-          { kind: 'phantom', count: 2 },
+          { kind: 'spitter', count: 1 },
+          { kind: 'charger', count: 1 },
+          { kind: 'bulwark', count: 1 },
+          { kind: 'phantom', count: 1 },
         ],
       },
       {
         delay: 11.5,
         spawns: [
-          { kind: 'crawler', count: 3 },
-          { kind: 'spitter', count: 2 },
-          { kind: 'charger', count: 2 },
-          { kind: 'orbiter', count: 2 },
-          { kind: 'bulwark', count: 2 },
-          { kind: 'bomber', count: 2 },
-          { kind: 'phantom', count: 2 },
+          { kind: 'crawler', count: 2 },
+          { kind: 'spitter', count: 1 },
+          { kind: 'charger', count: 1 },
+          { kind: 'orbiter', count: 1 },
+          { kind: 'bulwark', count: 1 },
+          { kind: 'bomber', count: 1 },
+          { kind: 'phantom', count: 1 },
         ],
       },
       {
-        delay: 12,
+        delay: 12.0,
         spawns: buildBossWaveSpawns(3, 1, rng),
       },
     ];
@@ -433,7 +451,7 @@ function generateSoloEndlessWaves(
       roster = mixed.slice(0, 5);
     }
 
-    const baseBudget = 10 + Math.min(8, Math.floor((arena - 3) * 0.65) + wIdx);
+    const baseBudget = 7 + Math.min(10, Math.floor((arena - 3) * 0.75) + wIdx);
     const targetTotal = clamp(baseBudget, roster.length, maxWaveEnemies);
 
     waves.push({

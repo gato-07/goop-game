@@ -3,6 +3,8 @@ import {
   BRANCH_ORDER,
   ELEMENT_CATALOG,
   ELEMENT_ORDER,
+  RARITY_CATALOG,
+  RARITY_DISPLAY_ORDER,
   RELIC_CATALOG,
   RELIC_ORDER,
   STAT_CAPS,
@@ -50,9 +52,12 @@ type HitRect =
   | { kind: 'close'; x: number; y: number; w: number; h: number }
   | { kind: 'tab'; tab: BuildMenuTab; x: number; y: number; w: number; h: number }
   | { kind: 'weapon'; weapon: WeaponSlot; x: number; y: number; w: number; h: number }
+  | { kind: 'relic_page'; delta: -1 | 1; x: number; y: number; w: number; h: number }
   | { kind: 'item'; index: number; x: number; y: number; w: number; h: number };
 
 type StatusTone = 'neutral' | 'ok' | 'error';
+
+const RELICS_PER_PAGE = 6;
 
 const TAB_ORDER: readonly BuildMenuTab[] = ['branches', 'weapons', 'relics', 'elements'];
 
@@ -125,6 +130,7 @@ export class BuildMenuController {
   public activeTab: BuildMenuTab = 'branches';
   public selectedIndex = 0;
   public selectedWeapon: WeaponSlot = 'blade';
+  public relicPage = 0;
   public statusMessage = '';
 
   private statusTone: StatusTone = 'neutral';
@@ -134,6 +140,7 @@ export class BuildMenuController {
     this.activeTab = 'branches';
     this.selectedIndex = 0;
     this.selectedWeapon = 'blade';
+    this.relicPage = 0;
     this.statusMessage = '';
     this.statusTone = 'neutral';
     this.hitRects = [];
@@ -209,10 +216,22 @@ export class BuildMenuController {
           if (this.activeTab !== rect.tab) {
             this.activeTab = rect.tab;
             this.selectedIndex = 0;
+            this.relicPage = 0;
             this.setStatus('', 'neutral');
             return { changed: true, close: false, hpDelta: 0, sound: 'switch' };
           }
           return { changed: false, close: false, hpDelta: 0 };
+
+        case 'relic_page': {
+          const totalPages = Math.max(1, Math.ceil(RELIC_ORDER.length / RELICS_PER_PAGE));
+          const nextPage = Math.max(0, Math.min(totalPages - 1, this.relicPage + rect.delta));
+          if (nextPage !== this.relicPage) {
+            this.relicPage = nextPage;
+            this.selectedIndex = nextPage * RELICS_PER_PAGE;
+            return { changed: true, close: false, hpDelta: 0, sound: 'switch' };
+          }
+          return { changed: false, close: false, hpDelta: 0 };
+        }
 
         case 'weapon':
           if (build.isWeaponUnlocked(rect.weapon) && this.selectedWeapon !== rect.weapon) {
@@ -489,7 +508,7 @@ export class BuildMenuController {
     ctx.fillStyle = '#94a3b8';
     ctx.fillText('ESTADÍSTICAS VIVAS', innerX, curY);
 
-    if (comboCount >= 4 && stats.hasRitmoFrenetico) {
+    if (comboCount >= 4 && stats.hasPactoCarmesi) {
       ctx.textAlign = 'right';
       ctx.font = `700 10px ${FONT_FAMILY}`;
       ctx.fillStyle = '#fbbf24';
@@ -651,34 +670,52 @@ export class BuildMenuController {
     curY += 15;
 
     ctx.textAlign = 'left';
-    ctx.font = `700 11px ${FONT_FAMILY}`;
+    ctx.font = `700 10.5px ${FONT_FAMILY}`;
     ctx.fillStyle = '#e2e8f0';
-    ctx.fillText(`Reliquias: ${build.equippedRelics.length}/${build.maxRelicSlots}`, innerX, curY);
+    ctx.fillText(`Reliquias: ${build.equippedRelics.length}/${RELIC_ORDER.length}`, innerX, curY);
 
-    // 3 visual pips aligned right
-    const pipSize = 10;
-    const pipGap = 6;
-    const totalPipW = build.maxRelicSlots * pipSize + (build.maxRelicSlots - 1) * pipGap;
+    // 5 rarity color pips with collected counts in RARITY_DISPLAY_ORDER
+    const pipSize = 8;
+    const countGap = 2;
+    const groupGap = 5;
+    const groupW = 20;
+    const totalPipW =
+      RARITY_DISPLAY_ORDER.length * groupW + (RARITY_DISPLAY_ORDER.length - 1) * groupGap;
     const pipStartX = innerX + innerW - totalPipW;
-    for (let i = 0; i < build.maxRelicSlots; i += 1) {
-      const equippedId = build.equippedRelics[i];
-      const pipX = pipStartX + i * (pipSize + pipGap);
+    for (let i = 0; i < RARITY_DISPLAY_ORDER.length; i += 1) {
+      const rarity = RARITY_DISPLAY_ORDER[i];
+      const rarityMeta = RARITY_CATALOG[rarity];
+      let rarityCount = 0;
+      for (const id of build.equippedRelics) {
+        if (RELIC_CATALOG[id].rarity === rarity) {
+          rarityCount += 1;
+        }
+      }
+      const gx = pipStartX + i * (groupW + groupGap);
       const pipY = curY - pipSize / 2;
+      ctx.save();
+      ctx.globalAlpha = rarityCount > 0 ? 1 : 0.35;
       fillRoundedRect(
         ctx,
-        pipX,
+        gx,
         pipY,
         pipSize,
         pipSize,
-        3,
-        equippedId ? RELIC_CATALOG[equippedId].color : 'rgba(30, 41, 59, 0.9)',
-        equippedId ? 'rgba(255, 255, 255, 0.5)' : 'rgba(148, 163, 184, 0.3)',
+        2,
+        rarityMeta.color,
+        rarityCount > 0 ? 'rgba(255, 255, 255, 0.45)' : rarityMeta.color,
       );
+      ctx.restore();
+
+      ctx.textAlign = 'left';
+      ctx.font = `700 9.5px ${FONT_FAMILY}`;
+      ctx.fillStyle = rarityCount > 0 ? rarityMeta.color : '#64748b';
+      ctx.fillText(`${rarityCount}`, gx + pipSize + countGap, curY + 0.5);
     }
 
     // Brief equipped relic names
-    if (build.equippedRelics.length > 0 && curY + 18 < y + h - 8) {
-      curY += 18;
+    if (build.equippedRelics.length > 0 && curY + 16 < y + h - 8) {
+      curY += 16;
       ctx.textAlign = 'left';
       ctx.font = `500 10px ${FONT_FAMILY}`;
       ctx.fillStyle = '#94a3b8';
@@ -967,6 +1004,22 @@ export class BuildMenuController {
     }
   }
 
+  private getSortedRelics(build: PlayerBuild): RelicId[] {
+    return [...RELIC_ORDER].sort((a, b) => {
+      const aUnlocked = build.unlockedRelics.has(a) ? 0 : 1;
+      const bUnlocked = build.unlockedRelics.has(b) ? 0 : 1;
+      if (aUnlocked !== bUnlocked) {
+        return aUnlocked - bUnlocked;
+      }
+      const aRank = RARITY_DISPLAY_ORDER.indexOf(RELIC_CATALOG[a].rarity);
+      const bRank = RARITY_DISPLAY_ORDER.indexOf(RELIC_CATALOG[b].rarity);
+      if (aRank !== bRank) {
+        return aRank - bRank;
+      }
+      return RELIC_ORDER.indexOf(a) - RELIC_ORDER.indexOf(b);
+    });
+  }
+
   private renderRelicsTab(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -975,17 +1028,97 @@ export class BuildMenuController {
     h: number,
     build: PlayerBuild,
   ): void {
-    const gap = 4;
-    const cardH = Math.min(39, Math.floor((h - gap * (RELIC_ORDER.length - 1)) / RELIC_ORDER.length));
+    const sorted = this.getSortedRelics(build);
+    const totalPages = Math.max(1, Math.ceil(sorted.length / RELICS_PER_PAGE));
+    this.relicPage = Math.max(0, Math.min(totalPages - 1, this.relicPage));
 
-    for (let i = 0; i < RELIC_ORDER.length; i += 1) {
-      const id = RELIC_ORDER[i];
+    const headerStripH = 26;
+    const stripGap = 6;
+    fillRoundedRect(
+      ctx,
+      x,
+      y,
+      w,
+      headerStripH,
+      7,
+      'rgba(15, 23, 42, 0.78)',
+      'rgba(148, 163, 184, 0.20)',
+    );
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 10.5px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(
+      `Colección: ${build.unlockedRelics.size}/${RELIC_ORDER.length} (todas pasivas activas)`,
+      x + 10,
+      y + headerStripH / 2,
+    );
+
+    // Pagination controls on right
+    const btnW = 24;
+    const btnH = 20;
+    const btnY = y + Math.floor((headerStripH - btnH) / 2);
+    const nextX = x + w - 6 - btnW;
+    const pageLabelW = 62;
+    const pageLabelX = nextX - pageLabelW;
+    const prevX = pageLabelX - btnW;
+    const canPrev = this.relicPage > 0;
+    const canNext = this.relicPage < totalPages - 1;
+
+    fillRoundedRect(
+      ctx,
+      prevX,
+      btnY,
+      btnW,
+      btnH,
+      5,
+      canPrev ? 'rgba(56, 189, 248, 0.18)' : 'rgba(30, 41, 59, 0.55)',
+      canPrev ? 'rgba(56, 189, 248, 0.58)' : 'rgba(100, 116, 139, 0.28)',
+    );
+    ctx.textAlign = 'center';
+    ctx.font = `700 10px ${FONT_FAMILY}`;
+    ctx.fillStyle = canPrev ? '#bae6fd' : '#64748b';
+    ctx.fillText('◀', prevX + btnW / 2, btnY + btnH / 2);
+    this.hitRects.push({ kind: 'relic_page', delta: -1, x: prevX, y: btnY, w: btnW, h: btnH });
+
+    ctx.textAlign = 'center';
+    ctx.font = `700 10px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(`Pág. ${this.relicPage + 1}/${totalPages}`, pageLabelX + pageLabelW / 2, y + headerStripH / 2);
+
+    fillRoundedRect(
+      ctx,
+      nextX,
+      btnY,
+      btnW,
+      btnH,
+      5,
+      canNext ? 'rgba(56, 189, 248, 0.18)' : 'rgba(30, 41, 59, 0.55)',
+      canNext ? 'rgba(56, 189, 248, 0.58)' : 'rgba(100, 116, 139, 0.28)',
+    );
+    ctx.textAlign = 'center';
+    ctx.font = `700 10px ${FONT_FAMILY}`;
+    ctx.fillStyle = canNext ? '#bae6fd' : '#64748b';
+    ctx.fillText('▶', nextX + btnW / 2, btnY + btnH / 2);
+    this.hitRects.push({ kind: 'relic_page', delta: 1, x: nextX, y: btnY, w: btnW, h: btnH });
+
+    const listY = y + headerStripH + stripGap;
+    const listH = Math.max(60, h - headerStripH - stripGap);
+    const gap = 5;
+    const cardH = Math.min(48, Math.floor((listH - gap * (RELICS_PER_PAGE - 1)) / RELICS_PER_PAGE));
+    const pageStart = this.relicPage * RELICS_PER_PAGE;
+    const pageEnd = Math.min(sorted.length, pageStart + RELICS_PER_PAGE);
+
+    for (let globalIdx = pageStart; globalIdx < pageEnd; globalIdx += 1) {
+      const slot = globalIdx - pageStart;
+      const id = sorted[globalIdx];
       const meta = RELIC_CATALOG[id];
+      const rarityMeta = RARITY_CATALOG[meta.rarity];
       const unlocked = build.unlockedRelics.has(id);
-      const equipped = build.hasRelic(id);
-      const isSelected = this.selectedIndex === i;
+      const isSelected = this.selectedIndex === globalIdx;
 
-      const cy = y + i * (cardH + gap);
+      const cy = listY + slot * (cardH + gap);
       fillRoundedRect(
         ctx,
         x,
@@ -997,88 +1130,85 @@ export class BuildMenuController {
           ? unlocked
             ? 'rgba(30, 41, 59, 0.96)'
             : 'rgba(22, 30, 44, 0.90)'
-          : equipped
-            ? 'rgba(22, 34, 52, 0.90)'
-            : unlocked
-              ? 'rgba(15, 23, 42, 0.84)'
-              : 'rgba(12, 18, 32, 0.62)',
+          : unlocked
+            ? rarityMeta.bg
+            : 'rgba(12, 18, 32, 0.62)',
         isSelected
-          ? meta.color
-          : equipped
-            ? 'rgba(74, 222, 128, 0.45)'
-            : unlocked
-              ? 'rgba(148, 163, 184, 0.28)'
-              : 'rgba(148, 163, 184, 0.14)',
+          ? rarityMeta.color
+          : unlocked
+            ? rarityMeta.border
+            : 'rgba(148, 163, 184, 0.14)',
         isSelected ? 1.6 : 1,
       );
 
-      // Left color stripe (dimmed when locked)
-      fillRoundedRect(
-        ctx,
-        x + 1,
-        cy + 1,
-        5,
-        cardH - 2,
-        3,
-        unlocked ? meta.color : 'rgba(100, 116, 139, 0.55)',
-      );
+      // Left rarity accent bar (dimmed when locked)
+      ctx.save();
+      ctx.globalAlpha = unlocked ? 1 : 0.35;
+      fillRoundedRect(ctx, x + 1, cy + 1, 5, cardH - 2, 3, rarityMeta.color);
+      ctx.restore();
 
-      // Action badge geometry (computed before text so synergy respects pill bounds)
-      const pillW = 92;
+      // Right status badge geometry
+      const pillW = 74;
       const pillH = 22;
-      const pillX = x + w - 12 - pillW;
+      const pillX = x + w - 10 - pillW;
       const pillY = cy + Math.floor((cardH - pillH) / 2);
 
-      // Top line: Name + [TAG] + optional soft synergy
-      const topY = cy + Math.round(cardH * 0.32);
+      // Top line: Name + compact rarity pill + [TAG]
+      const topY = cy + Math.round(cardH * 0.33);
       const bottomY = cy + Math.round(cardH * 0.72);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.font = `700 11.5px ${FONT_FAMILY}`;
-      ctx.fillStyle = equipped ? '#f8fafc' : unlocked ? '#e2e8f0' : '#94a3b8';
+      ctx.fillStyle = unlocked ? '#f8fafc' : '#94a3b8';
       ctx.fillText(meta.name, x + 14, topY);
 
       const nameW = ctx.measureText(meta.name).width;
-      const tagX = x + 21 + nameW;
-      const tagText = `[${meta.tag}]`;
-      ctx.font = `700 8.5px ${FONT_FAMILY}`;
-      ctx.fillStyle = unlocked ? meta.color : 'rgba(148, 163, 184, 0.78)';
-      ctx.fillText(tagText, tagX, topY);
+      const rarityLabel = rarityMeta.label.toUpperCase();
+      ctx.font = `700 8px ${FONT_FAMILY}`;
+      const rarityPillW = Math.ceil(ctx.measureText(rarityLabel).width + 10);
+      const rarityPillH = 14;
+      const rarityPillX = x + 22 + nameW;
+      const rarityPillY = topY - rarityPillH / 2;
 
-      if (meta.synergy) {
-        const tagW = ctx.measureText(tagText).width;
-        const synX = tagX + tagW + 8;
-        ctx.font = `500 9px ${FONT_FAMILY}`;
-        const synW = ctx.measureText(meta.synergy).width;
-        if (synX + synW <= pillX - 8) {
-          ctx.fillStyle = unlocked ? 'rgba(148, 163, 184, 0.78)' : 'rgba(100, 116, 139, 0.65)';
-          ctx.fillText(meta.synergy, synX, topY);
-        }
+      if (rarityPillX + rarityPillW <= pillX - 6) {
+        ctx.save();
+        ctx.globalAlpha = unlocked ? 1 : 0.55;
+        fillRoundedRect(
+          ctx,
+          rarityPillX,
+          rarityPillY,
+          rarityPillW,
+          rarityPillH,
+          4,
+          rarityMeta.bg,
+          rarityMeta.color,
+        );
+        ctx.textAlign = 'center';
+        ctx.fillStyle = rarityMeta.color;
+        ctx.fillText(rarityLabel, rarityPillX + rarityPillW / 2, topY + 0.5);
+        ctx.restore();
       }
 
-      // Bottom line: clean summary (no tradeoff, no orb price)
+      const tagX = rarityPillX + rarityPillW + 7;
+      const tagText = `[${meta.tag}]`;
+      ctx.textAlign = 'left';
+      ctx.font = `700 8.5px ${FONT_FAMILY}`;
+      const tagW = ctx.measureText(tagText).width;
+      if (tagX + tagW <= pillX - 6) {
+        ctx.fillStyle = unlocked ? rarityMeta.color : 'rgba(148, 163, 184, 0.72)';
+        ctx.fillText(tagText, tagX, topY);
+      }
+
+      // Bottom line: clean summary
       ctx.font = `500 9.5px ${FONT_FAMILY}`;
       ctx.fillStyle = unlocked ? '#cbd5e1' : '#64748b';
       ctx.fillText(meta.summary, x + 14, bottomY);
 
-      // Action / source badge
-      let label = 'COFRE JEFE';
-      let fill = 'rgba(251, 191, 36, 0.14)';
-      let stroke = 'rgba(251, 191, 36, 0.58)';
-      let textColor = '#fde68a';
-
-      if (equipped) {
-        label = 'EQUIPADA';
-        fill = 'rgba(34, 197, 94, 0.24)';
-        stroke = 'rgba(74, 222, 128, 0.78)';
-        textColor = '#bbf7d0';
-      } else if (unlocked) {
-        const slotsFull = build.equippedRelics.length >= build.maxRelicSlots;
-        label = slotsFull ? 'LLENO 3/3' : 'EQUIPAR';
-        fill = slotsFull ? 'rgba(100, 116, 139, 0.20)' : 'rgba(56, 189, 248, 0.18)';
-        stroke = slotsFull ? 'rgba(148, 163, 184, 0.42)' : 'rgba(56, 189, 248, 0.65)';
-        textColor = slotsFull ? '#cbd5e1' : '#bae6fd';
-      }
+      // Right badge: ACTIVA (unlocked) / COFRE (locked)
+      const label = unlocked ? 'ACTIVA' : 'COFRE';
+      const fill = unlocked ? 'rgba(34, 197, 94, 0.22)' : 'rgba(30, 41, 59, 0.72)';
+      const stroke = unlocked ? rarityMeta.color : 'rgba(100, 116, 139, 0.45)';
+      const textColor = unlocked ? '#bbf7d0' : '#94a3b8';
 
       fillRoundedRect(ctx, pillX, pillY, pillW, pillH, 6, fill, stroke);
       ctx.textAlign = 'center';
@@ -1086,7 +1216,7 @@ export class BuildMenuController {
       ctx.fillStyle = textColor;
       ctx.fillText(label, pillX + pillW / 2, pillY + pillH / 2);
 
-      this.hitRects.push({ kind: 'item', index: i, x, y: cy, w, h: cardH });
+      this.hitRects.push({ kind: 'item', index: globalIdx, x, y: cy, w, h: cardH });
     }
   }
 
@@ -1278,12 +1408,16 @@ export class BuildMenuController {
     const nextIdx = (idx + dir + TAB_ORDER.length) % TAB_ORDER.length;
     this.activeTab = TAB_ORDER[nextIdx];
     this.selectedIndex = 0;
+    this.relicPage = 0;
     this.setStatus('', 'neutral');
   }
 
   private moveSelection(dir: -1 | 1): void {
     const count = this.getItemCount();
     this.selectedIndex = (this.selectedIndex + dir + count) % count;
+    if (this.activeTab === 'relics') {
+      this.relicPage = Math.floor(this.selectedIndex / RELICS_PER_PAGE);
+    }
   }
 
   private activateSelected(build: PlayerBuild): BuildMenuActionResult {
@@ -1320,19 +1454,18 @@ export class BuildMenuController {
       }
 
       case 'relics': {
-        const relicId: RelicId = RELIC_ORDER[this.selectedIndex] ?? RELIC_ORDER[0];
+        const sorted = this.getSortedRelics(build);
+        const relicId: RelicId = sorted[this.selectedIndex] ?? sorted[0];
         const result = build.toggleRelic(relicId);
-        const meta = RELIC_CATALOG[relicId];
-        if (!result.ok) {
-          this.setStatus(result.reason ?? 'No se pudo equipar', 'error');
-          return { changed: false, close: false, hpDelta: 0, sound: 'error' };
+        if (build.unlockedRelics.has(relicId)) {
+          this.setStatus('Reliquia activa permanentemente', 'neutral');
+          return { changed: false, close: false, hpDelta: 0, sound: 'switch' };
         }
-        if (result.action === 'equipped') {
-          this.setStatus(`${meta.name} equipada`, 'ok');
-          return { changed: true, close: false, hpDelta: result.hpDelta, sound: 'switch' };
-        }
-        this.setStatus(`${meta.name} retirada`, 'neutral');
-        return { changed: true, close: false, hpDelta: result.hpDelta, sound: 'switch' };
+        this.setStatus(
+          result.reason ?? 'Se obtiene en Cofres de Reliquia al despejar arenas',
+          'error',
+        );
+        return { changed: false, close: false, hpDelta: 0, sound: 'error' };
       }
 
       case 'elements': {

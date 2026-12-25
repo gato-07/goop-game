@@ -1,4 +1,4 @@
-import { drawFestiveLightsGarland, drawSnowCapStrip } from './christmasTheme';
+import { drawFestiveLightsGarland, drawGildedFrame, drawSnowCapStrip } from './christmasTheme';
 
 export interface ControlsMappingEntry {
   action: string;
@@ -132,6 +132,8 @@ export function renderControlsPanel(
     1.5,
   );
   ctx.restore();
+
+  drawGildedFrame(ctx, panel.x, panel.y, panel.w, panel.h, 'menu');
 
   drawSnowCapStrip(ctx, panel.x + 12, panel.y, panel.w - 24, 5, 5);
   drawFestiveLightsGarland(

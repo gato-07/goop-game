@@ -554,7 +554,7 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
     expect(normalChoices).toHaveLength(3);
     expect(new Set(normalChoices).size).toBe(3);
 
-    // Boss and challenge chests must NEVER roll common relics
+    // Boss chests are Rare+; challenge chests are Epic+.
     for (const tier of ['boss', 'challenge'] as const) {
       for (let seed = 1; seed <= 40; seed++) {
         const choices = build.rollChestRelicChoices(3, {
@@ -565,7 +565,11 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
         expect(choices).toHaveLength(3);
         expect(new Set(choices).size).toBe(3);
         for (const id of choices) {
-          expect(RELIC_CATALOG[id].rarity).not.toBe('common');
+          const rarity = RELIC_CATALOG[id].rarity;
+          expect(rarity).not.toBe('common');
+          if (tier === 'challenge') {
+            expect(['epic', 'legendary', 'divine']).toContain(rarity);
+          }
         }
       }
     }

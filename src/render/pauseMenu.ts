@@ -1,4 +1,5 @@
 import {
+  drawGildedFrame,
   drawFestiveLightsGarland,
   drawFestiveSnowfall,
   drawSnowCapStrip,
@@ -573,6 +574,8 @@ export class PauseMenuController {
     );
     ctx.restore();
 
+    drawGildedFrame(ctx, panel.x, panel.y, panel.w, panel.h, 'menu');
+
     drawSnowCapStrip(ctx, panel.x + 12, panel.y, panel.w - 24, 5, 5);
     drawFestiveLightsGarland(
       ctx,
@@ -693,6 +696,7 @@ export class PauseMenuController {
       focused ? '#fef08a' : 'rgba(253, 224, 71, 0.5)',
       focused ? 2 : 1.2,
     );
+    drawGildedFrame(ctx, rect.x, rect.y, rect.w, rect.h, 'button', focused ? '#fef08a' : undefined);
 
     ctx.shadowBlur = 0;
     ctx.shadowColor = 'transparent';
@@ -732,6 +736,7 @@ export class PauseMenuController {
     const stroke = focused ? 'rgba(125, 211, 252, 0.9)' : 'rgba(148, 163, 184, 0.34)';
 
     fillRoundedRect(ctx, rect.x, rect.y, rect.w, rect.h, 12, fill, stroke, focused ? 2 : 1.2);
+    drawGildedFrame(ctx, rect.x, rect.y, rect.w, rect.h, 'button', focused ? '#7dd3fc' : undefined);
 
     ctx.shadowBlur = 0;
     ctx.shadowColor = 'transparent';
@@ -765,6 +770,7 @@ export class PauseMenuController {
     const stroke = focused ? 'rgba(251, 113, 133, 0.88)' : 'rgba(244, 63, 94, 0.34)';
 
     fillRoundedRect(ctx, rect.x, rect.y, rect.w, rect.h, 12, fill, stroke, focused ? 2 : 1.2);
+    drawGildedFrame(ctx, rect.x, rect.y, rect.w, rect.h, 'button', focused ? '#fda4af' : '#be4459');
 
     ctx.shadowBlur = 0;
     ctx.shadowColor = 'transparent';

@@ -102,8 +102,11 @@ function computeTelemetryScoreCap(arenaNumber: number, telemetry: RunTelemetry):
   const nonBossUnit = getMaxNonBossUnitScore(arenaNumber);
   const bossUnit = getMaxBossUnitScore(arenaNumber);
   const comboMult = Math.min(3, 1 + Math.floor(telemetry.maxCombo / 4) * 0.5);
+  // enemiesKilled already includes bosses; subtract them before applying the
+  // non-boss estimate so each kill contributes to the cap exactly once.
+  const nonBossKills = telemetry.enemiesKilled - telemetry.bossesKilled;
   const killScore =
-    telemetry.enemiesKilled * nonBossUnit * comboMult +
+    nonBossKills * nonBossUnit * comboMult +
     telemetry.bossesKilled * bossUnit * comboMult;
   const orbScore = telemetry.orbsCollected * ORB_PICKUP_SCORE;
   const clearBonus = getArenaClearScoreBonus(arenaNumber, telemetry.remainingHp);
@@ -111,6 +114,10 @@ function computeTelemetryScoreCap(arenaNumber: number, telemetry: RunTelemetry):
     MAX_VALID_SCORE,
     Math.ceil((killScore + orbScore + clearBonus) * SAFETY_HEADROOM),
   );
+}
+
+function hasConsistentKillCounts(telemetry: RunTelemetry): boolean {
+  return telemetry.bossesKilled <= telemetry.enemiesKilled;
 }
 
 export function validateTelemetry(raw: unknown): ValidationResult<{ telemetry: RunTelemetry }> {
@@ -136,6 +143,9 @@ export function validateTelemetry(raw: unknown): ValidationResult<{ telemetry: R
   }
   if (!isBoundedInt(obj.durationMs, RUN_TOKEN_TTL_MS)) {
     return { ok: false, error: 'Duración de telemetría inválida.' };
+  }
+  if (obj.bossesKilled > obj.enemiesKilled) {
+    return { ok: false, error: 'Los jefes derrotados superan el total de enemigos.' };
   }
 
   return {
@@ -225,6 +235,10 @@ export function verifyArenaCheckpoint(
 ): ValidationResult<{ nextPayload: RunTokenPayload }> {
   const { clearedArena, telemetry } = input;
 
+  if (!hasConsistentKillCounts(telemetry)) {
+    return { ok: false, error: 'Los jefes derrotados superan el total de enemigos.' };
+  }
+
   if (
     typeof clearedArena !== 'number' ||
     !Number.isFinite(clearedArena) ||
@@ -269,6 +283,10 @@ export function verifyFinalScoreSubmission(
   nowMs = Date.now(),
 ): ValidationResult<{ verifiedScore: number }> {
   const { score, arena, outcome, telemetry } = input;
+
+  if (!hasConsistentKillCounts(telemetry)) {
+    return { ok: false, error: 'Los jefes derrotados superan el total de enemigos.' };
+  }
 
   if (
     typeof arena !== 'number' ||

@@ -35,6 +35,7 @@ interface CardLayout {
 
 const FONT_FAMILY = '"Inter", "Segoe UI", system-ui, sans-serif';
 const HINT_TEXT = 'Espacio / R: Reintentar  ·  Esc: Menú principal';
+const DEFEAT_REVEAL_MS = 720;
 
 function roundedRectPath(
   ctx: CanvasRenderingContext2D,
@@ -137,9 +138,13 @@ export function getEndScreenHitRects(viewW: number, viewH: number): EndScreenHit
 
 export class EndScreenController {
   public hoveredButtonId: EndScreenButtonId | null = null;
+  private activeOutcome: boolean | null = null;
+  private outcomeStartedAtMs = 0;
 
   public reset(): void {
     this.hoveredButtonId = null;
+    this.activeOutcome = null;
+    this.outcomeStartedAtMs = 0;
   }
 
   public updateHover(
@@ -179,6 +184,16 @@ export class EndScreenController {
     viewH: number,
     info: EndScreenRenderInfo,
   ): void {
+    const now = Date.now();
+    if (this.activeOutcome !== info.victory) {
+      this.activeOutcome = info.victory;
+      this.outcomeStartedAtMs = now;
+    }
+    const defeatProgress = info.victory
+      ? 1
+      : Math.min(1, Math.max(0, (now - this.outcomeStartedAtMs) / DEFEAT_REVEAL_MS));
+    const easedDefeatProgress = 1 - (1 - defeatProgress) ** 3;
+
     const layout = getCardLayout(viewW, viewH);
     const rects = getEndScreenHitRects(viewW, viewH);
     const retryRect = rects[0];
@@ -204,6 +219,11 @@ export class EndScreenController {
         };
 
     ctx.save();
+    if (!info.victory) {
+      // Keep the defeat state visible from its first frame, then reveal it
+      // smoothly over a short beat so it registers without delaying input.
+      ctx.globalAlpha *= 0.28 + easedDefeatProgress * 0.72;
+    }
     this.renderBackdrop(ctx, viewW, viewH);
 
     // Card shell with glowing accent border (strokes[0]).

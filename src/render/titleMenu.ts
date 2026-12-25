@@ -1,4 +1,5 @@
 import {
+  drawGildedFrame,
   drawFestiveLightsGarland,
   drawFestiveSnowfall,
   drawSantaHat,
@@ -1023,6 +1024,8 @@ export class TitleMenuController {
     );
     ctx.restore();
 
+    drawGildedFrame(ctx, panel.x, panel.y, panel.w, panel.h, 'menu');
+
     drawSnowCapStrip(ctx, panel.x + 12, panel.y, panel.w - 24, 5, 5);
     drawFestiveLightsGarland(
       ctx,
@@ -1275,6 +1278,7 @@ export class TitleMenuController {
       focused ? '#fef08a' : 'rgba(253, 224, 71, 0.55)',
       focused ? 2 : 1.2,
     );
+    drawGildedFrame(ctx, rect.x, rect.y, rect.w, rect.h, 'button', focused ? '#fef08a' : undefined);
 
     ctx.shadowBlur = 0;
     ctx.shadowColor = 'transparent';
@@ -1324,6 +1328,7 @@ export class TitleMenuController {
 
     const stroke = focused ? '#fde047' : 'rgba(187, 247, 208, 0.62)';
     fillRoundedRect(ctx, rect.x, rect.y, rect.w, rect.h, 12, grad, stroke, focused ? 2 : 1.3);
+    drawGildedFrame(ctx, rect.x, rect.y, rect.w, rect.h, 'button', focused ? '#fef08a' : '#86efac');
 
     ctx.shadowBlur = 0;
     ctx.shadowColor = 'transparent';
@@ -1377,6 +1382,15 @@ export class TitleMenuController {
       fill,
       stroke,
       focused && !disabled ? 2 : 1.2,
+    );
+    drawGildedFrame(
+      ctx,
+      rect.x,
+      rect.y,
+      rect.w,
+      rect.h,
+      'button',
+      focused && !disabled ? '#7dd3fc' : 'rgba(203, 213, 225, 0.42)',
     );
 
     ctx.shadowBlur = 0;

@@ -421,14 +421,14 @@ describe('5-rarity, 20-relic passive catalog & weights', () => {
     });
     expect(getRarityWeights(1, 'challenge')).toEqual({
       common: 0,
-      rare: 8,
+      rare: 0,
       epic: 34,
       legendary: 36,
       divine: 22,
     });
   });
 
-  it('rollChestRelicChoices supports legacy rng callback, options object, zero-weight fallback, and exhausted pool', () => {
+  it('rollChestRelicChoices supports legacy rng, options, and tier-safe exhausted pools', () => {
     const build = new PlayerBuild();
 
     // Legacy rng callback
@@ -446,7 +446,7 @@ describe('5-rarity, 20-relic passive catalog & weights', () => {
     expect(new Set(challengeRoll).size).toBe(3);
     expect(RELIC_CATALOG[challengeRoll[0]].rarity).toBe('divine');
 
-    // Zero-weight fallback: unlock all non-common relics, roll boss tier (common weight = 0)
+    // Boss chests never fall back to common relics when the eligible pool is exhausted.
     const fallbackBuild = new PlayerBuild();
     for (const id of RELIC_ORDER) {
       if (RELIC_CATALOG[id].rarity !== 'common') {
@@ -458,11 +458,18 @@ describe('5-rarity, 20-relic passive catalog & weights', () => {
       tier: 'boss',
       rng: () => 0.1,
     });
-    expect(fallbackChoices).toHaveLength(3);
-    expect(new Set(fallbackChoices).size).toBe(3);
-    for (const id of fallbackChoices) {
-      expect(RELIC_CATALOG[id].rarity).toBe('common');
+    expect(fallbackChoices).toEqual([]);
+
+    // Challenge chests require Epic+; remaining Rare/Common items are not eligible.
+    const challengeFallbackBuild = new PlayerBuild();
+    for (const id of RELIC_ORDER) {
+      if (['epic', 'legendary', 'divine'].includes(RELIC_CATALOG[id].rarity)) {
+        challengeFallbackBuild.unlockRelic(id);
+      }
     }
+    expect(
+      challengeFallbackBuild.rollChestRelicChoices(3, { tier: 'challenge', rng: () => 0.1 }),
+    ).toEqual([]);
 
     // All 20 owned returns []
     for (const id of RELIC_ORDER) {

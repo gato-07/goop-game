@@ -1,6 +1,6 @@
 import { RARITY_CATALOG, RELIC_CATALOG, RELIC_ORDER } from '../systems/stats';
 import type { ChestRewardTier, PlayerBuild, RelicId } from '../systems/stats';
-import { drawFestiveLightsGarland, drawSnowCapStrip } from './christmasTheme';
+import { drawFestiveLightsGarland, drawGildedFrame, drawSnowCapStrip } from './christmasTheme';
 
 export const BOSS_CHEST_FALLBACK_ORBS = 75;
 
@@ -1785,6 +1785,7 @@ export class RelicChestModal {
       palette.modalBorder,
       2,
     );
+    drawGildedFrame(ctx, panelX, panelY, panelW, panelH, 'ingame', palette.modalBorder);
 
     // Snow cap & festive lights garland across top edge
     drawSnowCapStrip(ctx, panelX + 12, panelY, panelW - 24, compact ? 4 : 6, 5);
@@ -1813,7 +1814,7 @@ export class RelicChestModal {
     ctx.font = `600 ${compact ? 9 : 11.5}px ${FONT_FAMILY}`;
     ctx.fillStyle = palette.modalSubtitle;
     const slotText = this.fallbackMode
-      ? `¡Colección completa (${totalRelics}/${totalRelics})! · Recibe recompensa extra`
+      ? this.getFallbackStatus(build, totalRelics)
       : compact
         ? `Activas: ${build.equippedRelics.length}/${build.maxRelicSlots} · Colección pasiva`
         : `Reliquias activas: ${build.equippedRelics.length}/${build.maxRelicSlots} · Colección pasiva permanente`;
@@ -1833,7 +1834,16 @@ export class RelicChestModal {
     const bodyH = panelH - headerH - footerH - (compact ? 14 : 24);
 
     if (this.fallbackMode) {
-      this.renderFallbackCard(ctx, bodyX, bodyY, bodyW, bodyH, totalRelics, compact, pulse);
+      this.renderFallbackCard(
+        ctx,
+        bodyX,
+        bodyY,
+        bodyW,
+        bodyH,
+        this.getFallbackStatus(build, totalRelics),
+        compact,
+        pulse,
+      );
     } else {
       this.renderRelicCards(ctx, bodyX, bodyY, bodyW, bodyH, compact, pulse);
     }
@@ -1868,7 +1878,7 @@ export class RelicChestModal {
     y: number,
     w: number,
     h: number,
-    totalRelics: number,
+    statusText: string,
     compact: boolean,
     pulse: number,
   ): void {
@@ -1921,11 +1931,7 @@ export class RelicChestModal {
 
     ctx.font = `600 ${compact ? 10 : 12.5}px ${FONT_FAMILY}`;
     ctx.fillStyle = '#fde68a';
-    ctx.fillText(
-      `¡Colección completa (${totalRelics}/${totalRelics})!`,
-      emblemX,
-      cy + (compact ? 116 : 162),
-    );
+    ctx.fillText(statusText, emblemX, cy + (compact ? 116 : 162));
 
     const btnW = Math.min(240, cardW - 28);
     const btnH = compact ? 30 : 38;
@@ -1947,6 +1953,13 @@ export class RelicChestModal {
     ctx.fillText('RECOGER TESORO [ENTER]', emblemX, btnY + btnH / 2);
 
     this.hitRects.push({ kind: 'fallback', index: 0, x: cx, y: cy, w: cardW, h: cardH });
+  }
+
+  private getFallbackStatus(build: PlayerBuild, totalRelics: number): string {
+    if (build.unlockedRelics.size >= totalRelics) {
+      return `¡Colección completa (${totalRelics}/${totalRelics})! · Recibe recompensa extra`;
+    }
+    return '¡Sin reliquias elegibles! · Recibe recompensa extra';
   }
 
   private renderRelicCards(

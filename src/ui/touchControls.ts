@@ -123,6 +123,16 @@ export function isTouchCapableDevice(): boolean {
   return false;
 }
 
+function prefersTouchControlsByDefault(): boolean {
+  if (!isTouchCapableDevice() || typeof window === 'undefined') return false;
+  if (typeof window.matchMedia === 'function') {
+    const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+    const hoverUnavailable = window.matchMedia('(hover: none)').matches;
+    return coarsePointer && hoverUnavailable;
+  }
+  return Math.max(window.innerWidth, window.innerHeight) <= 900;
+}
+
 export class TouchControlsController {
   private sink: TouchInputSink | null = null;
   private displayMode: TouchDisplayMode = 'auto';
@@ -177,6 +187,11 @@ export class TouchControlsController {
     this.btnShoot = document.getElementById('touch-btn-shoot');
     this.btnMute = document.getElementById('touch-btn-mute');
 
+    this.setButtonGlyph(this.btnAttack, '⚔');
+    this.setButtonGlyph(this.btnSpecial, '✦');
+    this.setButtonGlyph(this.btnDash, '⚡');
+    this.setButtonGlyph(this.btnShoot, '➤');
+
     this.buttons = [];
     this.registerButton('touch-btn-attack', 'melee', null);
     this.registerButton('touch-btn-shoot', 'shoot', SHOOT_REPEAT_MS);
@@ -197,7 +212,7 @@ export class TouchControlsController {
     this.bindJoystickEvents(usePointerEvents);
     this.bindButtonEvents(usePointerEvents);
 
-    if (isTouchCapableDevice()) {
+    if (prefersTouchControlsByDefault()) {
       this.touchDetected = true;
     }
     this.applyDisplayMode();
@@ -285,6 +300,10 @@ export class TouchControlsController {
     if (this.weaponLabel) {
       this.weaponLabel.textContent = WEAPON_LABELS[state.weapon];
     }
+    this.btnWeapon?.setAttribute('aria-label', `Cambiar arma: ${WEAPON_LABELS[state.weapon]}`);
+    this.btnAttack?.setAttribute('aria-label', `Atacar con ${WEAPON_LABELS[state.weapon]}`);
+    this.btnDash?.setAttribute('aria-label', 'Dash evasivo');
+    this.btnShoot?.setAttribute('aria-label', 'Disparar proyectil Goop');
 
     if (this.btnWeapon) {
       const onlyOneUnlocked =
@@ -297,9 +316,15 @@ export class TouchControlsController {
     const effectiveCooldownSec = state.magicCooldownSec ?? state.specialCooldownSec;
 
     if (this.specialLabel) {
-      this.specialLabel.textContent = state.magicElement
-        ? MAGIC_ELEMENT_LABELS[state.magicElement]
-        : SPECIAL_LABELS[state.weapon];
+      this.specialLabel.textContent = '✦';
+      this.specialLabel.classList.add('touch-symbol');
+    }
+    if (this.btnSpecial) {
+      const specialName = state.magicElement
+        ? `Magia elemental ${MAGIC_ELEMENT_LABELS[state.magicElement]}`
+        : `Ataque cargado ${SPECIAL_LABELS[state.weapon]}`;
+      this.btnSpecial.setAttribute('aria-label', specialName);
+      this.btnSpecial.title = specialName;
     }
 
     if (this.specialCd) {
@@ -357,10 +382,18 @@ export class TouchControlsController {
     });
   }
 
+  private setButtonGlyph(button: HTMLElement | null, glyph: string): void {
+    const mainLabel = button?.querySelector<HTMLElement>('.touch-btn-main');
+    if (mainLabel) {
+      mainLabel.textContent = glyph;
+      mainLabel.classList.add('touch-symbol');
+    }
+  }
+
   private computeMobileActive(): boolean {
     if (this.displayMode === 'on') return true;
     if (this.displayMode === 'off') return false;
-    return this.touchDetected || isTouchCapableDevice();
+    return this.touchDetected || prefersTouchControlsByDefault();
   }
 
   private applyDisplayMode(forceResetWhenInactive = false): void {
@@ -370,7 +403,10 @@ export class TouchControlsController {
     this.mobileActive = this.computeMobileActive();
 
     if (typeof document !== 'undefined') {
-      document.body?.classList.toggle('mobile-view', this.mobileActive);
+      document.body?.classList.toggle(
+        'mobile-view',
+        this.mobileActive || prefersTouchControlsByDefault(),
+      );
     }
 
     if (this.mobileActive && this.displayMode === 'auto') {

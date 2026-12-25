@@ -664,7 +664,7 @@ export function getRarityWeights(
   tier: ChestRewardTier,
 ): Record<RelicRarity, number> {
   if (tier === 'challenge') {
-    return { common: 0, rare: 8, epic: 34, legendary: 36, divine: 22 };
+    return { common: 0, rare: 0, epic: 34, legendary: 36, divine: 22 };
   }
   if (tier === 'boss') {
     if (arenaNumber <= 5) {
@@ -920,6 +920,12 @@ export class PlayerBuild {
       if (!this.unlockedRelics.has(id)) {
         availableByRarity[RELIC_CATALOG[id].rarity].push(id);
       }
+    }
+    if (tier !== 'normal') {
+      availableByRarity.common = [];
+    }
+    if (tier === 'challenge') {
+      availableByRarity.rare = [];
     }
 
     const chosen: RelicId[] = [];

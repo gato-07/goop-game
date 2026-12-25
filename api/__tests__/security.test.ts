@@ -806,10 +806,54 @@ describe('API security & anti-tamper hardening', () => {
     expect(Number(limitedUserRes.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
   });
 
-  it('allows one optional Red Boss Orb kill on arena 1 and rejects bossesKilled > 1 with 422', async () => {
+  it('allows one optional Red Boss Orb kill but rejects inconsistent and inflated boss telemetry', async () => {
     const cookie = makeCookie('Caski', 'caski');
     const run = await startRunFor(cookie);
     vi.advanceTimersByTime(MIN_ARENA_CLEAR_MS + 1000);
+
+    const impossibleBossCountRes = await scoresPost(
+      new Request('https://goop.vercel.app/api/scores', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({
+          score: 0,
+          arena: 1,
+          outcome: 'gameover',
+          runToken: run.runToken,
+          telemetry: {
+            enemiesKilled: 1,
+            bossesKilled: 2,
+            orbsCollected: 0,
+            remainingHp: 200,
+            maxCombo: 0,
+            durationMs: MIN_ARENA_CLEAR_MS + 1000,
+          },
+        }),
+      }),
+    );
+    expect(impossibleBossCountRes.status).toBe(400);
+
+    const doubleCountedBossScoreRes = await scoresPost(
+      new Request('https://goop.vercel.app/api/scores', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({
+          score: 11000,
+          arena: 1,
+          outcome: 'gameover',
+          runToken: run.runToken,
+          telemetry: {
+            enemiesKilled: 2,
+            bossesKilled: 1,
+            orbsCollected: 0,
+            remainingHp: 0,
+            maxCombo: 5000,
+            durationMs: MIN_ARENA_CLEAR_MS + 1000,
+          },
+        }),
+      }),
+    );
+    expect(doubleCountedBossScoreRes.status).toBe(422);
 
     const tooManyBossesRes = await scoresPost(
       new Request('https://goop.vercel.app/api/scores', {

@@ -889,6 +889,14 @@ body.mobile-view .touch-btn-special .touch-btn-main {
   font-size: 0.52rem;
 }
 
+body.mobile-view .touch-btn-main.touch-symbol {
+  font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', 'Apple Symbols', sans-serif;
+  font-size: clamp(1.35rem, 5.4vw, 1.8rem);
+  line-height: 1;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 body.mobile-view .touch-btn-shoot {
   border-color: rgba(56, 189, 248, 0.78);
   background: radial-gradient(circle at 35% 28%, rgba(56, 189, 248, 0.36), rgba(12, 74, 110, 0.88) 75%, rgba(8, 47, 73, 0.94));
@@ -968,10 +976,12 @@ body.mobile-view .touch-btn.no-energy {
   }
 
   body.mobile-view .game-shell {
-    width: min(100%, calc(48vh * 16 / 9));
-    width: min(100%, calc(48dvh * 16 / 9));
-    max-height: 48vh;
-    max-height: 48dvh;
+    /* Slightly zoom the landscape game frame on portrait phones. The outer
+       app clips the small side overhang so gameplay stays centered. */
+    width: min(108vw, calc(54vh * 16 / 9));
+    width: min(108vw, calc(54dvh * 16 / 9));
+    max-height: 54vh;
+    max-height: 54dvh;
     flex: 0 0 auto;
     align-self: center;
     border-radius: 0;
@@ -999,6 +1009,22 @@ body.mobile-view .touch-btn.no-energy {
       radial-gradient(circle at 82% 65%, rgba(34, 197, 94, 0.1), transparent 55%),
       linear-gradient(180deg, #0f2032 0%, #0b1624 60%, #080d16 100%);
     border-top: 1px solid rgba(226, 232, 240, 0.2);
+  }
+
+  /* Reserve the same portrait control deck while controls are switched off,
+     so changing the setting does not resize or reposition the game canvas. */
+  body.mobile-view #touch-controls.hidden {
+    display: grid !important;
+    flex: 1 1 auto;
+    position: relative;
+    width: 100%;
+    min-height: 0;
+    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(128px, 43%) 1fr;
+    gap: 6px;
+    padding: 10px 10px max(12px, env(safe-area-inset-bottom));
+    visibility: hidden;
+    pointer-events: none;
   }
 
   body.mobile-view .touch-top-bar {

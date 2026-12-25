@@ -211,7 +211,7 @@ describe('RelicChestModal', () => {
     expect(challengeMock.texts.some((t) => t.includes('LLENO'))).toBe(false);
   });
 
-  it('supports fallbackMode with +75 Orbes and 20/20 collection message', () => {
+  it('shows a tier-safe fallback message and +75 Orbes when no relics are eligible', () => {
     const modal = new RelicChestModal();
     const build = new PlayerBuild();
     const { ctx, texts } = createMinimalCanvasMock();
@@ -229,11 +229,22 @@ describe('RelicChestModal', () => {
 
     expect(() => modal.render(ctx, 960, 540, build, 1.5)).not.toThrow();
     expect(texts).toContain('+75 Orbes + Curación Completa');
-    expect(texts).toContain('¡Colección completa (20/20)!');
+    expect(texts).toContain('¡Sin reliquias elegibles! · Recibe recompensa extra');
     expect(modal.updateHover(480, 290)).toBe(true);
     expect(modal.handleClick(480, 290)).toEqual({ action: 'claim_fallback' });
     expect(modal.updateHover(5, 5)).toBe(false);
     expect(modal.handleClick(5, 5)).toEqual({ action: 'none' });
+  });
+
+  it('labels the fallback as a full collection only when all 20 relics are owned', () => {
+    const modal = new RelicChestModal();
+    const build = new PlayerBuild();
+    for (const relicId of RELIC_ORDER) build.unlockRelic(relicId);
+    const { ctx, texts } = createMinimalCanvasMock();
+
+    modal.open([], 'normal');
+    expect(() => modal.render(ctx, 960, 540, build, 1.5)).not.toThrow();
+    expect(texts).toContain('¡Colección completa (20/20)! · Recibe recompensa extra');
   });
 
   it('handles hover and click on rendered cards on desktop and narrow 480x320 mobile viewports', () => {

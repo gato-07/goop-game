@@ -5,6 +5,82 @@ export const CHRISTMAS_LIGHTS_COLORS = [
   '#38bdf8',
 ] as const;
 
+export type GildedFrameVariant = 'menu' | 'button' | 'ingame';
+
+/**
+ * Draws a layered, block-cut gold frame around an existing panel or button.
+ * The panel fill stays owned by the caller so this can wrap different surfaces.
+ */
+export function drawGildedFrame(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  variant: GildedFrameVariant = 'menu',
+  accentColor?: string,
+): void {
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width < 12 ||
+    height < 12 ||
+    typeof ctx.strokeRect !== 'function'
+  ) {
+    return;
+  }
+
+  const scale = Math.max(0.58, Math.min(1.2, Math.min(width, height) / 360));
+  const isMenu = variant === 'menu';
+  const isButton = variant === 'button';
+  const shadowWidth = (isMenu ? 8 : isButton ? 4 : 3) * scale;
+  const baseWidth = (isMenu ? 5.5 : isButton ? 3 : 2.2) * scale;
+  const highlightWidth = (isMenu ? 2.4 : isButton ? 1.5 : 1.1) * scale;
+  const highlight = accentColor ?? (isMenu || isButton ? '#facc15' : 'rgba(250, 204, 21, 0.78)');
+
+  ctx.save();
+  ctx.lineJoin = 'miter';
+  ctx.lineCap = 'square';
+
+  // A small lower-right offset creates the dark, dimensional backing edge.
+  ctx.strokeStyle = isButton ? 'rgba(69, 30, 8, 0.86)' : 'rgba(45, 24, 10, 0.92)';
+  ctx.lineWidth = shadowWidth;
+  ctx.strokeRect(x + (isMenu ? 2.5 : 1.5), y + (isMenu ? 3 : 2), width, height);
+
+  // Bronze foundation and warm gold bevel.
+  ctx.strokeStyle = isMenu ? '#7c4a12' : isButton ? '#8a5711' : 'rgba(124, 74, 18, 0.82)';
+  ctx.lineWidth = baseWidth;
+  ctx.strokeRect(x, y, width, height);
+  ctx.strokeStyle = isMenu ? '#d18b1a' : isButton ? '#c17b12' : 'rgba(209, 139, 26, 0.88)';
+  ctx.lineWidth = Math.max(1, baseWidth * 0.58);
+  ctx.strokeRect(x + 1.2, y + 1.2, width - 2.4, height - 2.4);
+
+  // Crisp top and left glints echo the reference's raised metallic rim.
+  ctx.strokeStyle = highlight;
+  ctx.lineWidth = highlightWidth;
+  ctx.beginPath();
+  ctx.moveTo(x + 10 * scale, y + 1.6 * scale);
+  ctx.lineTo(x + width - 10 * scale, y + 1.6 * scale);
+  ctx.moveTo(x + 1.6 * scale, y + 10 * scale);
+  ctx.lineTo(x + 1.6 * scale, y + height - 10 * scale);
+  ctx.stroke();
+
+  // Tiny stepped corner caps give the border a crafted, pixel-cut silhouette.
+  if (isMenu) {
+    const cap = Math.max(3, 5 * scale);
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillRect(x + 7 * scale, y - 0.5 * scale, cap, Math.max(1, 1.5 * scale));
+    ctx.fillRect(x - 0.5 * scale, y + 7 * scale, Math.max(1, 1.5 * scale), cap);
+    ctx.fillStyle = '#6b3c10';
+    ctx.fillRect(x + width - (7 + cap) * scale, y + height - 0.5 * scale, cap, Math.max(1, 1.5 * scale));
+    ctx.fillRect(x + width - 0.5 * scale, y + height - (7 + cap) * scale, Math.max(1, 1.5 * scale), cap);
+  }
+
+  ctx.restore();
+}
+
 export interface SantaHatOptions {
   x: number;
   y: number;

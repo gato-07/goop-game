@@ -19,7 +19,7 @@ import type {
   RelicId,
   WeaponSlot,
 } from '../systems/stats';
-import { drawFestiveLightsGarland, drawSnowCapStrip } from './christmasTheme';
+import { drawFestiveLightsGarland, drawGildedFrame, drawSnowCapStrip } from './christmasTheme';
 import {
   drawElementIcon,
   drawOrbCoinIcon,
@@ -290,6 +290,8 @@ export class BuildMenuController {
       'rgba(248, 113, 113, 0.44)',
       1.5,
     );
+
+    drawGildedFrame(ctx, panelX, panelY, panelW, panelH, 'ingame');
 
     drawSnowCapStrip(ctx, panelX + 12, panelY, panelW - 24, 5, 5);
     drawFestiveLightsGarland(

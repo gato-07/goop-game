@@ -1,4 +1,10 @@
 import {
+  drawFestiveLightsGarland,
+  drawFestiveSnowfall,
+  drawSantaHat,
+  drawSnowCapStrip,
+} from './christmasTheme';
+import {
   getControlsHitRects,
   getControlsPanelLayout,
   renderControlsPanel,
@@ -723,9 +729,9 @@ export class TitleMenuController {
     worldTime: number,
   ): void {
     const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
-    bgGrad.addColorStop(0, 'rgba(6, 10, 22, 0.78)');
-    bgGrad.addColorStop(0.48, 'rgba(9, 14, 28, 0.62)');
-    bgGrad.addColorStop(1, 'rgba(5, 8, 18, 0.86)');
+    bgGrad.addColorStop(0, 'rgba(6, 14, 28, 0.80)');
+    bgGrad.addColorStop(0.48, 'rgba(10, 22, 36, 0.64)');
+    bgGrad.addColorStop(1, 'rgba(6, 12, 22, 0.88)');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
@@ -739,12 +745,16 @@ export class TitleMenuController {
       viewH * 0.34,
       glowRadius,
     );
-    centerGlow.addColorStop(0, 'rgba(245, 158, 11, 0.22)');
-    centerGlow.addColorStop(0.45, 'rgba(217, 119, 6, 0.09)');
+    centerGlow.addColorStop(0, 'rgba(220, 38, 38, 0.22)');
+    centerGlow.addColorStop(0.42, 'rgba(245, 158, 11, 0.14)');
     centerGlow.addColorStop(1, 'rgba(15, 23, 42, 0)');
     ctx.fillStyle = centerGlow;
     ctx.fillRect(0, 0, viewW, viewH);
 
+    // Subtle winter holiday snowfall
+    drawFestiveSnowfall(ctx, viewW, viewH, worldTime, 46);
+
+    // Subtle warm festive twinkling sparks
     for (let i = 0; i < PARTICLES.length; i += 1) {
       const p = PARTICLES[i];
       const yNorm = (p.baseY - worldTime * p.speedY) % 1;
@@ -754,13 +764,25 @@ export class TitleMenuController {
       const twinkle = 0.65 + 0.35 * Math.sin(worldTime * 2.1 + p.phase * 1.7);
 
       ctx.save();
-      ctx.globalAlpha = p.alpha * twinkle;
-      ctx.fillStyle = p.color;
+      ctx.globalAlpha = p.alpha * 0.7 * twinkle;
+      ctx.fillStyle = i % 2 === 0 ? '#fde047' : '#ef4444';
       ctx.beginPath();
-      ctx.arc(px, py, p.radius, 0, Math.PI * 2);
+      ctx.arc(px, py, p.radius * 0.85, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
+
+    // Twinkling Christmas lights garland draped along top of screen
+    drawFestiveLightsGarland(
+      ctx,
+      18,
+      12,
+      viewW - 18,
+      12,
+      Math.max(10, Math.floor(viewW / 44)),
+      worldTime,
+      { sag: 12 },
+    );
   }
 
   private renderLogo(
@@ -783,14 +805,25 @@ export class TitleMenuController {
     ctx.shadowBlur = 26;
 
     const logoGrad = ctx.createLinearGradient(0, logoY - fontSize * 0.5, 0, logoY + fontSize * 0.5);
-    logoGrad.addColorStop(0, '#fef3c7');
-    logoGrad.addColorStop(0.55, '#fbbf24');
-    logoGrad.addColorStop(1, '#d97706');
+    logoGrad.addColorStop(0, '#ffffff');
+    logoGrad.addColorStop(0.5, '#fde68a');
+    logoGrad.addColorStop(1, '#f59e0b');
     ctx.fillStyle = logoGrad;
     ctx.fillText('GOOP', centerX, logoY + floatOffset);
 
     ctx.shadowBlur = 0;
     ctx.shadowColor = 'transparent';
+
+    // Festive Santa hat perched jauntily over the top-left of GOOP logo
+    drawSantaHat(ctx, {
+      x: centerX - fontSize * 0.92,
+      y: logoY - fontSize * 0.34 + floatOffset,
+      width: fontSize * 0.72,
+      height: fontSize * 0.56,
+      tilt: -0.24,
+      droop: Math.sin(worldTime * 2.4) * 3,
+      withHolly: true,
+    });
 
     if (showSubtitle) {
       const ruleHalfW = Math.min(130, viewW * 0.22);
@@ -801,16 +834,16 @@ export class TitleMenuController {
         centerX + ruleHalfW,
         ruleY,
       );
-      ruleGrad.addColorStop(0, 'rgba(251, 191, 36, 0)');
-      ruleGrad.addColorStop(0.5, 'rgba(251, 191, 36, 0.65)');
-      ruleGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ruleGrad.addColorStop(0, 'rgba(239, 68, 68, 0)');
+      ruleGrad.addColorStop(0.5, 'rgba(250, 204, 21, 0.78)');
+      ruleGrad.addColorStop(1, 'rgba(34, 197, 94, 0)');
       ctx.fillStyle = ruleGrad;
       ctx.fillRect(centerX - ruleHalfW, ruleY, ruleHalfW * 2, 1.5);
 
       ctx.font = `500 ${viewW < 520 ? 11.5 : 14}px ${FONT_FAMILY}`;
-      ctx.fillStyle = '#cbd5e1';
+      ctx.fillStyle = '#e2e8f0';
       ctx.fillText(
-        'Acción Cenital · Sobrevive a las oleadas del Gloom',
+        'Edición Navidad · Sobrevive a las oleadas del Gloom',
         centerX,
         ruleY + (fontSize <= 44 ? 13 : 20),
       );
@@ -984,11 +1017,23 @@ export class TitleMenuController {
       panel.w,
       panel.h,
       16,
-      'rgba(12, 18, 34, 0.95)',
-      'rgba(251, 191, 36, 0.38)',
+      'rgba(10, 20, 34, 0.95)',
+      'rgba(248, 113, 113, 0.48)',
       1.5,
     );
     ctx.restore();
+
+    drawSnowCapStrip(ctx, panel.x + 12, panel.y, panel.w - 24, 5, 5);
+    drawFestiveLightsGarland(
+      ctx,
+      panel.x + 26,
+      panel.y + 4,
+      panel.x + panel.w - 26,
+      panel.y + 4,
+      Math.max(8, Math.floor(panel.w / 56)),
+      0.8,
+      { sag: 3, bulbRadius: 2.3 },
+    );
 
     const compact = viewH < 400;
     const centerX = viewW / 2;
@@ -1202,7 +1247,7 @@ export class TitleMenuController {
 
     if (focused) {
       const pulse = 0.8 + 0.2 * Math.sin(worldTime * 4.5);
-      ctx.shadowColor = `rgba(251, 191, 36, ${(0.55 * pulse).toFixed(2)})`;
+      ctx.shadowColor = `rgba(239, 68, 68, ${(0.58 * pulse).toFixed(2)})`;
       ctx.shadowBlur = 22;
     } else {
       ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
@@ -1211,12 +1256,12 @@ export class TitleMenuController {
 
     const grad = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.h);
     if (focused) {
-      grad.addColorStop(0, '#fcd34d');
-      grad.addColorStop(0.5, '#f59e0b');
-      grad.addColorStop(1, '#d97706');
+      grad.addColorStop(0, '#ef4444');
+      grad.addColorStop(0.5, '#dc2626');
+      grad.addColorStop(1, '#991b1b');
     } else {
-      grad.addColorStop(0, '#eab308');
-      grad.addColorStop(1, '#b45309');
+      grad.addColorStop(0, '#dc2626');
+      grad.addColorStop(1, '#7f1d1d');
     }
 
     fillRoundedRect(
@@ -1227,7 +1272,7 @@ export class TitleMenuController {
       rect.h,
       12,
       grad,
-      focused ? '#fef3c7' : 'rgba(254, 243, 199, 0.45)',
+      focused ? '#fef08a' : 'rgba(253, 224, 71, 0.55)',
       focused ? 2 : 1.2,
     );
 
@@ -1239,11 +1284,11 @@ export class TitleMenuController {
     ctx.textAlign = 'center';
 
     ctx.font = `700 ${rect.h <= 32 ? 13 : 16}px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#fef08a';
     ctx.fillText('▶', rect.x + 34, midY + 0.5);
 
     ctx.font = `800 ${rect.h <= 32 ? 15 : 17}px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#0b1120';
+    ctx.fillStyle = '#fffbeb';
     ctx.fillText(label, rect.x + rect.w / 2 + 8, midY);
 
     ctx.restore();
@@ -1260,7 +1305,7 @@ export class TitleMenuController {
 
     if (focused) {
       const pulse = 0.8 + 0.2 * Math.sin(worldTime * 4.2);
-      ctx.shadowColor = `rgba(34, 211, 238, ${(0.45 * pulse).toFixed(2)})`;
+      ctx.shadowColor = `rgba(34, 197, 94, ${(0.5 * pulse).toFixed(2)})`;
       ctx.shadowBlur = 18;
     } else {
       ctx.shadowColor = 'rgba(0, 0, 0, 0.32)';
@@ -1269,15 +1314,15 @@ export class TitleMenuController {
 
     const grad = ctx.createLinearGradient(rect.x, rect.y, rect.x + rect.w, rect.y + rect.h);
     if (focused) {
-      grad.addColorStop(0, 'rgba(13, 148, 136, 0.94)');
-      grad.addColorStop(0.55, 'rgba(8, 145, 178, 0.94)');
-      grad.addColorStop(1, 'rgba(14, 116, 144, 0.94)');
+      grad.addColorStop(0, '#16a34a');
+      grad.addColorStop(0.55, '#15803d');
+      grad.addColorStop(1, '#166534');
     } else {
-      grad.addColorStop(0, 'rgba(15, 42, 52, 0.92)');
-      grad.addColorStop(1, 'rgba(12, 50, 58, 0.92)');
+      grad.addColorStop(0, 'rgba(20, 83, 45, 0.94)');
+      grad.addColorStop(1, 'rgba(22, 101, 52, 0.94)');
     }
 
-    const stroke = focused ? 'rgba(103, 232, 249, 0.95)' : 'rgba(45, 212, 191, 0.55)';
+    const stroke = focused ? '#fde047' : 'rgba(187, 247, 208, 0.62)';
     fillRoundedRect(ctx, rect.x, rect.y, rect.w, rect.h, 12, grad, stroke, focused ? 2 : 1.3);
 
     ctx.shadowBlur = 0;
@@ -1288,11 +1333,11 @@ export class TitleMenuController {
     ctx.textAlign = 'center';
 
     ctx.font = `700 ${rect.h <= 32 ? 12.5 : 15}px ${FONT_FAMILY}`;
-    ctx.fillStyle = focused ? '#ccfbf1' : '#5eead4';
+    ctx.fillStyle = focused ? '#fef08a' : '#86efac';
     ctx.fillText('◈', rect.x + 34, midY + 0.5);
 
     ctx.font = `800 ${rect.h <= 32 ? 14 : rect.h < 40 ? 15 : 16}px ${FONT_FAMILY}`;
-    ctx.fillStyle = focused ? '#f0fdfa' : '#ccfbf1';
+    ctx.fillStyle = focused ? '#f0fdf4' : '#dcfce7';
     ctx.fillText(label, rect.x + rect.w / 2 + 6, midY);
 
     ctx.restore();

@@ -1,4 +1,5 @@
 import type { PickupKind, Rect, Vec2 } from '../engine/types';
+import { drawHollySprig, drawSnowflakeGlyph } from '../render/christmasTheme';
 
 export class Pickup {
   public readonly kind: PickupKind;
@@ -126,6 +127,22 @@ export class Pickup {
     ctx.lineWidth = 0.9;
     ctx.stroke();
 
+    // Festive crimson equatorial band on golden Christmas ornament bauble
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.82)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, 7.1, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+
+    // Metallic ornament crown cap & hanging ring on top
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(-2.4, -9.6, 4.8, 2.8);
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(0, -11, 1.8, 0, Math.PI * 2);
+    ctx.stroke();
+
     // Inner swirl / facet gleam
     ctx.save();
     ctx.rotate(-this.animTime * 0.9);
@@ -229,6 +246,9 @@ export class Pickup {
     ctx.beginPath();
     ctx.arc(4.1, -5.6, 1.05, 0, Math.PI * 2);
     ctx.fill();
+
+    // Tiny green holly leaf & crimson berries at top heart cleft
+    drawHollySprig(ctx, 0, -7.5, 0.55);
 
     ctx.restore();
   }
@@ -371,5 +391,10 @@ export class Pickup {
       ctx.arc(mx - 0.3, my - 0.3, 0.8, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // Crisp icy frost-star glints framing the energy crystal
+    const frostAlpha = 0.55 + Math.sin(this.animTime * 2.4) * 0.35;
+    drawSnowflakeGlyph(ctx, -9, -7, 4.2, frostAlpha, '#e0f2fe');
+    drawSnowflakeGlyph(ctx, 9, 6, 3.6, frostAlpha * 0.85, '#bae6fd');
   }
 }

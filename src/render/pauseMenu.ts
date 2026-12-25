@@ -1,3 +1,8 @@
+import {
+  drawFestiveLightsGarland,
+  drawFestiveSnowfall,
+  drawSnowCapStrip,
+} from './christmasTheme';
 import { getControlsHitRects, renderControlsPanel } from './controlsPanel';
 import {
   type SettingsChange,
@@ -500,7 +505,7 @@ export class PauseMenuController {
     const rects = getPauseHitRects(this.view, viewW, viewH);
 
     ctx.save();
-    this.renderBackdrop(ctx, viewW, viewH);
+    this.renderBackdrop(ctx, viewW, viewH, worldTime);
 
     if (this.view === 'main') {
       this.renderMainView(ctx, viewW, viewH, worldTime, rects);
@@ -517,8 +522,9 @@ export class PauseMenuController {
     ctx: CanvasRenderingContext2D,
     viewW: number,
     viewH: number,
+    worldTime: number,
   ): void {
-    ctx.fillStyle = 'rgba(5, 8, 18, 0.72)';
+    ctx.fillStyle = 'rgba(6, 14, 28, 0.74)';
     ctx.fillRect(0, 0, viewW, viewH);
 
     const vignette = ctx.createRadialGradient(
@@ -529,10 +535,12 @@ export class PauseMenuController {
       viewH * 0.5,
       Math.max(viewW, viewH) * 0.72,
     );
-    vignette.addColorStop(0, 'rgba(15, 23, 42, 0.08)');
-    vignette.addColorStop(1, 'rgba(2, 6, 18, 0.58)');
+    vignette.addColorStop(0, 'rgba(15, 32, 48, 0.08)');
+    vignette.addColorStop(1, 'rgba(2, 8, 22, 0.62)');
     ctx.fillStyle = vignette;
     ctx.fillRect(0, 0, viewW, viewH);
+
+    drawFestiveSnowfall(ctx, viewW, viewH, worldTime, 32, 0, 0, 0.65);
   }
 
   private renderMainView(
@@ -559,11 +567,23 @@ export class PauseMenuController {
       panel.w,
       panel.h,
       16,
-      'rgba(12, 18, 34, 0.94)',
-      'rgba(251, 191, 36, 0.34)',
+      'rgba(10, 20, 34, 0.95)',
+      'rgba(248, 113, 113, 0.52)',
       1.5,
     );
     ctx.restore();
+
+    drawSnowCapStrip(ctx, panel.x + 12, panel.y, panel.w - 24, 5, 5);
+    drawFestiveLightsGarland(
+      ctx,
+      panel.x + 22,
+      panel.y + 4,
+      panel.x + panel.w - 22,
+      panel.y + 4,
+      Math.max(7, Math.floor(panel.w / 52)),
+      worldTime,
+      { sag: 3.5, bulbRadius: 2.4 },
+    );
 
     const compact = viewH < 400;
     const titleY = panel.y + (compact ? 25 : 33);
@@ -645,7 +665,7 @@ export class PauseMenuController {
 
     if (focused) {
       const pulse = 0.8 + 0.2 * Math.sin(worldTime * 4.5);
-      ctx.shadowColor = `rgba(251, 191, 36, ${(0.55 * pulse).toFixed(2)})`;
+      ctx.shadowColor = `rgba(239, 68, 68, ${(0.56 * pulse).toFixed(2)})`;
       ctx.shadowBlur = 22;
     } else {
       ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
@@ -654,12 +674,12 @@ export class PauseMenuController {
 
     const grad = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.h);
     if (focused) {
-      grad.addColorStop(0, '#fcd34d');
-      grad.addColorStop(0.5, '#f59e0b');
-      grad.addColorStop(1, '#d97706');
+      grad.addColorStop(0, '#ef4444');
+      grad.addColorStop(0.5, '#dc2626');
+      grad.addColorStop(1, '#b91c1c');
     } else {
-      grad.addColorStop(0, '#eab308');
-      grad.addColorStop(1, '#b45309');
+      grad.addColorStop(0, '#dc2626');
+      grad.addColorStop(1, '#7f1d1d');
     }
 
     fillRoundedRect(
@@ -670,7 +690,7 @@ export class PauseMenuController {
       rect.h,
       12,
       grad,
-      focused ? '#fef3c7' : 'rgba(254, 243, 199, 0.45)',
+      focused ? '#fef08a' : 'rgba(253, 224, 71, 0.5)',
       focused ? 2 : 1.2,
     );
 
@@ -682,11 +702,11 @@ export class PauseMenuController {
     ctx.textAlign = 'center';
 
     ctx.font = `700 ${rect.h < 40 ? 13 : 15}px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#fef08a';
     ctx.fillText('▶', rect.x + 34, midY + 0.5);
 
     ctx.font = `800 ${rect.h < 40 ? 15.5 : 17}px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#0b1120';
+    ctx.fillStyle = '#fffbeb';
     ctx.fillText(label, rect.x + rect.w / 2 + 8, midY);
 
     ctx.restore();

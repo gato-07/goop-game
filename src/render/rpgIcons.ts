@@ -1,4 +1,5 @@
 import type { ElementType } from '../engine/types';
+import { drawHollySprig, drawSantaHat } from './christmasTheme';
 
 export type WeaponIconKind = 'blade' | 'whip' | 'hammer' | 'boomerang';
 
@@ -264,6 +265,18 @@ export function drawGoopPortrait(
   ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
   ctx.fill();
 
+  // Miniature festive Santa hat atop Goop portrait
+  drawSantaHat(ctx, {
+    x: cx,
+    y: headY - headH * 0.42,
+    width: headW * 2.05,
+    height: headH * 0.95,
+    tilt: -0.14,
+    droop: Math.sin(opts.animTime * 4.5) * (r * 0.08),
+    withHolly: false,
+    pomScale: 0.95,
+  });
+
   // Dark visor mask
   const visorW = headW * 1.24;
   const visorH = headH * 0.46;
@@ -331,6 +344,9 @@ export function drawGoopPortrait(
       ctx.fill();
     }
   }
+
+  // Festive holly sprig tucked on the top-left gold bezel
+  drawHollySprig(ctx, cx - r * 0.72, cy - r * 0.72, Math.max(0.55, r * 0.032));
 
   // Compact dark-gold ribbon banner underneath: "ARENA N"
   const ribbonW = Math.max(r * 2.15, 48);

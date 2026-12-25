@@ -1,3 +1,5 @@
+import { drawFestiveLightsGarland, drawSnowCapStrip } from './christmasTheme';
+
 export type SettingsTouchMode = 'auto' | 'on' | 'off';
 
 export interface SettingsMenuState {
@@ -264,11 +266,23 @@ export function renderSettingsPanel(
     panel.w,
     panel.h,
     16,
-    'rgba(12, 18, 34, 0.95)',
-    'rgba(251, 191, 36, 0.36)',
+    'rgba(10, 20, 34, 0.95)',
+    'rgba(248, 113, 113, 0.44)',
     1.5,
   );
   ctx.restore();
+
+  drawSnowCapStrip(ctx, panel.x + 12, panel.y, panel.w - 24, 5, 5);
+  drawFestiveLightsGarland(
+    ctx,
+    panel.x + 24,
+    panel.y + 3,
+    panel.x + panel.w - 24,
+    panel.y + 3,
+    Math.max(7, Math.floor(panel.w / 56)),
+    0,
+    { sag: 2.5, bulbRadius: 2.2 },
+  );
 
   // Heading
   ctx.textAlign = 'center';
@@ -368,7 +382,8 @@ export function renderSettingsPanel(
   if (volume > 0) {
     const fillW = Math.max(trackH, Math.round(g.volBar.w * volume));
     const barGrad = ctx.createLinearGradient(g.volBar.x, trackY, g.volBar.x + g.volBar.w, trackY);
-    barGrad.addColorStop(0, '#f59e0b');
+    barGrad.addColorStop(0, '#ef4444');
+    barGrad.addColorStop(0.55, '#f59e0b');
     barGrad.addColorStop(1, '#fde047');
     fillRoundedRect(
       ctx,

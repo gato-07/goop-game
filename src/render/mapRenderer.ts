@@ -1,4 +1,9 @@
 import type { MapProp, ParsedLevel, Rect } from '../engine/types';
+import {
+  CHRISTMAS_LIGHTS_COLORS,
+  drawFestiveSnowfall,
+  drawHollySprig,
+} from './christmasTheme';
 
 interface BiomeTheme {
   id: number;
@@ -53,150 +58,150 @@ interface BiomeTheme {
 const BIOME_THEMES: Record<number, BiomeTheme> = {
   1: {
     id: 1,
-    floorSeamLight: 'rgba(134, 189, 128, 0.08)',
-    floorSeamDark: 'rgba(8, 16, 11, 0.35)',
-    floorMicroA: 'rgba(65, 99, 72, 0.45)',
-    floorMicroB: 'rgba(116, 168, 84, 0.28)',
-    pathBase: '#5d5342',
-    pathAlt: '#6e624d',
-    pathBorder: '#3b352a',
-    pathMortar: 'rgba(26, 36, 26, 0.55)',
-    mossDark: 'rgba(34, 84, 34, 0.65)',
-    mossLight: 'rgba(101, 163, 13, 0.55)',
-    mossSpeck: 'rgba(217, 249, 157, 0.45)',
-    crackDark: 'rgba(10, 18, 12, 0.7)',
-    crackGlow: null,
-    runeColor: 'rgba(245, 158, 11, 0.55)',
-    runeGlow: 'rgba(251, 191, 36, 0.22)',
-    puddleBase: 'rgba(26, 72, 82, 0.72)',
-    puddleRim: 'rgba(65, 107, 74, 0.65)',
-    puddleGlint: 'rgba(186, 230, 253, 0.42)',
-    wallTopHighlight: 'rgba(190, 242, 100, 0.22)',
-    wallTopShade: 'rgba(15, 24, 12, 0.42)',
-    wallBrickLine: 'rgba(20, 34, 14, 0.45)',
-    wallFaceDark: 'rgba(12, 19, 11, 0.5)',
-    wallOrnament: '#4d7c0f',
-    wallOrnamentAlt: '#84cc16',
-    hazardShore: '#2a3a18',
-    hazardFoam: 'rgba(190, 242, 100, 0.48)',
-    hazardCaustic: 'rgba(163, 230, 53, 0.24)',
-    hazardBubble: 'rgba(217, 249, 157, 0.65)',
-    boostBase: '#2d3b1e',
-    boostTrim: '#f59e0b',
-    boostGlow: '#fde68a',
-    flameOuter: 'rgba(234, 88, 12, 0.92)',
+    floorSeamLight: 'rgba(226, 232, 240, 0.1)',
+    floorSeamDark: 'rgba(7, 16, 15, 0.38)',
+    floorMicroA: 'rgba(186, 230, 253, 0.28)',
+    floorMicroB: 'rgba(241, 245, 249, 0.36)',
+    pathBase: '#5d473a',
+    pathAlt: '#705647',
+    pathBorder: '#dc2626',
+    pathMortar: 'rgba(20, 32, 28, 0.55)',
+    mossDark: 'rgba(203, 213, 225, 0.42)',
+    mossLight: 'rgba(241, 245, 249, 0.52)',
+    mossSpeck: 'rgba(255, 255, 255, 0.78)',
+    crackDark: 'rgba(10, 22, 22, 0.65)',
+    crackGlow: 'rgba(186, 230, 253, 0.14)',
+    runeColor: 'rgba(250, 204, 21, 0.72)',
+    runeGlow: 'rgba(253, 224, 71, 0.24)',
+    puddleBase: 'rgba(14, 74, 110, 0.74)',
+    puddleRim: 'rgba(226, 232, 240, 0.62)',
+    puddleGlint: 'rgba(224, 242, 254, 0.62)',
+    wallTopHighlight: 'rgba(241, 245, 249, 0.3)',
+    wallTopShade: 'rgba(9, 24, 18, 0.44)',
+    wallBrickLine: 'rgba(12, 32, 22, 0.48)',
+    wallFaceDark: 'rgba(10, 20, 18, 0.52)',
+    wallOrnament: '#15803d',
+    wallOrnamentAlt: '#dc2626',
+    hazardShore: '#1e3a5f',
+    hazardFoam: 'rgba(224, 242, 254, 0.62)',
+    hazardCaustic: 'rgba(125, 211, 252, 0.28)',
+    hazardBubble: 'rgba(240, 249, 255, 0.72)',
+    boostBase: '#1b3529',
+    boostTrim: '#facc15',
+    boostGlow: '#fef08a',
+    flameOuter: 'rgba(220, 38, 38, 0.94)',
     flameMid: 'rgba(245, 158, 11, 0.95)',
-    flameCore: 'rgba(254, 243, 199, 0.98)',
-    flameHalo: 'rgba(251, 146, 60, 0.28)',
-    crystalDark: '#b45309',
-    crystalMid: '#f59e0b',
-    crystalLight: '#fde68a',
-    mushCap: '#d97706',
-    mushCapLight: '#fcd34d',
-    mushStem: '#d6d3c4',
+    flameCore: 'rgba(254, 249, 195, 0.98)',
+    flameHalo: 'rgba(251, 146, 60, 0.3)',
+    crystalDark: '#0284c7',
+    crystalMid: '#7dd3fc',
+    crystalLight: '#f0f9ff',
+    mushCap: '#dc2626',
+    mushCapLight: '#fde047',
+    mushStem: '#f8fafc',
     fernDark: '#166534',
-    fernLight: '#4d7c0f',
-    lanternGlow: 'rgba(251, 191, 36, 0.26)',
-    moteColor: 'rgba(250, 204, 21, 0.5)',
-    moteCore: 'rgba(254, 249, 195, 0.95)',
+    fernLight: '#22c55e',
+    lanternGlow: 'rgba(253, 224, 71, 0.28)',
+    moteColor: 'rgba(250, 204, 21, 0.55)',
+    moteCore: 'rgba(255, 251, 235, 0.96)',
   },
   2: {
     id: 2,
-    floorSeamLight: 'rgba(125, 211, 252, 0.1)',
-    floorSeamDark: 'rgba(5, 9, 20, 0.45)',
-    floorMicroA: 'rgba(56, 78, 128, 0.42)',
-    floorMicroB: 'rgba(56, 189, 248, 0.16)',
-    pathBase: '#23335a',
-    pathAlt: '#2d4170',
-    pathBorder: '#38bdf8',
-    pathMortar: 'rgba(12, 18, 34, 0.65)',
-    mossDark: 'rgba(15, 62, 82, 0.62)',
-    mossLight: 'rgba(45, 152, 168, 0.4)',
-    mossSpeck: 'rgba(125, 211, 252, 0.35)',
-    crackDark: 'rgba(4, 8, 18, 0.78)',
-    crackGlow: 'rgba(56, 189, 248, 0.14)',
-    runeColor: 'rgba(56, 189, 248, 0.62)',
-    runeGlow: 'rgba(103, 232, 249, 0.24)',
-    puddleBase: 'rgba(14, 74, 110, 0.78)',
-    puddleRim: 'rgba(56, 189, 248, 0.32)',
-    puddleGlint: 'rgba(186, 230, 253, 0.55)',
-    wallTopHighlight: 'rgba(125, 211, 252, 0.24)',
-    wallTopShade: 'rgba(8, 12, 28, 0.48)',
-    wallBrickLine: 'rgba(12, 18, 42, 0.52)',
-    wallFaceDark: 'rgba(8, 10, 24, 0.55)',
+    floorSeamLight: 'rgba(224, 242, 254, 0.14)',
+    floorSeamDark: 'rgba(5, 10, 24, 0.45)',
+    floorMicroA: 'rgba(148, 163, 184, 0.38)',
+    floorMicroB: 'rgba(224, 242, 254, 0.34)',
+    pathBase: '#233863',
+    pathAlt: '#2e477a',
+    pathBorder: '#7dd3fc',
+    pathMortar: 'rgba(12, 18, 36, 0.65)',
+    mossDark: 'rgba(186, 230, 253, 0.4)',
+    mossLight: 'rgba(241, 245, 249, 0.56)',
+    mossSpeck: 'rgba(255, 255, 255, 0.85)',
+    crackDark: 'rgba(4, 10, 24, 0.78)',
+    crackGlow: 'rgba(125, 211, 252, 0.2)',
+    runeColor: 'rgba(125, 211, 252, 0.76)',
+    runeGlow: 'rgba(186, 230, 254, 0.28)',
+    puddleBase: 'rgba(14, 74, 110, 0.8)',
+    puddleRim: 'rgba(224, 242, 254, 0.55)',
+    puddleGlint: 'rgba(240, 249, 255, 0.7)',
+    wallTopHighlight: 'rgba(240, 249, 255, 0.32)',
+    wallTopShade: 'rgba(8, 14, 34, 0.48)',
+    wallBrickLine: 'rgba(12, 20, 46, 0.52)',
+    wallFaceDark: 'rgba(8, 12, 28, 0.55)',
     wallOrnament: '#0284c7',
-    wallOrnamentAlt: '#7dd3fc',
-    hazardShore: '#172540',
-    hazardFoam: 'rgba(125, 211, 252, 0.52)',
-    hazardCaustic: 'rgba(103, 232, 249, 0.26)',
-    hazardBubble: 'rgba(207, 250, 254, 0.7)',
-    boostBase: '#17254a',
-    boostTrim: '#38bdf8',
-    boostGlow: '#bae6fd',
-    flameOuter: 'rgba(14, 165, 233, 0.9)',
-    flameMid: 'rgba(56, 189, 248, 0.95)',
-    flameCore: 'rgba(224, 242, 254, 0.98)',
-    flameHalo: 'rgba(56, 189, 248, 0.28)',
+    wallOrnamentAlt: '#e0f2fe',
+    hazardShore: '#172d4d',
+    hazardFoam: 'rgba(224, 242, 254, 0.68)',
+    hazardCaustic: 'rgba(186, 230, 254, 0.3)',
+    hazardBubble: 'rgba(255, 255, 255, 0.8)',
+    boostBase: '#182b52',
+    boostTrim: '#7dd3fc',
+    boostGlow: '#f0f9ff',
+    flameOuter: 'rgba(14, 165, 233, 0.92)',
+    flameMid: 'rgba(56, 189, 248, 0.96)',
+    flameCore: 'rgba(240, 249, 255, 0.98)',
+    flameHalo: 'rgba(125, 211, 252, 0.3)',
     crystalDark: '#0369a1',
-    crystalMid: '#38bdf8',
-    crystalLight: '#e0f2fe',
-    mushCap: '#0e7490',
-    mushCapLight: '#67e8f9',
-    mushStem: '#cbd5e1',
-    fernDark: '#0f4c5c',
-    fernLight: '#0891b2',
-    lanternGlow: 'rgba(103, 232, 249, 0.25)',
-    moteColor: 'rgba(56, 189, 248, 0.48)',
-    moteCore: 'rgba(224, 242, 254, 0.92)',
+    crystalMid: '#7dd3fc',
+    crystalLight: '#ffffff',
+    mushCap: '#0284c7',
+    mushCapLight: '#e0f2fe',
+    mushStem: '#f8fafc',
+    fernDark: '#0f766e',
+    fernLight: '#2dd4bf',
+    lanternGlow: 'rgba(186, 230, 254, 0.28)',
+    moteColor: 'rgba(186, 230, 254, 0.55)',
+    moteCore: 'rgba(255, 255, 255, 0.95)',
   },
   3: {
     id: 3,
-    floorSeamLight: 'rgba(244, 63, 94, 0.09)',
-    floorSeamDark: 'rgba(10, 4, 8, 0.52)',
-    floorMicroA: 'rgba(82, 32, 56, 0.48)',
-    floorMicroB: 'rgba(244, 63, 94, 0.16)',
-    pathBase: '#6f142a',
-    pathAlt: '#881933',
-    pathBorder: '#eab308',
+    floorSeamLight: 'rgba(254, 202, 202, 0.12)',
+    floorSeamDark: 'rgba(12, 4, 8, 0.52)',
+    floorMicroA: 'rgba(159, 18, 57, 0.42)',
+    floorMicroB: 'rgba(254, 240, 138, 0.22)',
+    pathBase: '#7f1d1d',
+    pathAlt: '#991b1b',
+    pathBorder: '#facc15',
     pathMortar: 'rgba(42, 8, 18, 0.55)',
-    mossDark: 'rgba(46, 20, 32, 0.72)',
-    mossLight: 'rgba(136, 19, 55, 0.45)',
-    mossSpeck: 'rgba(251, 146, 60, 0.35)',
+    mossDark: 'rgba(203, 213, 225, 0.34)',
+    mossLight: 'rgba(241, 245, 249, 0.44)',
+    mossSpeck: 'rgba(255, 255, 255, 0.72)',
     crackDark: 'rgba(12, 4, 8, 0.85)',
-    crackGlow: 'rgba(249, 115, 22, 0.52)',
-    runeColor: 'rgba(244, 63, 94, 0.64)',
-    runeGlow: 'rgba(251, 113, 133, 0.25)',
+    crackGlow: 'rgba(251, 146, 60, 0.5)',
+    runeColor: 'rgba(250, 204, 21, 0.76)',
+    runeGlow: 'rgba(251, 191, 36, 0.28)',
     puddleBase: 'rgba(28, 10, 16, 0.88)',
-    puddleRim: '#52525b',
-    puddleGlint: 'rgba(251, 146, 60, 0.55)',
-    wallTopHighlight: 'rgba(251, 113, 133, 0.22)',
-    wallTopShade: 'rgba(16, 5, 10, 0.5)',
-    wallBrickLine: 'rgba(24, 8, 16, 0.55)',
+    puddleRim: '#71717a',
+    puddleGlint: 'rgba(253, 224, 71, 0.58)',
+    wallTopHighlight: 'rgba(254, 226, 226, 0.26)',
+    wallTopShade: 'rgba(18, 5, 10, 0.5)',
+    wallBrickLine: 'rgba(28, 8, 16, 0.55)',
     wallFaceDark: 'rgba(14, 4, 10, 0.58)',
-    wallOrnament: '#9f1239',
-    wallOrnamentAlt: '#f43f5e',
-    hazardShore: '#2a0f18',
-    hazardFoam: 'rgba(251, 146, 60, 0.58)',
-    hazardCaustic: 'rgba(253, 186, 116, 0.26)',
-    hazardBubble: 'rgba(254, 215, 170, 0.75)',
-    boostBase: '#3b1020',
-    boostTrim: '#f43f5e',
-    boostGlow: '#fecdd3',
+    wallOrnament: '#b91c1c',
+    wallOrnamentAlt: '#facc15',
+    hazardShore: '#331118',
+    hazardFoam: 'rgba(253, 186, 116, 0.6)',
+    hazardCaustic: 'rgba(254, 215, 170, 0.28)',
+    hazardBubble: 'rgba(254, 240, 138, 0.78)',
+    boostBase: '#45121e',
+    boostTrim: '#facc15',
+    boostGlow: '#fef08a',
     flameOuter: 'rgba(220, 38, 38, 0.94)',
     flameMid: 'rgba(249, 115, 22, 0.96)',
-    flameCore: 'rgba(254, 240, 138, 0.98)',
-    flameHalo: 'rgba(249, 115, 22, 0.3)',
-    crystalDark: '#9f1239',
-    crystalMid: '#f43f5e',
-    crystalLight: '#fecdd3',
-    mushCap: '#881337',
-    mushCapLight: '#fb7185',
-    mushStem: '#a89f9e',
-    fernDark: '#3f1d2e',
-    fernLight: '#9f1239',
-    lanternGlow: 'rgba(251, 146, 60, 0.28)',
-    moteColor: 'rgba(249, 115, 22, 0.58)',
-    moteCore: 'rgba(254, 240, 138, 0.95)',
+    flameCore: 'rgba(254, 249, 195, 0.98)',
+    flameHalo: 'rgba(251, 191, 36, 0.32)',
+    crystalDark: '#0284c7',
+    crystalMid: '#7dd3fc',
+    crystalLight: '#f0f9ff',
+    mushCap: '#16a34a',
+    mushCapLight: '#ef4444',
+    mushStem: '#fef08a',
+    fernDark: '#166534',
+    fernLight: '#22c55e',
+    lanternGlow: 'rgba(253, 224, 71, 0.3)',
+    moteColor: 'rgba(250, 204, 21, 0.58)',
+    moteCore: 'rgba(254, 249, 195, 0.96)',
   },
 };
 
@@ -277,21 +282,22 @@ function drawFloorTile(
   const h = hash01(r, c, 11);
   const h2 = hash01(r, c, 23);
   if (biomeId === 1) {
-    if (h > 0.42) {
-      // Pebbles
+    if (h > 0.4) {
+      // Soft frost pebbles & snow dusting
       ctx.fillStyle = theme.floorMicroA;
       ctx.fillRect(x + 6 + h2 * 18, y + 8 + ((h * 37) % 16), 3, 2);
-      if (h > 0.72) {
-        ctx.fillRect(x + 20 - h2 * 10, y + 22 + ((h * 19) % 8), 2, 2);
+      if (h > 0.7) {
+        ctx.fillStyle = theme.floorMicroB;
+        ctx.fillRect(x + 20 - h2 * 10, y + 22 + ((h * 19) % 8), 3, 2);
       }
     }
-    if (h2 > 0.58) {
-      // Tiny grass tufts
-      const gx = x + 6 + ((h * 41) % 22);
-      const gy = y + 10 + ((h2 * 29) % 18);
+    if (h2 > 0.6) {
+      // Tiny winter frost crystal sparkle
+      const gx = x + 8 + ((h * 41) % 20);
+      const gy = y + 10 + ((h2 * 29) % 16);
       ctx.fillStyle = theme.floorMicroB;
-      ctx.fillRect(gx, gy, 1.5, 4);
-      ctx.fillRect(gx + 3, gy + 1, 1.5, 3);
+      ctx.fillRect(gx, gy - 2, 1.5, 5);
+      ctx.fillRect(gx - 2, gy, 5, 1.5);
     }
   } else if (biomeId === 2) {
     // Geometric stone slab inlays
@@ -477,31 +483,32 @@ function drawMossDecor(
   y: number,
   ts: number,
 ): void {
+  // Fluffy winter snowdrifts with icy blue underside and bright white sparkle specks
   const h1 = hash01(r, c, 71);
   const h2 = hash01(r, c, 73);
   const h3 = hash01(r, c, 79);
+
   ctx.fillStyle = theme.mossDark;
   ctx.beginPath();
-  ctx.arc(x + 8 + h1 * 18, y + 10 + h2 * 14, 7 + h3 * 5, 0, Math.PI * 2);
-  ctx.arc(x + 12 + h2 * 16, y + 18 + h1 * 10, 6 + h1 * 4, 0, Math.PI * 2);
+  ctx.ellipse(x + 11 + h1 * 12, y + 14 + h2 * 10, 9 + h3 * 5, 5.5 + h1 * 2.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + 16 + h2 * 11, y + 21 + h1 * 7, 8 + h1 * 4, 4.5 + h2 * 2, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = theme.mossLight;
   ctx.beginPath();
-  ctx.arc(x + 10 + h1 * 14, y + 9 + h3 * 12, 4 + h2 * 3, 0, Math.PI * 2);
-  ctx.arc(x + 22 - h3 * 10, y + 20 - h2 * 8, 3.5 + h1 * 2.5, 0, Math.PI * 2);
+  ctx.ellipse(x + 11 + h1 * 10, y + 12 + h2 * 9, 7 + h3 * 4, 4 + h2 * 1.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + 21 - h3 * 8, y + 19 - h2 * 6, 5.5 + h1 * 2.5, 3.2 + h1 * 1.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = theme.mossSpeck;
-  ctx.fillRect(x + 8 + h3 * 18, y + 8 + h1 * 18, 2, 2);
-  if (h2 > 0.45) {
-    ctx.fillRect(x + 6 + h2 * 22, y + 12 + h3 * 14, 1.5, 1.5);
+  ctx.fillRect(x + 9 + h3 * 16, y + 9 + h1 * 14, 2, 2);
+  if (h2 > 0.4) {
+    ctx.fillRect(x + 7 + h2 * 20, y + 14 + h3 * 12, 1.8, 1.8);
   }
-  // Suppress unused ts warning cleanly by scaling subtle third patch
   if (h1 > 0.72) {
-    ctx.fillStyle = theme.mossDark;
+    ctx.fillStyle = theme.mossLight;
     ctx.beginPath();
-    ctx.arc(x + ts * 0.72, y + ts * 0.28, 4.5, 0, Math.PI * 2);
+    ctx.arc(x + ts * 0.72, y + ts * 0.28, 3.6, 0, Math.PI * 2);
     ctx.fill();
   }
 }
@@ -566,8 +573,9 @@ function drawRuneDecor(
   const cx = x + ts * 0.5;
   const cy = y + ts * 0.5;
   const phase = (r * 0.9 + c * 1.1) % (Math.PI * 2);
-  const pulse = 0.72 + Math.sin(worldTime * 2.4 + phase) * 0.28;
+  const pulse = 0.74 + Math.sin(worldTime * 2.4 + phase) * 0.26;
 
+  // Glowing 6-point Christmas star / snowflake medallion
   ctx.save();
   ctx.globalAlpha = pulse;
   ctx.fillStyle = theme.runeGlow;
@@ -576,30 +584,34 @@ function drawRuneDecor(
   ctx.fill();
 
   ctx.strokeStyle = theme.runeColor;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.3;
   ctx.beginPath();
   ctx.arc(cx, cy, ts * 0.39, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.beginPath();
-  ctx.arc(cx, cy, ts * 0.22, 0, Math.PI * 2);
-  ctx.stroke();
-
-  const rot = worldTime * 0.35 + phase;
-  for (let i = 0; i < 4; i++) {
-    const a = rot + (i * Math.PI) / 2;
-    const ix = cx + Math.cos(a) * ts * 0.22;
-    const iy = cy + Math.sin(a) * ts * 0.22;
-    const ox = cx + Math.cos(a) * ts * 0.39;
-    const oy = cy + Math.sin(a) * ts * 0.39;
+  const rot = worldTime * 0.22 + phase;
+  const armLen = ts * 0.34;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 6; i++) {
+    const a = rot + (i * Math.PI) / 3;
+    const tipX = cx + Math.cos(a) * armLen;
+    const tipY = cy + Math.sin(a) * armLen;
     ctx.beginPath();
-    ctx.moveTo(ix, iy);
-    ctx.lineTo(ox, oy);
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(tipX, tipY);
+    const bx = cx + Math.cos(a) * armLen * 0.62;
+    const by = cy + Math.sin(a) * armLen * 0.62;
+    const barb = ts * 0.1;
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx + Math.cos(a + 0.72) * barb, by + Math.sin(a + 0.72) * barb);
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx + Math.cos(a - 0.72) * barb, by + Math.sin(a - 0.72) * barb);
     ctx.stroke();
   }
-  ctx.fillStyle = theme.runeColor;
+
+  ctx.fillStyle = '#fef9c3';
   ctx.beginPath();
-  ctx.arc(cx, cy, 2.6, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -826,6 +838,7 @@ function drawAutoTiledWall(
   x: number,
   y: number,
   ts: number,
+  worldTime: number,
 ): void {
   const n = isWall(level, r - 1, c);
   const s = isWall(level, r + 1, c);
@@ -862,17 +875,31 @@ function drawAutoTiledWall(
     ctx.globalAlpha = 1;
   }
 
-  // Exposed top-edge bevel highlights and dark seam edges
-  ctx.fillStyle = theme.wallTopHighlight;
-  if (!n) ctx.fillRect(x, y, ts, 2.5);
-  if (!w) ctx.fillRect(x, y, 2.5, capH);
+  // Crisp snowdrift blanket along exposed top ledges
+  if (!n) {
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillRect(x, y + 3, ts, 2.5);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(x, y, ts, 3.5);
+  }
+  if (!w) {
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillRect(x + 2.5, y, 1.5, capH);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(x, y, 2.8, capH);
+  }
 
   ctx.fillStyle = theme.wallTopShade;
-  if (!e) ctx.fillRect(x + ts - 2.5, y, 2.5, capH);
+  if (!e) {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(x + ts - 2.5, y, 2.5, capH);
+  }
   if (!s) {
-    // Crisp bevel ledge separating top cap from front cliff face
-    ctx.fillStyle = theme.wallTopHighlight;
-    ctx.fillRect(x, y + capH - 2, ts, 2);
+    // Crisp snow-blanketed bevel ledge separating top cap from front cliff face
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillRect(x, y + capH - 1.5, ts, 2.2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x, y + capH - 4.2, ts, 3.2);
 
     // Southern vertical cliff face
     const fy = y + capH;
@@ -890,41 +917,88 @@ function drawAutoTiledWall(
     ctx.fillStyle = theme.wallFaceDark;
     ctx.fillRect(x, y + ts - 3, ts, 3);
 
-    // Biome-specific wall face ornaments
-    const orn = hash01(r, c, 331);
-    if (biomeId === 1 && orn > 0.36) {
-      // Hanging forest moss vines
-      const vx = x + 6 + orn * 16;
-      const vl = 5 + hash01(r, c, 347) * (faceH - 5);
-      ctx.fillStyle = theme.wallOrnament;
-      ctx.fillRect(vx, fy, 3, vl);
-      ctx.fillStyle = theme.wallOrnamentAlt;
-      ctx.fillRect(vx + 0.5, fy, 2, vl * 0.65);
-      if (orn > 0.68) {
-        ctx.fillStyle = theme.wallOrnament;
-        ctx.fillRect(vx + 8, fy, 2.5, Math.max(4, vl - 3));
+    // Hanging crystal icicles along southern wall ledges
+    const icicleSeed = hash01(r, c, 347);
+    if (icicleSeed > 0.25) {
+      const iCount = icicleSeed > 0.65 ? 3 : 2;
+      for (let i = 0; i < iCount; i++) {
+        const ix = x + 6 + i * (ts / (iCount + 0.3)) + (hash01(r, c, 360 + i) - 0.5) * 4;
+        const ilen = 4.5 + hash01(r, c, 370 + i) * 6;
+        ctx.fillStyle = '#7dd3fc';
+        ctx.beginPath();
+        ctx.moveTo(ix - 2, fy + 0.5);
+        ctx.lineTo(ix + 2, fy + 0.5);
+        ctx.lineTo(ix, fy + ilen);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath();
+        ctx.moveTo(ix - 1.2, fy + 0.5);
+        ctx.lineTo(ix + 0.2, fy + 0.5);
+        ctx.lineTo(ix - 0.2, fy + ilen * 0.85);
+        ctx.closePath();
+        ctx.fill();
       }
-    } else if (biomeId === 2 && orn > 0.42) {
-      // Carved cobalt geometric trim / glowing glyph slit
-      ctx.fillStyle = theme.wallOrnament;
-      ctx.fillRect(x + 6, fy + 3, ts - 12, 2);
-      ctx.fillStyle = theme.wallOrnamentAlt;
-      ctx.globalAlpha = 0.65;
-      ctx.fillRect(x + ts * 0.5 - 2, fy + 5, 4, 5);
+    }
+
+    // Deterministic twinkling Christmas string lights draped across exposed wall faces
+    if (hash01(r, c, 353) > 0.32) {
+      ctx.strokeStyle = '#14532d';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, fy + 2.5);
+      ctx.quadraticCurveTo(x + ts * 0.5, fy + 7.2, x + ts, fy + 2.5);
+      ctx.stroke();
+
+      for (let i = 0; i < 3; i++) {
+        const t = (i + 0.5) / 3;
+        const bx = x + t * ts;
+        const by = fy + 2.5 + Math.sin(t * Math.PI) * 3.8;
+        const colIdx = (c * 3 + r + i) % CHRISTMAS_LIGHTS_COLORS.length;
+        const color = CHRISTMAS_LIGHTS_COLORS[colIdx];
+        const pulse = 0.52 + 0.48 * Math.sin(worldTime * 3.6 + c * 1.1 + r * 0.7 + i * 1.4);
+
+        ctx.globalAlpha = 0.25 + pulse * 0.25;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(bx, by + 1.5, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 0.75 + pulse * 0.25;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(bx, by + 1.5, 1.85, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.globalAlpha = 1;
-    } else if (biomeId === 3 && orn > 0.38) {
-      // Forged iron rivets & crimson trim
+    }
+
+    // Occasional festive mini Christmas wreath on exposed cliff faces
+    if (hash01(r, c, 359) > 0.76) {
+      const wx = x + ts * 0.5;
+      const wy = fy + faceH * 0.58;
+      ctx.strokeStyle = '#16a34a';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(wx, wy, 4.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(wx - 2.2, wy - 5.2, 4.4, 2.2);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(wx - 0.8, wy + 2.8, 1.6, 1.6);
+    }
+
+    // Subtle biome accent band
+    const orn = hash01(r, c, 331);
+    if (biomeId === 2 && orn > 0.5) {
       ctx.fillStyle = theme.wallOrnament;
-      ctx.fillRect(x, fy + 1, ts, 2);
-      ctx.fillStyle = '#52525b';
-      ctx.fillRect(x + 4, fy + faceH - 6, 3, 3);
-      ctx.fillRect(x + ts - 7, fy + faceH - 6, 3, 3);
-      if (orn > 0.72) {
-        ctx.fillStyle = theme.wallOrnamentAlt;
-        ctx.globalAlpha = 0.55;
-        ctx.fillRect(x + ts * 0.5 - 3, fy + 5, 6, 2);
-        ctx.globalAlpha = 1;
-      }
+      ctx.fillRect(x + 6, fy + faceH - 5, ts - 12, 1.5);
+    } else if (biomeId === 3 && orn > 0.5) {
+      ctx.fillStyle = theme.wallOrnamentAlt;
+      ctx.globalAlpha = 0.45;
+      ctx.fillRect(x + 5, fy + faceH - 5, ts - 10, 1.5);
+      ctx.globalAlpha = 1;
     }
   }
 }
@@ -948,24 +1022,29 @@ function drawAltarStructure(
   ctx.arc(cx, cy, ts * 1.35, 0, Math.PI * 2);
   ctx.fill();
 
-  // Stepped stone dais
+  // Stepped snow-dusted stone dais
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   drawRoundedRect(ctx, cx - ts * 0.92, cy - ts * 0.78 + 4, ts * 1.84, ts * 1.62, 10);
   ctx.fill();
 
-  ctx.fillStyle = '#2d2b36';
+  ctx.fillStyle = '#2b3545';
   drawRoundedRect(ctx, cx - ts * 0.88, cy - ts * 0.82, ts * 1.76, ts * 1.64, 9);
   ctx.fill();
-  ctx.strokeStyle = theme.runeColor;
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  ctx.fillStyle = '#3f3c4a';
+  // Snow dust top trim
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+  drawRoundedRect(ctx, cx - ts * 0.78, cy - ts * 0.81, ts * 1.56, 5, 3);
+  ctx.fill();
+
+  ctx.fillStyle = '#3b4659';
   drawRoundedRect(ctx, cx - ts * 0.64, cy - ts * 0.6, ts * 1.28, ts * 1.2, 7);
   ctx.fill();
 
-  // Engraved pulsing ring
-  ctx.strokeStyle = theme.crystalMid;
+  // Engraved pulsing festive gold ring
+  ctx.strokeStyle = '#facc15';
   ctx.globalAlpha = pulse;
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -973,7 +1052,7 @@ function drawAltarStructure(
   ctx.stroke();
   ctx.globalAlpha = 1;
 
-  // Corner flickering candles
+  // Corner flickering candy-striped candles
   const offsets = [
     [-ts * 0.7, -ts * 0.62],
     [ts * 0.7, -ts * 0.62],
@@ -984,27 +1063,30 @@ function drawAltarStructure(
     const ox = cx + offsets[i][0];
     const oy = cy + offsets[i][1];
     const fl = Math.sin(worldTime * 11 + i * 2.1) * 1.2;
-    ctx.fillStyle = '#e7e5e4';
-    ctx.fillRect(ox - 2, oy - 4, 4, 6);
-    const cg = ctx.createRadialGradient(ox, oy - 6, 0.5, ox, oy - 6, 12 + fl);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(ox - 2.2, oy - 5, 4.4, 7);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(ox - 2.2, oy - 3.5, 4.4, 1.5);
+    ctx.fillRect(ox - 2.2, oy - 0.5, 4.4, 1.5);
+    const cg = ctx.createRadialGradient(ox, oy - 7, 0.5, ox, oy - 7, 12 + fl);
     cg.addColorStop(0, theme.flameHalo);
     cg.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = cg;
     ctx.beginPath();
-    ctx.arc(ox, oy - 6, 12 + fl, 0, Math.PI * 2);
+    ctx.arc(ox, oy - 7, 12 + fl, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = theme.flameMid;
     ctx.beginPath();
-    ctx.arc(ox, oy - 6, 2.4 + fl * 0.25, 0, Math.PI * 2);
+    ctx.arc(ox, oy - 7, 2.4 + fl * 0.25, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = theme.flameCore;
     ctx.beginPath();
-    ctx.arc(ox, oy - 6.5, 1.2, 0, Math.PI * 2);
+    ctx.arc(ox, oy - 7.5, 1.2, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Levitating faceted crystal
+  // Levitating glowing golden Christmas star crystal
   const bob = Math.sin(worldTime * 2.8) * 3.5;
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath();
@@ -1012,29 +1094,25 @@ function drawAltarStructure(
   ctx.fill();
 
   const gy = cy - 6 + bob;
-  ctx.fillStyle = theme.crystalDark;
+  ctx.fillStyle = '#f59e0b';
   ctx.beginPath();
-  ctx.moveTo(cx, gy - 13);
-  ctx.lineTo(cx + 9, gy);
-  ctx.lineTo(cx, gy + 11);
-  ctx.lineTo(cx - 9, gy);
+  for (let i = 0; i < 10; i++) {
+    const a = (i * Math.PI) / 5 - Math.PI * 0.5 + worldTime * 0.4;
+    const rad = i % 2 === 0 ? 12.5 : 5.2;
+    const px = cx + Math.cos(a) * rad;
+    const py = gy + Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
   ctx.closePath();
   ctx.fill();
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 1;
+  ctx.stroke();
 
-  ctx.fillStyle = theme.crystalMid;
+  ctx.fillStyle = '#fef9c3';
   ctx.beginPath();
-  ctx.moveTo(cx, gy - 13);
-  ctx.lineTo(cx - 1, gy + 11);
-  ctx.lineTo(cx - 9, gy);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = theme.crystalLight;
-  ctx.beginPath();
-  ctx.moveTo(cx, gy - 13);
-  ctx.lineTo(cx + 3, gy - 2);
-  ctx.lineTo(cx - 3, gy - 2);
-  ctx.closePath();
+  ctx.arc(cx, gy, 3.6, 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -1062,19 +1140,22 @@ function drawPortalStructure(
     ctx.fill();
   }
 
-  // Stepped circular stone shrine rim
+  // Stepped circular evergreen Christmas wreath rim
   ctx.fillStyle = 'rgba(0,0,0,0.42)';
   ctx.beginPath();
-  ctx.arc(cx, cy + 3, rOuter + 2, 0, Math.PI * 2);
+  ctx.arc(cx, cy + 3, rOuter + 3, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#292933';
+  ctx.fillStyle = '#14532d';
   ctx.beginPath();
-  ctx.arc(cx, cy, rOuter, 0, Math.PI * 2);
+  ctx.arc(cx, cy, rOuter + 1.5, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = arenaCleared ? '#6ee7b7' : theme.runeColor;
-  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = arenaCleared ? '#86efac' : '#22c55e';
+  ctx.lineWidth = 3.2;
   ctx.stroke();
+
+  // Subtle festive holly bow at bottom of wreath rim
+  drawHollySprig(ctx, cx, cy + rOuter * 0.88, 0.9);
 
   ctx.fillStyle = '#181822';
   ctx.beginPath();
@@ -1082,7 +1163,7 @@ function drawPortalStructure(
   ctx.fill();
 
   if (arenaCleared) {
-    // Active swirling vortex
+    // Active swirling holiday vortex
     const vGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, rOuter * 0.72);
     vGrad.addColorStop(0, '#ecfdf5');
     vGrad.addColorStop(0.35, '#34d399');
@@ -1093,7 +1174,7 @@ function drawPortalStructure(
     ctx.arc(cx, cy, rOuter * 0.7, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(236, 253, 245, 0.72)';
+    ctx.strokeStyle = 'rgba(254, 249, 195, 0.78)';
     ctx.lineWidth = 2;
     for (let i = 0; i < 3; i++) {
       const start = worldTime * 3.2 + (i * Math.PI * 2) / 3;
@@ -1116,23 +1197,31 @@ function drawPortalStructure(
     ctx.globalAlpha = 1;
   }
 
-  // 6 orbiting rune stones
+  // 6 twinkling colored Christmas ornaments orbiting the portal wreath
   const speed = arenaCleared ? 1.8 : 0.45;
   for (let i = 0; i < 6; i++) {
     const a = worldTime * speed + (i * Math.PI * 2) / 6;
     const rx = cx + Math.cos(a) * (rOuter * 0.86);
     const ry = cy + Math.sin(a) * (rOuter * 0.86);
-    ctx.fillStyle = arenaCleared ? '#a7f3d0' : theme.runeColor;
+    const orbColor = CHRISTMAS_LIGHTS_COLORS[i % CHRISTMAS_LIGHTS_COLORS.length];
+    const tw = 0.7 + 0.3 * Math.sin(worldTime * 4 + i * 1.3);
+    ctx.globalAlpha = arenaCleared ? tw : tw * 0.75;
+    ctx.fillStyle = orbColor;
     ctx.beginPath();
-    ctx.arc(rx, ry, arenaCleared ? 3.4 : 2.3, 0, Math.PI * 2);
+    ctx.arc(rx, ry, arenaCleared ? 3.8 : 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(rx - 0.9, ry - 0.9, 1, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.globalAlpha = 1;
 }
 
 function drawProp(
   ctx: CanvasRenderingContext2D,
   theme: BiomeTheme,
-  levelId: number,
+  _levelId: number,
   prop: MapProp,
   ts: number,
   worldTime: number,
@@ -1142,7 +1231,7 @@ function drawProp(
 
   switch (kind) {
     case 'brazier': {
-      // Heavy pedestal bowl atop wall block
+      // Yule holiday brazier with snow-dusted rim & small holly trim
       ctx.fillStyle = '#1f1d24';
       drawRoundedRect(ctx, x - 12, y - 6, 24, 16, 4);
       ctx.fill();
@@ -1150,13 +1239,18 @@ function drawProp(
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
+      // Snow-dusted bowl corners
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(x - 11, y - 6, 5, 2.5);
+      ctx.fillRect(x + 6, y - 6, 5, 2.5);
+
       // Glowing coals
       ctx.fillStyle = '#7c2d12';
       ctx.beginPath();
       ctx.ellipse(x, y - 4, 9, 4.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Multi-layered flickering flame
+      // Multi-layered flickering holiday gold-crimson flame
       const f1 = Math.sin(worldTime * 11 + phase) * 2.2;
       const f2 = Math.cos(worldTime * 15 + phase * 1.7) * 1.6;
       ctx.fillStyle = theme.flameOuter;
@@ -1180,6 +1274,9 @@ function drawProp(
       ctx.ellipse(x, y - 7, 3, 4.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
+      // Holly sprig accent on front of bowl
+      drawHollySprig(ctx, x, y + 6, 0.55);
+
       // Rising tiny spark
       const sp = (worldTime * 1.5 + phase) % 1;
       ctx.fillStyle = theme.flameCore;
@@ -1190,75 +1287,109 @@ function drawProp(
     }
 
     case 'pillar': {
-      // Carved fluted monolith rising cleanly above tile cap
-      ctx.fillStyle = levelId === 1 ? '#2e3b2e' : levelId === 2 ? '#232e54' : '#3a1b2b';
-      drawRoundedRect(ctx, x - 12, y - 2, 24, 15, 2);
+      // Striped North-Pole candy-cane festive pillar with snow-capped gold finial
+      ctx.fillStyle = '#1e293b';
+      drawRoundedRect(ctx, x - 12, y - 2, 24, 15, 3);
+      ctx.fill();
+      ctx.fillStyle = '#f1f5f9';
+      drawRoundedRect(ctx, x - 12, y - 2, 24, 4, 2);
       ctx.fill();
 
-      const colTop = y - ts * 0.48;
-      ctx.fillStyle = levelId === 1 ? '#575f50' : levelId === 2 ? '#45578f' : '#57283d';
-      ctx.fillRect(x - 9, colTop, 18, y - colTop + 8);
+      const colTop = y - ts * 0.52;
+      const colH = y - colTop + 8;
+      ctx.save();
+      drawRoundedRect(ctx, x - 9, colTop, 18, colH, 3);
+      ctx.clip();
 
-      // Vertical flutes
-      ctx.fillStyle = 'rgba(0,0,0,0.28)';
-      ctx.fillRect(x - 5, colTop + 2, 2, y - colTop + 4);
-      ctx.fillRect(x + 3, colTop + 2, 2, y - colTop + 4);
-      ctx.fillStyle = 'rgba(255,255,255,0.12)';
-      ctx.fillRect(x - 1, colTop + 2, 2, y - colTop + 4);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(x - 9, colTop, 18, colH);
 
-      // Biome accent inlay band
-      ctx.fillStyle = theme.wallOrnamentAlt;
-      ctx.globalAlpha = levelId === 2 ? 0.7 : 0.45;
-      ctx.fillRect(x - 9, colTop + 9, 18, 2.5);
-      ctx.globalAlpha = 1;
+      // Diagonal crimson candy-cane stripes
+      ctx.fillStyle = '#dc2626';
+      for (let sy = colTop - 16; sy < colTop + colH + 16; sy += 10) {
+        ctx.beginPath();
+        ctx.moveTo(x - 11, sy);
+        ctx.lineTo(x + 11, sy - 8);
+        ctx.lineTo(x + 11, sy - 3);
+        ctx.lineTo(x - 11, sy + 5);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Subtle shading along right side for cylindrical volume
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+      ctx.fillRect(x + 3, colTop, 6, colH);
+      ctx.restore();
 
-      // Capital cap
-      ctx.fillStyle = levelId === 1 ? '#707b66' : levelId === 2 ? '#5e72ad' : '#73324f';
-      drawRoundedRect(ctx, x - 11, colTop - 4, 22, 6, 2);
+      ctx.strokeStyle = '#450a0a';
+      ctx.lineWidth = 1;
+      drawRoundedRect(ctx, x - 9, colTop, 18, colH, 3);
+      ctx.stroke();
+
+      // Snow-capped capital & golden North-Pole ball finial
+      ctx.fillStyle = '#e2e8f0';
+      drawRoundedRect(ctx, x - 11, colTop - 3, 22, 5, 2);
       ctx.fill();
-      ctx.fillStyle = theme.wallTopHighlight;
-      ctx.fillRect(x - 10, colTop - 3, 20, 1.5);
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(x, colTop - 6.5, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      ctx.arc(x - 1.4, colTop - 7.8, 1.4, 0, Math.PI * 2);
+      ctx.fill();
       break;
     }
 
     case 'mushroom': {
+      // Wrapped Christmas gift boxes with cross ribbons and bows
       ctx.fillStyle = 'rgba(0,0,0,0.28)';
       ctx.beginPath();
-      ctx.ellipse(x, y + 6, 11, 4.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y + 7, 13, 5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      const mushDefs =
+      const giftPalettes = [
+        { box: '#dc2626', shade: '#991b1b', ribbon: '#facc15' },
+        { box: '#16a34a', shade: '#14532d', ribbon: '#ef4444' },
+        { box: '#2563eb', shade: '#1e3a8a', ribbon: '#f8fafc' },
+      ];
+      const boxes =
         variant % 2 === 0
           ? [
-              { ox: -5, oy: 2, s: 0.9 },
-              { ox: 5, oy: 4, s: 0.7 },
-              { ox: 0, oy: 0, s: 1.05 },
+              { ox: -5.5, oy: 2, w: 11, h: 10, p: 0 },
+              { ox: 6, oy: 3.5, w: 9, h: 8.5, p: 1 },
             ]
           : [
-              { ox: -6, oy: 3, s: 0.75 },
-              { ox: 4, oy: 1, s: 1.05 },
+              { ox: -5.5, oy: 3, w: 9.5, h: 9, p: 2 },
+              { ox: 4.5, oy: 1, w: 11.5, h: 11, p: 0 },
             ];
-      for (const m of mushDefs) {
-        const mx = x + m.ox;
-        const my = y + m.oy;
-        const ms = m.s;
-        ctx.fillStyle = theme.mushStem;
-        ctx.fillRect(mx - 1.5 * ms, my - 5 * ms, 3 * ms, 7 * ms);
-        ctx.fillStyle = theme.mushCap;
-        ctx.beginPath();
-        ctx.ellipse(mx, my - 6 * ms, 6.2 * ms, 4.2 * ms, 0, Math.PI, Math.PI * 2);
-        ctx.ellipse(mx, my - 6 * ms, 6.2 * ms, 1.6 * ms, 0, 0, Math.PI);
+      for (const b of boxes) {
+        const pal = giftPalettes[(b.p + variant) % giftPalettes.length];
+        const bx = x + b.ox - b.w * 0.5;
+        const by = y + b.oy - b.h;
+        ctx.fillStyle = pal.box;
+        drawRoundedRect(ctx, bx, by, b.w, b.h, 1.6);
         ctx.fill();
-        ctx.fillStyle = theme.mushCapLight;
+        ctx.fillStyle = pal.shade;
+        ctx.fillRect(bx, by + b.h * 0.65, b.w, b.h * 0.35);
+        // Cross ribbons
+        ctx.fillStyle = pal.ribbon;
+        ctx.fillRect(bx + b.w * 0.5 - 1.2, by, 2.4, b.h);
+        ctx.fillRect(bx, by + b.h * 0.38, b.w, 2.2);
+        // Bow loops on top
         ctx.beginPath();
-        ctx.arc(mx - 2 * ms, my - 7.5 * ms, 1.1 * ms, 0, Math.PI * 2);
-        ctx.arc(mx + 2.2 * ms, my - 6.8 * ms, 0.9 * ms, 0, Math.PI * 2);
+        ctx.ellipse(x + b.ox - 2.4, by - 1.2, 2.4, 1.5, -0.3, 0, Math.PI * 2);
+        ctx.ellipse(x + b.ox + 2.4, by - 1.2, 2.4, 1.5, 0.3, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+        ctx.lineWidth = 0.8;
+        drawRoundedRect(ctx, bx, by, b.w, b.h, 1.6);
+        ctx.stroke();
       }
       break;
     }
 
     case 'crystal': {
+      // Frosted winter ice crystals
       ctx.fillStyle = 'rgba(0,0,0,0.3)';
       ctx.beginPath();
       ctx.ellipse(x, y + 6, 11, 4.5, 0, 0, Math.PI * 2);
@@ -1305,77 +1436,136 @@ function drawProp(
     }
 
     case 'bones': {
-      ctx.save();
-      ctx.translate(x, y + 2);
-      ctx.rotate((variant * 0.65) - 0.8);
-      ctx.fillStyle = 'rgba(0,0,0,0.26)';
+      // Cute mini winter snowman with carrot nose, coal eyes, and crimson scarf
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
       ctx.beginPath();
-      ctx.ellipse(0, 3, 12, 5, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y + 7, 10, 4, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Crossed femurs
-      ctx.strokeStyle = '#cbd5c0';
-      ctx.lineWidth = 2.6;
-      ctx.lineCap = 'round';
+      // Lower snowball
+      ctx.fillStyle = '#cbd5e1';
       ctx.beginPath();
-      ctx.moveTo(-10, -4);
-      ctx.lineTo(10, 5);
-      ctx.moveTo(-8, 6);
-      ctx.lineTo(8, -5);
+      ctx.arc(x, y + 2, 7.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(x - 0.8, y + 1, 6.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Coal buttons
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(x - 1, y - 0.5, 2, 2);
+      ctx.fillRect(x - 1, y + 3, 2, 2);
+
+      // Crimson winter scarf
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(x - 5.5, y - 5.5, 11, 2.8);
+      ctx.fillRect(x + 2, y - 4, 2.6, 6);
+
+      // Head snowball
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(x, y - 9.5, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 0.7;
       ctx.stroke();
 
-      // Weathered skull
-      ctx.fillStyle = '#e5e0d5';
+      // Coal eyes
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(x - 2.4, y - 11.2, 1.5, 1.5);
+      ctx.fillRect(x + 0.9, y - 11.2, 1.5, 1.5);
+
+      // Carrot nose
+      ctx.fillStyle = '#f97316';
       ctx.beginPath();
-      ctx.arc(-2, -1, 5.2, 0, Math.PI * 2);
+      ctx.moveTo(x, y - 9.2);
+      ctx.lineTo(x + 4.8, y - 8.2);
+      ctx.lineTo(x, y - 7.4);
+      ctx.closePath();
       ctx.fill();
-      ctx.fillRect(-5, 2, 6, 3);
-      ctx.fillStyle = '#2b2623';
-      ctx.fillRect(-4.5, -1.5, 2, 2);
-      ctx.fillRect(-0.5, -1.5, 2, 2);
-      ctx.restore();
       break;
     }
 
     case 'fern': {
-      const sway = Math.sin(worldTime * 1.65 + phase) * 1.6;
-      ctx.fillStyle = 'rgba(0,0,0,0.26)';
+      // Mini decorated Christmas tree: 3-tier snowy pine + twinkling ornaments + star topper
+      const sway = Math.sin(worldTime * 1.4 + phase) * 0.9;
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
       ctx.beginPath();
-      ctx.ellipse(x, y + 5, 11, 5, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y + 7, 11, 4.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      const leafCount = 5 + (variant % 2);
-      for (let i = 0; i < leafCount; i++) {
-        const ang = (i * Math.PI * 2) / leafCount + variant * 0.3;
-        const len = 10 + (i % 2) * 3;
-        const ex = x + Math.cos(ang) * len + sway * 0.65;
-        const ey = y + Math.sin(ang) * len * 0.72 + sway * 0.25;
-        ctx.fillStyle = i % 2 === 0 ? theme.fernDark : theme.fernLight;
+      // Trunk
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(x - 2.5, y + 1, 5, 6);
+
+      // 3-tier evergreen pine
+      const tiers = [
+        { by: y + 2, hw: 12, h: 11 },
+        { by: y - 5, hw: 9.5, h: 10 },
+        { by: y - 12, hw: 7, h: 9.5 },
+      ];
+      for (let t = 0; t < tiers.length; t++) {
+        const tier = tiers[t];
+        const sx = sway * ((t + 1) / 3);
+        ctx.fillStyle = t % 2 === 0 ? '#166534' : '#15803d';
         ctx.beginPath();
-        ctx.moveTo(x, y + 1);
-        ctx.quadraticCurveTo(
-          x + Math.cos(ang - 0.5) * len * 0.55,
-          y + Math.sin(ang - 0.5) * len * 0.45,
-          ex,
-          ey,
-        );
-        ctx.quadraticCurveTo(
-          x + Math.cos(ang + 0.5) * len * 0.55,
-          y + Math.sin(ang + 0.5) * len * 0.45,
-          x,
-          y + 1,
-        );
+        ctx.moveTo(x + sx, tier.by - tier.h);
+        ctx.lineTo(x + tier.hw, tier.by);
+        ctx.lineTo(x - tier.hw, tier.by);
+        ctx.closePath();
+        ctx.fill();
+
+        // Snow tips along bottom branches
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(x - tier.hw + 1, tier.by);
+        ctx.lineTo(x - tier.hw * 0.4, tier.by - 2.2);
+        ctx.lineTo(x + tier.hw * 0.35, tier.by - 1.2);
+        ctx.lineTo(x + tier.hw - 1, tier.by);
+        ctx.closePath();
         ctx.fill();
       }
-      ctx.fillStyle = theme.mossSpeck;
+
+      // Twinkling red/gold/cyan ornaments
+      const ornaments = [
+        { ox: -5.5, oy: -1, col: '#ef4444' },
+        { ox: 4.5, oy: -2, col: '#facc15' },
+        { ox: -2.8, oy: -8, col: '#38bdf8' },
+        { ox: 3.8, oy: -8.5, col: '#ef4444' },
+        { ox: 0.5, oy: -13.5, col: '#facc15' },
+      ];
+      for (let i = 0; i < ornaments.length; i++) {
+        const o = ornaments[i];
+        const pulse = 0.65 + 0.35 * Math.sin(worldTime * 3.8 + phase + i * 1.5);
+        ctx.globalAlpha = pulse;
+        ctx.fillStyle = o.col;
+        ctx.beginPath();
+        ctx.arc(x + o.ox + sway * 0.4, y + o.oy, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Glowing golden star topper
+      const starX = x + sway;
+      const starY = y - 22.5;
+      ctx.fillStyle = '#fde047';
       ctx.beginPath();
-      ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4 - Math.PI * 0.5;
+        const rad = i % 2 === 0 ? 4.2 : 1.7;
+        const px = starX + Math.cos(a) * rad;
+        const py = starY + Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
       ctx.fill();
       break;
     }
 
     case 'lantern': {
-      // Wrought-iron post with flickering glass cage
+      // Winter streetlamp with snowy cap, holly wreath, and warm holiday glow
       ctx.fillStyle = 'rgba(0,0,0,0.34)';
       ctx.beginPath();
       ctx.ellipse(x, y + 8, 7, 3.5, 0, 0, Math.PI * 2);
@@ -1384,7 +1574,11 @@ function drawProp(
       ctx.fillStyle = '#3f3f46';
       ctx.fillRect(x - 4, y + 4, 8, 4);
       ctx.fillRect(x - 1.5, y - 14, 3, 19);
-      ctx.fillRect(x - 5, y - 15, 10, 2.5);
+      ctx.fillRect(x - 5.5, y - 15.5, 11, 2.5);
+
+      // Tiny snow cap atop lamp roof
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(x - 5, y - 17.5, 10, 2.5);
 
       const swing = Math.sin(worldTime * 2.1 + phase) * 0.8;
       const lx = x + swing;
@@ -1399,6 +1593,15 @@ function drawProp(
       ctx.fillStyle = theme.flameCore;
       ctx.fillRect(lx - 1.3, ly - 1.5, 2.6, 3);
       ctx.globalAlpha = 1;
+
+      // Mini evergreen wreath + red bow tied on the post
+      ctx.strokeStyle = '#16a34a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y + 1, 3.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(x - 1.8, y - 3, 3.6, 1.8);
       break;
     }
   }
@@ -1454,52 +1657,42 @@ function drawAmbientMotes(
   viewH: number,
   worldTime: number,
 ): void {
+  // World-space snowfall drifting gently across the entire arena
+  ctx.save();
+  ctx.translate(camX, camY);
+  drawFestiveSnowfall(ctx, viewW, viewH, worldTime, 48, camX * 0.65, camY * 0.65, 0.9);
+  ctx.restore();
+
+  // Subtle golden holiday twinkle sparks
   const spanW = Math.max(120, viewW + 120);
   const spanH = Math.max(120, viewH + 120);
-  const count = 42;
-
+  const count = 14;
   for (let i = 0; i < count; i++) {
     const sx = hash01(i, levelId, 503) * spanW;
     const sy = hash01(i, levelId, 509) * spanH;
-    const speed = 10 + hash01(i, levelId, 521) * 18;
+    const speed = 8 + hash01(i, levelId, 521) * 12;
     const phase = hash01(i, levelId, 523) * Math.PI * 2;
-    const size = 1.6 + hash01(i, levelId, 541) * 1.8;
+    const size = 1.4 + hash01(i, levelId, 541) * 1.3;
 
-    let wx: number;
-    let wy: number;
-    let alpha: number;
-    if (levelId === 1) {
-      // Golden fireflies drifting gently
-      wx = sx + Math.sin(worldTime * 0.65 + phase) * 34 + worldTime * (speed * 0.25);
-      wy = sy + Math.cos(worldTime * 0.52 + phase * 1.3) * 26;
-      alpha = 0.25 + (Math.sin(worldTime * 2.3 + phase) * 0.5 + 0.5) * 0.7;
-    } else if (levelId === 2) {
-      // Cyan arcane dust slowly ascending diagonally
-      wx = sx + worldTime * (speed * 0.45) + Math.sin(worldTime * 0.9 + phase) * 14;
-      wy = sy - worldTime * (speed * 0.65);
-      alpha = 0.22 + (Math.sin(worldTime * 2.8 + phase) * 0.5 + 0.5) * 0.6;
-    } else {
-      // Rising orange volcanic embers
-      wx = sx + Math.sin(worldTime * 1.6 + phase) * 22 + worldTime * (speed * 0.2);
-      wy = sy - worldTime * (speed * 1.45);
-      alpha = 0.35 + (Math.sin(worldTime * 5.2 + phase) * 0.5 + 0.5) * 0.65;
-    }
+    const wx = sx + Math.sin(worldTime * 0.7 + phase) * 28;
+    const wy = sy + worldTime * (speed * 0.35);
+    const alpha = 0.22 + (Math.sin(worldTime * 3.1 + phase) * 0.5 + 0.5) * 0.62;
 
     const lx = (((wx - camX) % spanW) + spanW) % spanW - 60;
     const ly = (((wy - camY) % spanH) + spanH) % spanH - 60;
     const dx = camX + lx;
     const dy = camY + ly;
 
-    ctx.globalAlpha = alpha * 0.45;
+    ctx.globalAlpha = alpha * 0.4;
     ctx.fillStyle = theme.moteColor;
     ctx.beginPath();
-    ctx.arc(dx, dy, size * 2.6, 0, Math.PI * 2);
+    ctx.arc(dx, dy, size * 2.4, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.globalAlpha = alpha;
     ctx.fillStyle = theme.moteCore;
     ctx.beginPath();
-    ctx.arc(dx, dy, size * 0.75, 0, Math.PI * 2);
+    ctx.arc(dx, dy, size * 0.7, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
@@ -1558,7 +1751,7 @@ export function renderLevelMap(
     const y = r * ts;
     for (let c = startCol; c <= endCol; c++) {
       if (level.tiles[r][c] !== 'wall') continue;
-      drawAutoTiledWall(ctx, level, theme, biomeId, r, c, c * ts, y, ts);
+      drawAutoTiledWall(ctx, level, theme, biomeId, r, c, c * ts, y, ts, worldTime);
     }
   }
 

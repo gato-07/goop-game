@@ -1,3 +1,5 @@
+import { drawFestiveLightsGarland, drawSnowCapStrip } from './christmasTheme';
+
 export interface ControlsMappingEntry {
   action: string;
   keys: string;
@@ -125,11 +127,23 @@ export function renderControlsPanel(
     panel.w,
     panel.h,
     16,
-    'rgba(12, 18, 34, 0.95)',
-    'rgba(251, 191, 36, 0.36)',
+    'rgba(10, 20, 34, 0.95)',
+    'rgba(248, 113, 113, 0.44)',
     1.5,
   );
   ctx.restore();
+
+  drawSnowCapStrip(ctx, panel.x + 12, panel.y, panel.w - 24, 5, 5);
+  drawFestiveLightsGarland(
+    ctx,
+    panel.x + 26,
+    panel.y + 3,
+    panel.x + panel.w - 26,
+    panel.y + 3,
+    Math.max(8, Math.floor(panel.w / 56)),
+    0,
+    { sag: 2.5, bulbRadius: 2.2 },
+  );
 
   // Heading
   const headerY = panel.y + (veryCompact ? 18 : compact ? 22 : 27);

@@ -44,6 +44,13 @@ import {
   generateProceduralLevel,
 } from '../levels/proceduralMap';
 import { BuildMenuController } from '../render/buildMenu';
+import {
+  drawFestiveLightsGarland,
+  drawFestiveSnowfall,
+  drawSantaHat,
+  drawSnowCapStrip,
+  drawSnowflakeGlyph,
+} from '../render/christmasTheme';
 import { EndScreenController } from '../render/endScreen';
 import { renderLevelMap } from '../render/mapRenderer';
 import { PauseMenuController } from '../render/pauseMenu';
@@ -4653,7 +4660,7 @@ export class Game {
     this.particles.render(ctx);
     ctx.restore();
 
-    // Subtle vignette around edges for atmosphere
+    // Subtle winter frost vignette around edges for atmosphere
     const vignette = ctx.createRadialGradient(
       this.width * 0.5,
       this.height * 0.5,
@@ -4663,9 +4670,12 @@ export class Game {
       this.width * 0.65,
     );
     vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vignette.addColorStop(1, 'rgba(3, 6, 14, 0.42)');
+    vignette.addColorStop(1, 'rgba(4, 14, 30, 0.42)');
     ctx.fillStyle = vignette;
     ctx.fillRect(0, 0, this.width, this.height);
+
+    // Gentle screen-space foreground snowfall
+    drawFestiveSnowfall(ctx, this.width, this.height, this.worldTime, 24, camX * 0.4, camY * 0.4, 0.65);
 
     // HUD & overlays
     if (this.mode !== 'title') {
@@ -4988,13 +4998,20 @@ export class Game {
 
     // Top-right card: Arena, Wave, Living Enemies, Score & Combo
     ctx.save();
-    ctx.fillStyle = 'rgba(10, 14, 26, 0.76)';
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
-    ctx.lineWidth = 1;
+    ctx.fillStyle = 'rgba(10, 20, 34, 0.8)';
+    ctx.strokeStyle = 'rgba(248, 113, 113, 0.48)';
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.roundRect(this.width - 274, 14, 260, 82, 10);
     ctx.fill();
     ctx.stroke();
+
+    drawSnowCapStrip(ctx, this.width - 266, 14, 244, 4.5, 4);
+    drawFestiveLightsGarland(ctx, this.width - 258, 17, this.width - 30, 17, 5, this.worldTime, {
+      sag: 1.5,
+      bulbRadius: 2.0,
+      drawCord: false,
+    });
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#f8fafc';
@@ -5030,13 +5047,16 @@ export class Game {
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(10, 14, 26, 0.78)';
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
-      ctx.lineWidth = 1.5;
+      ctx.fillStyle = 'rgba(10, 20, 34, 0.86)';
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.72)';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.roundRect(this.width * 0.5 - 190, 24, 380, 36, 10);
       ctx.fill();
       ctx.stroke();
+      drawSnowCapStrip(ctx, this.width * 0.5 - 180, 24, 360, 4, 4);
+      drawSnowflakeGlyph(ctx, this.width * 0.5 - 170, 42, 7.5, 0.9, '#e0f2fe');
+      drawSnowflakeGlyph(ctx, this.width * 0.5 + 170, 42, 7.5, 0.9, '#e0f2fe');
       ctx.fillStyle = '#fde047';
       ctx.font = '900 15px ui-sans-serif, system-ui, sans-serif';
       ctx.textBaseline = 'middle';
@@ -5054,10 +5074,22 @@ export class Game {
       const by = this.height - 50;
       ctx.save();
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(10, 14, 26, 0.82)';
+      ctx.fillStyle = 'rgba(10, 20, 34, 0.88)';
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.62)';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.roundRect(bx - 10, by - 22, barW + 20, 42, 10);
       ctx.fill();
+      ctx.stroke();
+
+      drawSantaHat(ctx, {
+        x: bx - 4,
+        y: by - 20,
+        width: 24,
+        height: 17,
+        tilt: -0.22,
+        droop: Math.sin(this.worldTime * 4) * 1.5,
+      });
 
       ctx.fillStyle = '#fda4af';
       ctx.font = '800 12px ui-sans-serif, system-ui, sans-serif';
@@ -5101,13 +5133,25 @@ export class Game {
 
     const boxH = extraLine ? 186 : 160;
     const boxY = this.height * 0.5 - boxH * 0.5;
-    ctx.fillStyle = 'rgba(20, 28, 46, 0.94)';
-    ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
-    ctx.lineWidth = 1.5;
+    ctx.fillStyle = 'rgba(10, 20, 34, 0.95)';
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.58)';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.roundRect(this.width * 0.5 - 330, boxY, 660, boxH, 16);
     ctx.fill();
     ctx.stroke();
+
+    drawSnowCapStrip(ctx, this.width * 0.5 - 318, boxY, 636, 5.5, 5);
+    drawFestiveLightsGarland(
+      ctx,
+      this.width * 0.5 - 304,
+      boxY + 4,
+      this.width * 0.5 + 304,
+      boxY + 4,
+      11,
+      this.worldTime,
+      { sag: 3, bulbRadius: 2.6 },
+    );
 
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fbbf24';

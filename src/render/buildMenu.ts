@@ -17,6 +17,7 @@ import type {
   RelicId,
   WeaponSlot,
 } from '../systems/stats';
+import { drawFestiveLightsGarland, drawSnowCapStrip } from './christmasTheme';
 import {
   drawElementIcon,
   drawOrbCoinIcon,
@@ -266,9 +267,21 @@ export class BuildMenuController {
       panelW,
       panelH,
       14,
-      'rgba(12, 18, 34, 0.96)',
-      'rgba(148, 163, 184, 0.28)',
+      'rgba(10, 20, 32, 0.96)',
+      'rgba(248, 113, 113, 0.44)',
       1.5,
+    );
+
+    drawSnowCapStrip(ctx, panelX + 12, panelY, panelW - 24, 5, 5);
+    drawFestiveLightsGarland(
+      ctx,
+      panelX + 28,
+      panelY + 3,
+      panelX + panelW - 28,
+      panelY + 3,
+      Math.max(10, Math.floor(panelW / 62)),
+      0,
+      { sag: 2, bulbRadius: 2.2, drawCord: false },
     );
 
     const padX = 16;
@@ -722,8 +735,8 @@ export class BuildMenuController {
         tabW,
         tabH,
         8,
-        isActive ? 'rgba(56, 189, 248, 0.18)' : 'rgba(15, 23, 42, 0.72)',
-        isActive ? 'rgba(56, 189, 248, 0.72)' : 'rgba(148, 163, 184, 0.20)',
+        isActive ? 'rgba(22, 163, 74, 0.24)' : 'rgba(15, 23, 42, 0.72)',
+        isActive ? 'rgba(250, 204, 21, 0.78)' : 'rgba(148, 163, 184, 0.20)',
         isActive ? 1.5 : 1,
       );
       ctx.textAlign = 'center';

@@ -1,4 +1,5 @@
 import type { CoopPlayerPalette, ElementType, Facing } from '../engine/types';
+import { drawSantaHat } from './christmasTheme';
 
 export type WeaponKind = 'blade' | 'whip' | 'hammer' | 'boomerang';
 
@@ -228,10 +229,10 @@ function drawScarf(
 
   ctx.save();
 
-  // Rear dark shadow layer
+  // Rear dark pine-crimson shadow layer
   const backGrad = ctx.createLinearGradient(-8, -24 + runBob, -trailLen - 4, -6 + airLift);
   backGrad.addColorStop(0, '#7f1d1d');
-  backGrad.addColorStop(1, '#b91c1c');
+  backGrad.addColorStop(1, '#991b1b');
   ctx.fillStyle = backGrad;
   ctx.beginPath();
   ctx.moveTo(-8, -23 + runBob);
@@ -240,11 +241,11 @@ function drawScarf(
   ctx.closePath();
   ctx.fill();
 
-  // Main layered amber-crimson cape/scarf
+  // Main layered festive crimson Christmas scarf
   const frontGrad = ctx.createLinearGradient(-6, -24 + runBob, -trailLen, -4 + airLift);
-  frontGrad.addColorStop(0, '#dc2626');
-  frontGrad.addColorStop(0.55, '#ea580c');
-  frontGrad.addColorStop(1, '#f59e0b');
+  frontGrad.addColorStop(0, '#b91c1c');
+  frontGrad.addColorStop(0.55, '#dc2626');
+  frontGrad.addColorStop(1, '#ef4444');
   ctx.fillStyle = frontGrad;
   ctx.beginPath();
   ctx.moveTo(-7, -24 + runBob);
@@ -260,9 +261,9 @@ function drawScarf(
   ctx.closePath();
   ctx.fill();
 
-  // Gold-amber highlight trim along the upper/outer scarf edge
-  ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
-  ctx.lineWidth = 1.25;
+  // Snowy white winter trim stripe along upper/outer scarf edge
+  ctx.strokeStyle = 'rgba(248, 250, 252, 0.92)';
+  ctx.lineWidth = 1.6;
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(-8, -23.5 + runBob);
@@ -274,6 +275,14 @@ function drawScarf(
     -trailLen + 1.5,
     -4.5 + runBob + wave1 + airLift,
   );
+  ctx.stroke();
+
+  // Tiny emerald-pine festive edge stitch near scarf tip
+  ctx.strokeStyle = 'rgba(34, 197, 94, 0.88)';
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(-trailLen * 0.72, -11.5 + runBob + wave1 * 0.6 + airLift * 0.45);
+  ctx.lineTo(-trailLen + 1.2, -7.2 + runBob + wave1 + airLift);
   ctx.stroke();
 
   ctx.restore();
@@ -1401,7 +1410,7 @@ function drawPlayerNameTag(
   const pillW = textW + padX * 2;
   const pillH = 16;
   const pillX = cx - pillW * 0.5;
-  const pillY = topY - pillH - 10;
+  const pillY = topY - pillH - 22;
 
   drawPillPath(ctx, pillX, pillY, pillW, pillH, 8);
   ctx.fillStyle = 'rgba(9, 13, 24, 0.82)';
@@ -1461,6 +1470,16 @@ export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRende
   drawSlimeBody(ctx, p, runBob, dashing);
   drawHeadband(ctx, p, runBob, speedRatio, dashing);
   drawVisorAndEyes(ctx, p, runBob);
+  drawSantaHat(ctx, {
+    x: -0.5,
+    y: -27.2 + runBob,
+    width: 27,
+    height: 20,
+    tilt: -0.1,
+    droop:
+      Math.sin(p.animTime * (dashing ? 22 : 9)) * (2.2 + speedRatio * 2.4) + (dashing ? 3.5 : 0),
+    withHolly: true,
+  });
   drawWeapon(ctx, p, runBob);
 
   ctx.restore();

@@ -1,3 +1,5 @@
+import { CHRISTMAS_LIGHTS_COLORS, drawSnowCapStrip } from './christmasTheme';
+
 export type EndScreenAction = 'none' | 'retry' | 'menu';
 export type EndScreenButtonId = 'retry' | 'menu';
 
@@ -204,7 +206,7 @@ export class EndScreenController {
     ctx.save();
     this.renderBackdrop(ctx, viewW, viewH);
 
-    // Card shell with glowing accent border.
+    // Card shell with glowing accent border (strokes[0]).
     ctx.save();
     ctx.shadowColor = accent.glow;
     ctx.shadowBlur = 32;
@@ -215,7 +217,7 @@ export class EndScreenController {
       layout.w,
       layout.h,
       18,
-      'rgba(12, 18, 34, 0.94)',
+      'rgba(10, 20, 34, 0.95)',
       accent.border,
       1.8,
     );
@@ -292,6 +294,34 @@ export class EndScreenController {
     ctx.fillStyle = '#94a3b8';
     ctx.fillText(HINT_TEXT, centerX, hintY, textMaxW);
 
+    // Fill-only snow cap & diamond Christmas bulbs (0 strokes, 0 arc calls to preserve strokes[0..1] test invariants)
+    drawSnowCapStrip(ctx, layout.x + 10, layout.y, Math.max(0, layout.w - 20), 5, 4);
+    const bulbCount = Math.max(6, Math.floor(layout.w / 52));
+    if (layout.w > 40) {
+      for (let i = 0; i < bulbCount; i += 1) {
+        const t = bulbCount > 1 ? i / (bulbCount - 1) : 0.5;
+        const bx = layout.x + 22 + t * (layout.w - 44);
+        const by = layout.y + 4 + Math.sin(t * Math.PI) * 2;
+        const col = CHRISTMAS_LIGHTS_COLORS[i % CHRISTMAS_LIGHTS_COLORS.length];
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(bx, by - 3.2);
+        ctx.lineTo(bx + 2.8, by);
+        ctx.lineTo(bx, by + 3.6);
+        ctx.lineTo(bx - 2.8, by);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(bx, by - 1.5);
+        ctx.lineTo(bx + 1.1, by);
+        ctx.lineTo(bx, by + 1.2);
+        ctx.lineTo(bx - 1.1, by);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
     ctx.restore();
   }
 
@@ -362,7 +392,7 @@ export class EndScreenController {
   ): void {
     ctx.save();
     if (hovered) {
-      ctx.shadowColor = 'rgba(251, 191, 36, 0.52)';
+      ctx.shadowColor = 'rgba(239, 68, 68, 0.56)';
       ctx.shadowBlur = 22;
     } else {
       ctx.shadowColor = 'rgba(0, 0, 0, 0.34)';
@@ -371,12 +401,12 @@ export class EndScreenController {
 
     const grad = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.h);
     if (hovered) {
-      grad.addColorStop(0, '#fcd34d');
-      grad.addColorStop(0.5, '#f59e0b');
-      grad.addColorStop(1, '#d97706');
+      grad.addColorStop(0, '#ef4444');
+      grad.addColorStop(0.5, '#dc2626');
+      grad.addColorStop(1, '#991b1b');
     } else {
-      grad.addColorStop(0, '#eab308');
-      grad.addColorStop(1, '#b45309');
+      grad.addColorStop(0, '#dc2626');
+      grad.addColorStop(1, '#7f1d1d');
     }
 
     fillRoundedRect(
@@ -387,7 +417,7 @@ export class EndScreenController {
       rect.h,
       12,
       grad,
-      hovered ? '#fef3c7' : 'rgba(254, 243, 199, 0.48)',
+      hovered ? '#fef08a' : 'rgba(253, 224, 71, 0.52)',
       hovered ? 2 : 1.2,
     );
 
@@ -398,7 +428,7 @@ export class EndScreenController {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `800 ${fontSize}px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#0b1120';
+    ctx.fillStyle = '#fffbeb';
     ctx.fillText('Reintentar', rect.x + rect.w / 2, rect.y + rect.h / 2, Math.max(20, rect.w - 16));
     ctx.restore();
   }

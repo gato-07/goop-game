@@ -2,6 +2,7 @@ import { approach, normalize } from '../engine/math';
 import { findWalkableSpawnAround, moveAndCollideTopDown } from '../engine/physics';
 import type { ElementType, EnemyKind, Facing, ParsedLevel, Rect } from '../engine/types';
 import { getEnemyBiomeTheme, type EnemyBiomeTheme } from '../render/enemyPalettes';
+import { drawSantaHat } from '../render/christmasTheme';
 import { computeEnemyScaledStats } from '../systems/scaling';
 
 export interface EnemyProjectileSpawn {
@@ -1001,7 +1002,7 @@ export class Enemy {
     if (this.kind !== 'boss' && isDamaged) {
       const barW = this.w + 4;
       const bx = this.x - 2;
-      const by = this.y - this.jumpZ - 10;
+      const by = this.y - this.jumpZ - 20;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
       ctx.fillRect(bx, by, barW, 5);
       ctx.fillStyle = this.corroded ? '#4ade80' : '#ef4444';
@@ -1011,7 +1012,7 @@ export class Enemy {
     // Compact level badge above non-boss enemies
     if (this.kind !== 'boss' && typeof ctx.fillText === 'function') {
       const label = `Nv.${this.enemyLevel}`;
-      const badgeY = this.y - this.jumpZ - (isDamaged ? 19 : 11);
+      const badgeY = this.y - this.jumpZ - (isDamaged ? 29 : 21);
       const badgeH = 12;
       ctx.save();
       ctx.font = 'bold 9px monospace';
@@ -1345,6 +1346,17 @@ export class Enemy {
     ctx.arc(17, -23.5 + bob + tw1, 1.8, 0, Math.PI * 2);
     ctx.arc(13.5, -27.5 + bob + tw2, 1.5, 0, Math.PI * 2);
     ctx.fill();
+
+    // Festive Santa hat perched atop crawler shell
+    drawSantaHat(ctx, {
+      x: 0.5,
+      y: -20.8 + bob,
+      width: 20,
+      height: 14,
+      tilt: -0.14,
+      droop: Math.sin(this.animTime * 11) * 2,
+      flash,
+    });
   }
 
   private renderJumper(
@@ -1475,6 +1487,17 @@ export class Enemy {
     ctx.beginPath();
     ctx.ellipse(-4.5, -20.2 + bob * 0.9, 4.2, 1.6, -0.3, 0, Math.PI * 2);
     ctx.fill();
+
+    // Festive Santa hat tucked behind perched frog eyes so eyes remain clear
+    drawSantaHat(ctx, {
+      x: -4.2,
+      y: -21.5 + bob,
+      width: 17,
+      height: 13,
+      tilt: -0.26,
+      droop: airborne ? 3.2 : Math.sin(this.animTime * 6.5) * 1.8,
+      flash,
+    });
 
     // Two bulging glossy perched eyes
     const eyes = [
@@ -1687,6 +1710,17 @@ export class Enemy {
       ctx.arc(dx, dy, r, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // Festive Santa hat swaying with spitter head
+    drawSantaHat(ctx, {
+      x: sway * 0.9,
+      y: -33.2,
+      width: 20,
+      height: 15,
+      tilt: -0.12 + sway * 0.025,
+      droop: sway * 1.4,
+      flash,
+    });
   }
 
   private renderCharger(
@@ -1903,6 +1937,17 @@ export class Enemy {
       ctx.stroke();
     }
 
+    // Festive Santa hat perched on brow keeping dorsal spikes visible
+    drawSantaHat(ctx, {
+      x: 4.5,
+      y: -28.2 + bob,
+      width: 19,
+      height: 14,
+      tilt: 0.08,
+      droop: charging ? 4.5 : Math.sin(this.animTime * 12) * 1.8,
+      flash,
+    });
+
     ctx.restore();
   }
 
@@ -2034,6 +2079,17 @@ export class Enemy {
     ctx.beginPath();
     ctx.arc(1.5, cy - 1.7, 1.1, 0, Math.PI * 2);
     ctx.fill();
+
+    // Festive Santa hat atop hovering orbiter crystal
+    drawSantaHat(ctx, {
+      x: 0,
+      y: cy - 10.5,
+      width: 17,
+      height: 13,
+      tilt: -0.12,
+      droop: Math.sin(this.animTime * 4.8 + this.id) * 2.2,
+      flash,
+    });
   }
 
   private renderBulwark(
@@ -2166,6 +2222,18 @@ export class Enemy {
     ctx.beginPath();
     ctx.arc(15.5, -15 + bob, windup ? 2.6 : 1.9, 0, Math.PI * 2);
     ctx.fill();
+
+    // Festive Santa hat with holly atop armored bulwark helm
+    drawSantaHat(ctx, {
+      x: 2,
+      y: -39.5 + bob,
+      width: 28,
+      height: 19,
+      tilt: -0.1,
+      droop: Math.sin(this.animTime * 4.5 + this.id) * 1.8,
+      withHolly: true,
+      flash,
+    });
   }
 
   private renderBomber(
@@ -2288,6 +2356,17 @@ export class Enemy {
     ctx.arc(4.9, -1.5, 1.5, 0, Math.PI * 2);
     ctx.arc(10.4, -2, 1.2, 0, Math.PI * 2);
     ctx.fill();
+
+    // Festive Santa hat swelling with the armed bomber spore
+    drawSantaHat(ctx, {
+      x: 0,
+      y: -12.6,
+      width: 19,
+      height: 14,
+      tilt: -0.15,
+      droop: Math.sin(this.animTime * (armed ? 22 : 9)) * 2,
+      flash: flash || blinkWhite,
+    });
 
     ctx.restore();
   }
@@ -2413,6 +2492,17 @@ export class Enemy {
       ctx.stroke();
       ctx.restore();
     }
+
+    // Festive Santa hat perched atop phantom hood peak
+    drawSantaHat(ctx, {
+      x: 0,
+      y: -35.8,
+      width: 20,
+      height: 16,
+      tilt: -0.2,
+      droop: wave * 1.1,
+      flash,
+    });
 
     ctx.restore();
   }
@@ -2665,5 +2755,18 @@ export class Enemy {
       ctx.closePath();
       ctx.fill();
     }
+
+    // Grand royal Santa hat perched jauntily atop Rey Gloom's golden crown
+    drawSantaHat(ctx, {
+      x: -2,
+      y: -74 + bob,
+      width: 42,
+      height: 30,
+      tilt: -0.18,
+      droop: Math.sin(this.animTime * (enraged ? 9 : 4.5)) * 4.5,
+      withHolly: true,
+      flash,
+      pomScale: 1.1,
+    });
   }
 }

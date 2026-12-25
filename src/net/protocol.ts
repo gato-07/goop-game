@@ -267,10 +267,13 @@ export type NetMessage =
       pickups: NetPickupSnapshot[];
       shopReadyIds: string[];
       shopTimerSec: number;
+      bossChest?: { x: number; y: number; claimedIds: string[] } | null;
     }
   | { type: 'net_event'; event: NetEventPayload }
   | { type: 'shop_command'; payload: ShopCommandPayload }
   | { type: 'shop_state'; build: NetBuildSnapshot }
+  | { type: 'chest_offer'; choices: string[]; fallback: boolean }
+  | { type: 'chest_claim'; relicId: string | null }
   | { type: 'player_left'; playerId: string; reason: string }
   | { type: 'return_to_lobby' }
   | { type: 'restart_run'; runSeed: number };
@@ -417,6 +420,20 @@ function isNetBuildSnapshot(v: unknown): v is NetBuildSnapshot {
   );
 }
 
+function isBossChestSnapshot(v: unknown): boolean {
+  if (v === undefined || v === null) {
+    return true;
+  }
+  return (
+    isRecord(v) &&
+    isFiniteNumber(v.x) &&
+    isFiniteNumber(v.y) &&
+    Array.isArray(v.claimedIds) &&
+    v.claimedIds.length <= MAX_COOP_PLAYERS &&
+    v.claimedIds.every((id) => isSafeString(id, 64))
+  );
+}
+
 export function isNetMessage(raw: unknown): raw is NetMessage {
   if (!isRecord(raw) || typeof raw.type !== 'string') {
     return false;
@@ -493,7 +510,8 @@ export function isNetMessage(raw: unknown): raw is NetMessage {
         raw.pickups.length <= 200 &&
         Array.isArray(raw.shopReadyIds) &&
         raw.shopReadyIds.length <= MAX_COOP_PLAYERS &&
-        isFiniteNumber(raw.shopTimerSec)
+        isFiniteNumber(raw.shopTimerSec) &&
+        isBossChestSnapshot(raw.bossChest)
       );
     case 'net_event':
       return isNetEventPayload(raw.event);
@@ -501,6 +519,15 @@ export function isNetMessage(raw: unknown): raw is NetMessage {
       return isShopCommandPayload(raw.payload);
     case 'shop_state':
       return isNetBuildSnapshot(raw.build);
+    case 'chest_offer':
+      return (
+        Array.isArray(raw.choices) &&
+        raw.choices.length <= 3 &&
+        raw.choices.every((c) => isSafeString(c, 48)) &&
+        typeof raw.fallback === 'boolean'
+      );
+    case 'chest_claim':
+      return raw.relicId === null || isSafeString(raw.relicId, 48);
     case 'player_left':
       return typeof raw.playerId === 'string' && typeof raw.reason === 'string';
     case 'return_to_lobby':

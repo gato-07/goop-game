@@ -4,13 +4,14 @@ export type ElementType = 'none' | 'acid' | 'magma' | 'cryo' | 'voltaic';
 export type WeaponSlot = MeleeWeapon;
 export type BranchId = 'ambar' | 'cobalto' | 'medula';
 export type RelicId =
-  | 'espina'
-  | 'punta_resonante'
-  | 'reflejo_viscoso'
-  | 'inercia_elastica'
-  | 'dash_ofensivo'
-  | 'frenesi_ambar'
-  | 'corazon_espeso';
+  | 'filo_universal'
+  | 'nucleo_cargado'
+  | 'prisma_elemental'
+  | 'catalizador_caustico'
+  | 'impulso_sismico'
+  | 'embestida_elemental'
+  | 'ritmo_frenetico'
+  | 'corazon_vampirico';
 
 export interface BranchMeta {
   id: BranchId;
@@ -29,10 +30,11 @@ export interface RelicMeta {
   id: RelicId;
   name: string;
   tag: string;
-  color: string;
-  cost: number;
   summary: string;
-  tradeoff?: string;
+  synergy: string;
+  color: string;
+  cost: 0;
+  source: 'boss_chest';
 }
 
 export interface WeaponCatalogMeta {
@@ -72,10 +74,23 @@ export interface ComputedStats {
   invulnDuration: number;
   parryDamageMult: number;
   dashDamage: number;
-  hasReflejoViscoso: boolean;
-  hasInerciaElastica: boolean;
-  hasFrenesiAmbar: boolean;
-  hasDashOfensivo: boolean;
+  chargeDurationMult: number;
+  specialCooldownMult: number;
+  specialEnergyCostMult: number;
+  magicCooldownMult: number;
+  attackCooldownMult: number;
+  weaponReachMult: number;
+  knockbackMult: number;
+  controlDurationMult: number;
+  elementalReactionRadiusMult: number;
+  statusBonusDamageMult: number;
+  elementalTriggerEnergyGain: number;
+  hasPrismaElemental: boolean;
+  hasCatalizadorCaustico: boolean;
+  hasImpulsoSismico: boolean;
+  hasEmbestidaElemental: boolean;
+  hasRitmoFrenetico: boolean;
+  hasCorazonVampirico: boolean;
 }
 
 export interface DamageRollInput {
@@ -85,6 +100,7 @@ export interface DamageRollInput {
   isWhipSweetspot?: boolean;
   isComboFinisher?: boolean;
   targetCorroded?: boolean;
+  targetHasElementalStatus?: boolean;
   comboCount?: number;
   rng?: () => number;
 }
@@ -104,7 +120,7 @@ export interface BranchUpgradeResult {
 
 export interface RelicActionResult {
   ok: boolean;
-  action: 'bought_equipped' | 'bought' | 'equipped' | 'unequipped' | 'failed';
+  action: 'unlocked_equipped' | 'unlocked' | 'equipped' | 'unequipped' | 'failed';
   hpDelta: number;
   reason?: string;
 }
@@ -150,13 +166,14 @@ export const STAT_CAPS = {
 export const BRANCH_ORDER: readonly BranchId[] = ['ambar', 'cobalto', 'medula'];
 
 export const RELIC_ORDER: readonly RelicId[] = [
-  'espina',
-  'punta_resonante',
-  'reflejo_viscoso',
-  'inercia_elastica',
-  'dash_ofensivo',
-  'frenesi_ambar',
-  'corazon_espeso',
+  'filo_universal',
+  'nucleo_cargado',
+  'prisma_elemental',
+  'catalizador_caustico',
+  'impulso_sismico',
+  'embestida_elemental',
+  'ritmo_frenetico',
+  'corazon_vampirico',
 ];
 
 export const WEAPON_ORDER: readonly MeleeWeapon[] = ['blade', 'whip', 'hammer', 'boomerang'];
@@ -252,63 +269,85 @@ export const BRANCH_CATALOG: Record<BranchId, BranchMeta> = {
 };
 
 export const RELIC_CATALOG: Record<RelicId, RelicMeta> = {
-  espina: {
-    id: 'espina',
-    name: 'Núcleo de Espina',
-    tag: 'CRÍTICO',
-    color: '#f43f5e',
-    cost: 60,
-    summary: '+16% Crit %, +0.25× Crit ×',
-    tradeoff: '-50 HP máx.',
-  },
-  punta_resonante: {
-    id: 'punta_resonante',
-    name: 'Punta Resonante',
-    tag: 'LÁTIGO',
-    color: '#f59e0b',
-    cost: 60,
-    summary: 'Sweetspot del Látigo 42% → 56% y +0.20× Crit × con Látigo',
-  },
-  reflejo_viscoso: {
-    id: 'reflejo_viscoso',
-    name: 'Reflejo Viscoso',
-    tag: 'PARRY',
-    color: '#2dd4bf',
-    cost: 50,
-    summary: 'Parry garantiza crítico en el próximo golpe y recarga +30 energía',
-  },
-  inercia_elastica: {
-    id: 'inercia_elastica',
-    name: 'Inercia Elástica',
-    tag: 'MOVILIDAD',
-    color: '#a3e635',
-    cost: 55,
-    summary: 'Matar con Látigo reduce CD de Dash 0.25s y +15% vel. por 1.5s',
-  },
-  dash_ofensivo: {
-    id: 'dash_ofensivo',
-    name: 'Dash Acometida',
-    tag: 'OFENSIVA',
-    color: '#fb923c',
-    cost: 70,
-    summary: 'El Dash inflige 75 daño al atravesar enemigos y aplica elemento del arma activa',
-  },
-  frenesi_ambar: {
-    id: 'frenesi_ambar',
-    name: 'Frenesí Ámbar',
-    tag: 'COMBO',
+  filo_universal: {
+    id: 'filo_universal',
+    name: 'Piedra de Afilar Viva',
+    tag: 'ARMAS',
+    summary: '+18% daño armas, +12% disparo, +12% crit, +0.20× daño crit y punta amplia',
+    synergy: 'Espada · Látigo · Martillo · Boomerang',
     color: '#fbbf24',
-    cost: 65,
-    summary: 'Con combo x4+: +15% Crit % y +10% velocidad',
+    cost: 0,
+    source: 'boss_chest',
   },
-  corazon_espeso: {
-    id: 'corazon_espeso',
-    name: 'Corazón Espeso',
-    tag: 'TANQUE',
+  nucleo_cargado: {
+    id: 'nucleo_cargado',
+    name: 'Núcleo de Sobrecarga',
+    tag: 'CARGA',
+    summary: '-35% tiempo de carga, -25% CD y -20% Goop en habilidades de arma',
+    synergy: 'Todas las armas · Habilidades cargadas',
+    color: '#38bdf8',
+    cost: 0,
+    source: 'boss_chest',
+  },
+  prisma_elemental: {
+    id: 'prisma_elemental',
+    name: 'Prisma Elemental',
+    tag: 'ELEMENTOS',
+    summary: '+35% daño elemental/magia, +25% radio reacciones y -20% CD Magia [F]',
+    synergy: 'Ácido · Magma · Crio · Voltaico',
+    color: '#c084fc',
+    cost: 0,
+    source: 'boss_chest',
+  },
+  catalizador_caustico: {
+    id: 'catalizador_caustico',
+    name: 'Catalizador Caústico',
+    tag: 'ESTADOS',
+    summary: '+15% daño a enemigos con estado elemental y +10 Goop al detonar reacciones',
+    synergy: 'Ácido · Magma · Crio · Voltaico',
+    color: '#4ade80',
+    cost: 0,
+    source: 'boss_chest',
+  },
+  impulso_sismico: {
+    id: 'impulso_sismico',
+    name: 'Guantelete Sísmico',
+    tag: 'IMPACTO',
+    summary: '+20% alcance/vuelo en todas las armas, +25% empuje y +35% aturdir/congelar',
+    synergy: 'Espada · Látigo · Martillo · Boomerang',
+    color: '#fb923c',
+    cost: 0,
+    source: 'boss_chest',
+  },
+  embestida_elemental: {
+    id: 'embestida_elemental',
+    name: 'Estela Elemental',
+    tag: 'DASH',
+    summary: 'Dash inflige 90 daño, aplica el elemento de tu arma y -15% CD de Dash',
+    synergy: 'Dash + Elemento activo del arma',
+    color: '#f43f5e',
+    cost: 0,
+    source: 'boss_chest',
+  },
+  ritmo_frenetico: {
+    id: 'ritmo_frenetico',
+    name: 'Compás del Frenesí',
+    tag: 'COMBO',
+    summary: 'Al matar: -0.25s Dash y +15% vel. (2s); Combo ≥4: +15% crit y +18% vel. ataque',
+    synergy: 'Todas las armas · Bajas y combo',
+    color: '#facc15',
+    cost: 0,
+    source: 'boss_chest',
+  },
+  corazon_vampirico: {
+    id: 'corazon_vampirico',
+    name: 'Corazón de Sifón',
+    tag: 'SUPERVIV.',
+    summary: '+100 HP máx, +0.35s invuln, Parry +25 Goop/Crit y cura +8 HP cada 4 bajas',
+    synergy: 'Supervivencia · Parry · Drenaje',
     color: '#fb7185',
-    cost: 55,
-    summary: '+100 HP máx. y +0.35s invulnerabilidad al recibir daño',
-    tradeoff: '-8% velocidad',
+    cost: 0,
+    source: 'boss_chest',
   },
 };
 
@@ -377,6 +416,7 @@ export class PlayerBuild {
   };
   public parryGuaranteedCrit = false;
   public killSprintTimer = 0;
+  public siphonKillCounter = 0;
 
   public get bladeElement(): ElementType {
     return this.weaponElements.blade;
@@ -434,6 +474,7 @@ export class PlayerBuild {
     };
     this.parryGuaranteedCrit = false;
     this.killSprintTimer = 0;
+    this.siphonKillCounter = 0;
   }
 
   public addOrbs(amount: number): void {
@@ -465,31 +506,38 @@ export class PlayerBuild {
     return { ok: true, hpDelta: nextMaxHp - prevMaxHp };
   }
 
-  public buyOrToggleRelic(id: RelicId): RelicActionResult {
-    const meta = RELIC_CATALOG[id];
+  public unlockRelic(id: RelicId): RelicActionResult {
+    if (this.unlockedRelics.has(id)) {
+      return { ok: false, action: 'failed', hpDelta: 0, reason: 'Ya desbloqueada' };
+    }
     const prevMaxHp = this.getStats().maxHp;
+    this.unlockedRelics.add(id);
 
+    if (this.equippedRelics.length < this.maxRelicSlots) {
+      this.equippedRelics.push(id);
+      const nextMaxHp = this.getStats().maxHp;
+      return { ok: true, action: 'unlocked_equipped', hpDelta: nextMaxHp - prevMaxHp };
+    }
+
+    return {
+      ok: true,
+      action: 'unlocked',
+      hpDelta: 0,
+      reason: 'Guardada (ranuras 3/3 llenas)',
+    };
+  }
+
+  public toggleRelic(id: RelicId): RelicActionResult {
     if (!this.unlockedRelics.has(id)) {
-      if (this.orbs < meta.cost) {
-        return { ok: false, action: 'failed', hpDelta: 0, reason: 'Orbes insuficientes' };
-      }
-      this.orbs -= meta.cost;
-      this.unlockedRelics.add(id);
-
-      if (this.equippedRelics.length < this.maxRelicSlots) {
-        this.equippedRelics.push(id);
-        const nextMaxHp = this.getStats().maxHp;
-        return { ok: true, action: 'bought_equipped', hpDelta: nextMaxHp - prevMaxHp };
-      }
-
       return {
-        ok: true,
-        action: 'bought',
+        ok: false,
+        action: 'failed',
         hpDelta: 0,
-        reason: `Desbloqueada (ranuras llenas ${this.maxRelicSlots}/${this.maxRelicSlots})`,
+        reason: 'Se obtiene en Cofre de Jefe (cada 3 arenas)',
       };
     }
 
+    const prevMaxHp = this.getStats().maxHp;
     const equippedIdx = this.equippedRelics.indexOf(id);
     if (equippedIdx >= 0) {
       this.equippedRelics.splice(equippedIdx, 1);
@@ -509,6 +557,24 @@ export class PlayerBuild {
     this.equippedRelics.push(id);
     const nextMaxHp = this.getStats().maxHp;
     return { ok: true, action: 'equipped', hpDelta: nextMaxHp - prevMaxHp };
+  }
+
+  public rollChestRelicChoices(count = 3, rng: () => number = Math.random): RelicId[] {
+    const targetCount = Math.max(0, Math.floor(count));
+    if (targetCount === 0) {
+      return [];
+    }
+    const pool = RELIC_ORDER.filter((id) => !this.unlockedRelics.has(id));
+    if (pool.length === 0) {
+      return [];
+    }
+    for (let i = pool.length - 1; i > 0; i -= 1) {
+      const j = Math.max(0, Math.min(i, Math.floor(rng() * (i + 1))));
+      const tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
+    }
+    return pool.slice(0, Math.min(targetCount, pool.length));
   }
 
   public getWeaponElement(weapon: WeaponSlot): ElementType {
@@ -534,19 +600,31 @@ export class PlayerBuild {
   }
 
   public triggerParry(): number {
-    if (this.hasRelic('reflejo_viscoso')) {
+    if (this.hasRelic('corazon_vampirico')) {
       this.parryGuaranteedCrit = true;
-      return 30;
+      return 25;
     }
     return 0;
   }
 
-  public triggerWhipKill(): { dashCooldownReduction: number } {
-    if (this.hasRelic('inercia_elastica')) {
-      this.killSprintTimer = 1.5;
-      return { dashCooldownReduction: 0.25 };
+  public triggerKill(): { dashCooldownReduction: number; healAmount: number } {
+    let dashCooldownReduction = 0;
+    let healAmount = 0;
+
+    if (this.hasRelic('ritmo_frenetico')) {
+      this.killSprintTimer = 2.0;
+      dashCooldownReduction = 0.25;
     }
-    return { dashCooldownReduction: 0 };
+
+    if (this.hasRelic('corazon_vampirico')) {
+      this.siphonKillCounter += 1;
+      if (this.siphonKillCounter >= 4) {
+        this.siphonKillCounter = 0;
+        healAmount = 8;
+      }
+    }
+
+    return { dashCooldownReduction, healAmount };
   }
 
   public updateTimers(dt: number): void {
@@ -561,55 +639,77 @@ export class PlayerBuild {
   public getStats(comboCount = 0): ComputedStats {
     const { ambar, cobalto, medula } = this.branches;
 
-    const hasEspina = this.hasRelic('espina');
-    const hasPuntaResonante = this.hasRelic('punta_resonante');
-    const hasReflejoViscoso = this.hasRelic('reflejo_viscoso');
-    const hasInerciaElastica = this.hasRelic('inercia_elastica');
-    const hasDashOfensivo = this.hasRelic('dash_ofensivo');
-    const hasFrenesiAmbar = this.hasRelic('frenesi_ambar');
-    const hasCorazonEspeso = this.hasRelic('corazon_espeso');
+    const hasFiloUniversal = this.hasRelic('filo_universal');
+    const hasNucleoCargado = this.hasRelic('nucleo_cargado');
+    const hasPrismaElemental = this.hasRelic('prisma_elemental');
+    const hasCatalizadorCaustico = this.hasRelic('catalizador_caustico');
+    const hasImpulsoSismico = this.hasRelic('impulso_sismico');
+    const hasEmbestidaElemental = this.hasRelic('embestida_elemental');
+    const hasRitmoFrenetico = this.hasRelic('ritmo_frenetico');
+    const hasCorazonVampirico = this.hasRelic('corazon_vampirico');
 
-    const frenesiActive = hasFrenesiAmbar && comboCount >= 4;
+    const ritmoComboActive = hasRitmoFrenetico && comboCount >= 4;
 
     const maxHp = Math.max(
       STAT_CAPS.maxHpMin,
-      BASE_STATS.maxHp + medula * 50 + (hasCorazonEspeso ? 100 : 0) - (hasEspina ? 50 : 0),
+      BASE_STATS.maxHp + medula * 50 + (hasCorazonVampirico ? 100 : 0),
     );
-    const meleeDamageMult = round4(BASE_STATS.meleeDamageMult + ambar * 0.12);
-    const rangedDamageMult = round4(BASE_STATS.rangedDamageMult + cobalto * 0.14);
-    const elementalDamageMult = round4(BASE_STATS.elementalDamageMult + cobalto * 0.14);
+    const meleeDamageMult = round4(
+      BASE_STATS.meleeDamageMult + ambar * 0.12 + (hasFiloUniversal ? 0.18 : 0),
+    );
+    const rangedDamageMult = round4(
+      BASE_STATS.rangedDamageMult + cobalto * 0.14 + (hasFiloUniversal ? 0.12 : 0),
+    );
+    const elementalDamageMult = round4(
+      BASE_STATS.elementalDamageMult + cobalto * 0.14 + (hasPrismaElemental ? 0.35 : 0),
+    );
     const critChance = Math.min(
       STAT_CAPS.critChanceMax,
       round4(
-        BASE_STATS.critChance + (hasEspina ? 0.16 : 0) + (frenesiActive ? 0.15 : 0),
+        BASE_STATS.critChance +
+          (hasFiloUniversal ? 0.12 : 0) +
+          (ritmoComboActive ? 0.15 : 0),
       ),
     );
     const critMult = Math.min(
       STAT_CAPS.critMultMax,
-      round4(BASE_STATS.critMult + ambar * 0.08 + (hasEspina ? 0.25 : 0)),
+      round4(BASE_STATS.critMult + ambar * 0.08 + (hasFiloUniversal ? 0.2 : 0)),
     );
-    const whipSweetspotRatio = hasPuntaResonante ? 0.56 : BASE_STATS.whipSweetspotRatio;
-    const whipCritBonus = hasPuntaResonante ? 0.2 : BASE_STATS.whipCritBonus;
+    const whipSweetspotRatio = round4(
+      BASE_STATS.whipSweetspotRatio + (hasFiloUniversal ? 0.1 : 0),
+    );
+    const whipCritBonus = BASE_STATS.whipCritBonus;
     const maxEnergy = BASE_STATS.maxEnergy + cobalto * 12;
     const energyRegen = round4(BASE_STATS.energyRegen + cobalto * 2.0);
 
     const speedMult =
-      1 +
-      medula * 0.025 +
-      (this.killSprintTimer > 0 ? 0.15 : 0) +
-      (frenesiActive ? 0.1 : 0) -
-      (hasCorazonEspeso ? 0.08 : 0);
+      1 + medula * 0.025 + (this.killSprintTimer > 0 ? 0.15 : 0);
     const moveSpeed = Math.min(
       STAT_CAPS.moveSpeedMax,
       Math.max(STAT_CAPS.moveSpeedMin, round4(BASE_STATS.moveSpeed * speedMult)),
     );
+    const baseDashCooldown = BASE_STATS.dashCooldown * (1 - medula * 0.04);
     const dashCooldown = Math.max(
       STAT_CAPS.dashCooldownMin,
-      round4(BASE_STATS.dashCooldown * (1 - medula * 0.04)),
+      round4(baseDashCooldown * (hasEmbestidaElemental ? 0.85 : 1)),
     );
-    const invulnDuration = hasCorazonEspeso ? 1.35 : BASE_STATS.invulnDuration;
+    const invulnDuration = round4(
+      BASE_STATS.invulnDuration + (hasCorazonVampirico ? 0.35 : 0),
+    );
     const parryDamageMult = round4(BASE_STATS.parryDamageMult + medula * 0.12);
-    const dashDamage = hasDashOfensivo ? 75 : BASE_STATS.dashDamage;
+    const dashDamage = hasEmbestidaElemental ? 90 : BASE_STATS.dashDamage;
+
+    const chargeDurationMult = hasNucleoCargado ? 0.65 : 1;
+    const specialCooldownMult = hasNucleoCargado ? 0.75 : 1;
+    const specialEnergyCostMult = hasNucleoCargado ? 0.8 : 1;
+    const magicCooldownMult = hasPrismaElemental ? 0.8 : 1;
+    const attackCooldownMult = ritmoComboActive ? 0.82 : 1;
+    const weaponReachMult = hasImpulsoSismico ? 1.2 : 1;
+    const knockbackMult = hasImpulsoSismico ? 1.25 : 1;
+    const controlDurationMult = hasImpulsoSismico ? 1.35 : 1;
+    const elementalReactionRadiusMult = hasPrismaElemental ? 1.25 : 1;
+    const statusBonusDamageMult = hasCatalizadorCaustico ? 0.15 : 0;
+    const elementalTriggerEnergyGain = hasCatalizadorCaustico ? 10 : 0;
 
     return {
       maxHp,
@@ -627,10 +727,23 @@ export class PlayerBuild {
       invulnDuration,
       parryDamageMult,
       dashDamage,
-      hasReflejoViscoso,
-      hasInerciaElastica,
-      hasFrenesiAmbar,
-      hasDashOfensivo,
+      chargeDurationMult,
+      specialCooldownMult,
+      specialEnergyCostMult,
+      magicCooldownMult,
+      attackCooldownMult,
+      weaponReachMult,
+      knockbackMult,
+      controlDurationMult,
+      elementalReactionRadiusMult,
+      statusBonusDamageMult,
+      elementalTriggerEnergyGain,
+      hasPrismaElemental,
+      hasCatalizadorCaustico,
+      hasImpulsoSismico,
+      hasEmbestidaElemental,
+      hasRitmoFrenetico,
+      hasCorazonVampirico,
     };
   }
 
@@ -679,6 +792,9 @@ export class PlayerBuild {
     }
     if (input.targetCorroded) {
       rawDamage *= 1.25;
+    }
+    if (input.targetHasElementalStatus && stats.statusBonusDamageMult > 0) {
+      rawDamage *= 1 + stats.statusBonusDamageMult;
     }
 
     const damage = Math.max(1, Math.round(rawDamage));

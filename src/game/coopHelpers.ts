@@ -34,6 +34,8 @@ export interface CoopPlayerSlot {
   lifeState: PlayerLifeState;
   reviveProgress: number;
   lastInputSeq: number;
+  pendingChestChoices: RelicId[] | null;
+  chestClaimed: boolean;
 }
 
 export function createRemoteInput(): InputManager {
@@ -196,6 +198,8 @@ export function makePlayerSlotFromLobby(
     lifeState: 'alive',
     reviveProgress: 0,
     lastInputSeq: 0,
+    pendingChestChoices: null,
+    chestClaimed: false,
   };
 }
 
@@ -220,12 +224,6 @@ export function detectShopCommand(
   for (const weapon of after.unlockedWeapons ?? ['blade']) {
     if (!beforeWeapons.has(weapon)) {
       return { command: 'buy_weapon', weapon };
-    }
-  }
-  const beforeOwned = new Set(before.ownedRelics);
-  for (const relicId of after.ownedRelics) {
-    if (!beforeOwned.has(relicId)) {
-      return { command: 'toggle_relic', relicId };
     }
   }
   const beforeEquipped = new Set(before.equippedRelics);
@@ -270,7 +268,7 @@ export function applyShopCommandOnBuild(
     }
     case 'toggle_relic': {
       if (!isValidRelicId(payload.relicId)) return { changed: false, hpDelta: 0 };
-      const res = build.buyOrToggleRelic(payload.relicId);
+      const res = build.toggleRelic(payload.relicId);
       return { changed: res.ok, hpDelta: res.hpDelta };
     }
     case 'equip_element': {

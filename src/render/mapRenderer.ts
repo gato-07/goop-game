@@ -35,6 +35,8 @@ interface BiomeTheme {
   hazardFoam: string;
   hazardCaustic: string;
   hazardBubble: string;
+  hazardWarningRim: string;
+  hazardCoreGlow: string;
   boostBase: string;
   boostTrim: string;
   boostGlow: string;
@@ -82,10 +84,12 @@ const BIOME_THEMES: Record<number, BiomeTheme> = {
     wallFaceDark: 'rgba(10, 20, 18, 0.52)',
     wallOrnament: '#15803d',
     wallOrnamentAlt: '#dc2626',
-    hazardShore: '#1e3a5f',
-    hazardFoam: 'rgba(224, 242, 254, 0.62)',
-    hazardCaustic: 'rgba(125, 211, 252, 0.28)',
-    hazardBubble: 'rgba(240, 249, 255, 0.72)',
+    hazardShore: '#071c12',
+    hazardFoam: 'rgba(190, 242, 100, 0.92)',
+    hazardCaustic: 'rgba(74, 222, 128, 0.52)',
+    hazardBubble: '#ecfccb',
+    hazardWarningRim: '#fde047',
+    hazardCoreGlow: 'rgba(163, 230, 53, 0.42)',
     boostBase: '#1b3529',
     boostTrim: '#facc15',
     boostGlow: '#fef08a',
@@ -131,10 +135,12 @@ const BIOME_THEMES: Record<number, BiomeTheme> = {
     wallFaceDark: 'rgba(8, 12, 28, 0.55)',
     wallOrnament: '#0284c7',
     wallOrnamentAlt: '#e0f2fe',
-    hazardShore: '#172d4d',
-    hazardFoam: 'rgba(224, 242, 254, 0.68)',
-    hazardCaustic: 'rgba(186, 230, 254, 0.3)',
-    hazardBubble: 'rgba(255, 255, 255, 0.8)',
+    hazardShore: '#1a072b',
+    hazardFoam: 'rgba(244, 114, 182, 0.92)',
+    hazardCaustic: 'rgba(217, 70, 239, 0.50)',
+    hazardBubble: '#fce7f3',
+    hazardWarningRim: '#f9a8d4',
+    hazardCoreGlow: 'rgba(232, 121, 249, 0.42)',
     boostBase: '#182b52',
     boostTrim: '#7dd3fc',
     boostGlow: '#f0f9ff',
@@ -180,10 +186,12 @@ const BIOME_THEMES: Record<number, BiomeTheme> = {
     wallFaceDark: 'rgba(14, 4, 10, 0.58)',
     wallOrnament: '#b91c1c',
     wallOrnamentAlt: '#facc15',
-    hazardShore: '#331118',
-    hazardFoam: 'rgba(253, 186, 116, 0.6)',
-    hazardCaustic: 'rgba(254, 215, 170, 0.28)',
-    hazardBubble: 'rgba(254, 240, 138, 0.78)',
+    hazardShore: '#1f060a',
+    hazardFoam: 'rgba(254, 240, 138, 0.94)',
+    hazardCaustic: 'rgba(251, 146, 60, 0.56)',
+    hazardBubble: '#fef9c3',
+    hazardWarningRim: '#fde047',
+    hazardCoreGlow: 'rgba(251, 191, 36, 0.45)',
     boostBase: '#45121e',
     boostTrim: '#facc15',
     boostGlow: '#fef08a',
@@ -706,53 +714,224 @@ function drawHazardTile(
   const s = isHazard(level, r + 1, c);
   const w = isHazard(level, r, c - 1);
   const e = isHazard(level, r, c + 1);
+  const seed = hash01(r, c, 211);
 
+  // 1. Saturated hazard base fill + animated pulsing inner bright glow (zero shadowBlur)
   ctx.fillStyle = level.palette.hazardBase;
   ctx.fillRect(x, y, ts, ts);
 
-  // Subtle depth shimmer pulse
-  const wave = Math.sin(worldTime * 2.2 + c * 0.65 + r * 0.55) * 0.5 + 0.5;
-  ctx.fillStyle = theme.hazardCaustic;
-  ctx.globalAlpha = 0.45 + wave * 0.45;
-  const bandOff = ((worldTime * 14 + r * 9 + c * 7) % ts) - ts * 0.5;
+  const glowPulse = Math.sin(worldTime * 3.1 + c * 0.65 + r * 0.55) * 0.5 + 0.5;
+  ctx.fillStyle = theme.hazardCoreGlow;
+  ctx.globalAlpha = 0.55 + glowPulse * 0.45;
+  const inset = 3;
+  ctx.fillRect(x + inset, y + inset, ts - inset * 2, ts - inset * 2);
+
+  const corePad = 8 - glowPulse * 1.5;
+  ctx.globalAlpha = 0.35 + glowPulse * 0.35;
+  ctx.fillRect(x + corePad, y + corePad, ts - corePad * 2, ts - corePad * 2);
+  ctx.globalAlpha = 1;
+
+  // 2. Vivid animated diagonal boiling energy caustic bands + secondary specular band
+  const clampX = (off: number): number => x + Math.max(0, Math.min(ts, off));
+  const wave = Math.sin(worldTime * 2.6 + c * 0.72 + r * 0.61) * 0.5 + 0.5;
+  const bandOff = ((worldTime * 18 + r * 11 + c * 9) % (ts + 24)) - 10;
+  if (bandOff + 14 > 0 && bandOff - 10 < ts) {
+    ctx.fillStyle = theme.hazardCaustic;
+    ctx.globalAlpha = 0.55 + wave * 0.4;
+    ctx.beginPath();
+    ctx.moveTo(clampX(bandOff), y);
+    ctx.lineTo(clampX(bandOff + 14), y);
+    ctx.lineTo(clampX(bandOff + 4), y + ts);
+    ctx.lineTo(clampX(bandOff - 10), y + ts);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const secOff = ((worldTime * 24 + r * 7 + c * 13 + ts * 0.5) % (ts + 20)) - 8;
+  if (secOff + 5 > 0 && secOff - 8 < ts) {
+    ctx.fillStyle = theme.hazardFoam;
+    ctx.globalAlpha = 0.32 + wave * 0.38;
+    ctx.beginPath();
+    ctx.moveTo(clampX(secOff), y);
+    ctx.lineTo(clampX(secOff + 5), y);
+    ctx.lineTo(clampX(secOff - 3), y + ts);
+    ctx.lineTo(clampX(secOff - 8), y + ts);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Subtle jagged surface fissures/spikes so hazards never read as decorative puddles
+  const spikeBaseX = x + 8 + hash01(r, c, 233) * (ts - 16);
+  const spikeBaseY = y + 9 + hash01(r, c, 239) * (ts - 18);
+  const spikeDir = seed > 0.5 ? 1 : -1;
+  ctx.strokeStyle = theme.hazardShore;
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.moveTo(x + Math.max(0, bandOff), y);
-  ctx.lineTo(x + Math.min(ts, bandOff + 14), y);
-  ctx.lineTo(x + Math.min(ts, bandOff + 6), y + ts);
-  ctx.lineTo(x + Math.max(0, bandOff - 8), y + ts);
-  ctx.closePath();
-  ctx.fill();
+  ctx.moveTo(spikeBaseX - 5 * spikeDir, spikeBaseY + 3);
+  ctx.lineTo(spikeBaseX, spikeBaseY - 4);
+  ctx.lineTo(spikeBaseX + 3 * spikeDir, spikeBaseY + 1);
+  ctx.lineTo(spikeBaseX + 7 * spikeDir, spikeBaseY - 3);
+  ctx.stroke();
+
+  ctx.strokeStyle = level.palette.hazardGlow;
+  ctx.globalAlpha = 0.52 + glowPulse * 0.34;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(spikeBaseX - 3 * spikeDir, spikeBaseY + 1);
+  ctx.lineTo(spikeBaseX, spikeBaseY - 3);
+  ctx.lineTo(spikeBaseX + 4 * spikeDir, spikeBaseY - 1);
+  ctx.stroke();
   ctx.globalAlpha = 1;
 
-  // Auto-edged perimeter shoreline / crust & glowing foam
-  const shoreW = 4;
-  ctx.fillStyle = theme.hazardShore;
-  if (!n) ctx.fillRect(x, y, ts, shoreW);
-  if (!s) ctx.fillRect(x, y + ts - shoreW, ts, shoreW);
-  if (!w) ctx.fillRect(x, y, shoreW, ts);
-  if (!e) ctx.fillRect(x + ts - shoreW, y, shoreW, ts);
+  // 3. Crisp high-contrast danger border on every exposed edge (!n, !s, !w, !e)
+  if (!n || !s || !w || !e) {
+    const lipW = 3;
+    const rimW = 3;
+    const hazardBlack = '#090d16';
+    const rimPulse = 0.78 + (Math.sin(worldTime * 4.5 + (r + c) * 0.4) * 0.5 + 0.5) * 0.22;
 
-  ctx.fillStyle = theme.hazardFoam;
-  ctx.globalAlpha = 0.55 + Math.sin(worldTime * 3.0 + r + c) * 0.25;
-  if (!n) ctx.fillRect(x + (w ? 0 : shoreW), y + shoreW, ts - (w ? 0 : shoreW) - (e ? 0 : shoreW), 2);
-  if (!s) ctx.fillRect(x + (w ? 0 : shoreW), y + ts - shoreW - 2, ts - (w ? 0 : shoreW) - (e ? 0 : shoreW), 2);
-  if (!w) ctx.fillRect(x + shoreW, y + (n ? 0 : shoreW), 2, ts - (n ? 0 : shoreW) - (s ? 0 : shoreW));
-  if (!e) ctx.fillRect(x + ts - shoreW - 2, y + (n ? 0 : shoreW), 2, ts - (n ? 0 : shoreW) - (s ? 0 : shoreW));
-  ctx.globalAlpha = 1;
+    // Dark high-contrast outer trench lip (3px, #090d16)
+    ctx.fillStyle = hazardBlack;
+    if (!n) ctx.fillRect(x, y, ts, lipW);
+    if (!s) ctx.fillRect(x, y + ts - lipW, ts, lipW);
+    if (!w) ctx.fillRect(x, y, lipW, ts);
+    if (!e) ctx.fillRect(x + ts - lipW, y, lipW, ts);
 
-  // Rising animated surface bubbles on subset of tiles
-  const seed = hash01(r, c, 211);
-  if (seed > 0.35) {
-    const cycle = (worldTime * (0.45 + seed * 0.35) + seed * 5) % 1;
-    const bx = x + 9 + hash01(r, c, 223) * (ts - 18);
-    const by = y + 9 + hash01(r, c, 227) * (ts - 18) - cycle * 3;
-    const br = 1.5 + Math.sin(cycle * Math.PI) * 3.2;
-    ctx.strokeStyle = theme.hazardBubble;
-    ctx.globalAlpha = (1 - cycle) * 0.85;
-    ctx.lineWidth = 1.2;
+    // Inner shore crust separating warning rim from boiling core
+    const crustStart = lipW + rimW;
+    ctx.fillStyle = theme.hazardShore;
+    if (!n) {
+      ctx.fillRect(
+        x + (w ? 0 : crustStart),
+        y + crustStart,
+        ts - (w ? 0 : crustStart) - (e ? 0 : crustStart),
+        2,
+      );
+    }
+    if (!s) {
+      ctx.fillRect(
+        x + (w ? 0 : crustStart),
+        y + ts - crustStart - 2,
+        ts - (w ? 0 : crustStart) - (e ? 0 : crustStart),
+        2,
+      );
+    }
+    if (!w) {
+      ctx.fillRect(
+        x + crustStart,
+        y + (n ? 0 : crustStart),
+        2,
+        ts - (n ? 0 : crustStart) - (s ? 0 : crustStart),
+      );
+    }
+    if (!e) {
+      ctx.fillRect(
+        x + ts - crustStart - 2,
+        y + (n ? 0 : crustStart),
+        2,
+        ts - (n ? 0 : crustStart) - (s ? 0 : crustStart),
+      );
+    }
+
+    // Thick pulsing bright warning perimeter line (3px, theme.hazardWarningRim, alpha 0.78..1.0)
+    const innerL = w ? 0 : lipW;
+    const innerR = e ? ts : ts - lipW;
+    const innerT = n ? 0 : lipW;
+    const innerB = s ? ts : ts - lipW;
+    ctx.fillStyle = theme.hazardWarningRim;
+    ctx.globalAlpha = rimPulse;
+    if (!n) ctx.fillRect(x + innerL, y + lipW, innerR - innerL, rimW);
+    if (!s) ctx.fillRect(x + innerL, y + ts - lipW - rimW, innerR - innerL, rimW);
+    if (!w) ctx.fillRect(x + lipW, y + innerT, rimW, innerB - innerT);
+    if (!e) ctx.fillRect(x + ts - lipW - rimW, y + innerT, rimW, innerB - innerT);
+
+    // Alternating angled caution chevron/dash ticks (#090d16 over theme.hazardWarningRim)
+    ctx.fillStyle = hazardBlack;
+    ctx.globalAlpha = 0.92;
+    const tickStep = 8;
+    const tickW = 4;
+    const slant = 2;
+    const clampEdgeX = (off: number): number => x + Math.max(innerL, Math.min(innerR, off));
+    const clampEdgeY = (off: number): number => y + Math.max(innerT, Math.min(innerB, off));
+    ctx.beginPath();
+    if (!n) {
+      const topY = y + lipW;
+      const botY = topY + rimW;
+      for (let tx = innerL; tx < innerR; tx += tickStep) {
+        ctx.moveTo(clampEdgeX(tx), topY);
+        ctx.lineTo(clampEdgeX(tx + tickW), topY);
+        ctx.lineTo(clampEdgeX(tx + tickW + slant), botY);
+        ctx.lineTo(clampEdgeX(tx + slant), botY);
+        ctx.closePath();
+      }
+    }
+    if (!s) {
+      const topY = y + ts - lipW - rimW;
+      const botY = topY + rimW;
+      for (let tx = innerL; tx < innerR; tx += tickStep) {
+        ctx.moveTo(clampEdgeX(tx + slant), topY);
+        ctx.lineTo(clampEdgeX(tx + tickW + slant), topY);
+        ctx.lineTo(clampEdgeX(tx + tickW), botY);
+        ctx.lineTo(clampEdgeX(tx), botY);
+        ctx.closePath();
+      }
+    }
+    if (!w) {
+      const leftX = x + lipW;
+      const rightX = leftX + rimW;
+      for (let ty = innerT; ty < innerB; ty += tickStep) {
+        ctx.moveTo(leftX, clampEdgeY(ty));
+        ctx.lineTo(rightX, clampEdgeY(ty + slant));
+        ctx.lineTo(rightX, clampEdgeY(ty + tickW + slant));
+        ctx.lineTo(leftX, clampEdgeY(ty + tickW));
+        ctx.closePath();
+      }
+    }
+    if (!e) {
+      const leftX = x + ts - lipW - rimW;
+      const rightX = leftX + rimW;
+      for (let ty = innerT; ty < innerB; ty += tickStep) {
+        ctx.moveTo(leftX, clampEdgeY(ty + slant));
+        ctx.lineTo(rightX, clampEdgeY(ty));
+        ctx.lineTo(rightX, clampEdgeY(ty + tickW));
+        ctx.lineTo(leftX, clampEdgeY(ty + tickW + slant));
+        ctx.closePath();
+      }
+    }
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // 4. Active rising danger bubbles/sparks/embers (~70% of hazard tiles, seed > 0.3)
+  if (seed > 0.3) {
+    const cycle = (worldTime * (0.58 + seed * 0.42) + seed * 5) % 1;
+    const bx = x + 8 + hash01(r, c, 223) * (ts - 16);
+    const by = y + 10 + hash01(r, c, 227) * (ts - 18) - cycle * 5;
+    const br = 2.0 + Math.sin(cycle * Math.PI) * 3.4;
+
+    ctx.fillStyle = theme.hazardBubble;
+    ctx.globalAlpha = (1 - cycle * 0.65) * 0.9;
+    ctx.beginPath();
+    ctx.arc(bx, by, Math.max(1.1, br * 0.52), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = theme.hazardFoam;
+    ctx.globalAlpha = (1 - cycle) * 0.92;
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.arc(bx, by, br, 0, Math.PI * 2);
     ctx.stroke();
+
+    if (seed > 0.6) {
+      const cycle2 = (worldTime * (0.85 + seed * 0.3) + seed * 9) % 1;
+      const sx = x + 7 + hash01(r, c, 241) * (ts - 14);
+      const sy = y + ts - 8 - cycle2 * (ts - 14);
+      ctx.fillStyle = level.palette.hazardGlow;
+      ctx.globalAlpha = (1 - cycle2) * 0.9;
+      ctx.fillRect(sx - 1.2, sy - 1.2, 2.4, 2.4);
+    }
     ctx.globalAlpha = 1;
   }
 }

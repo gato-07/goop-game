@@ -59,7 +59,7 @@ const TAB_ORDER: readonly BuildMenuTab[] = ['branches', 'weapons', 'relics', 'el
 const TAB_LABELS: Record<BuildMenuTab, string> = {
   branches: 'Ramas A',
   weapons: 'Armas',
-  relics: 'Reliquias B',
+  relics: 'Reliquias',
   elements: 'Elementos',
 };
 
@@ -489,7 +489,7 @@ export class BuildMenuController {
     ctx.fillStyle = '#94a3b8';
     ctx.fillText('ESTADÍSTICAS VIVAS', innerX, curY);
 
-    if (comboCount >= 4 && stats.hasFrenesiAmbar) {
+    if (comboCount >= 4 && stats.hasRitmoFrenetico) {
       ctx.textAlign = 'right';
       ctx.font = `700 10px ${FONT_FAMILY}`;
       ctx.fillStyle = '#fbbf24';
@@ -975,15 +975,14 @@ export class BuildMenuController {
     h: number,
     build: PlayerBuild,
   ): void {
-    const gap = 5;
-    const cardH = Math.min(44, Math.floor((h - gap * (RELIC_ORDER.length - 1)) / RELIC_ORDER.length));
+    const gap = 4;
+    const cardH = Math.min(39, Math.floor((h - gap * (RELIC_ORDER.length - 1)) / RELIC_ORDER.length));
 
     for (let i = 0; i < RELIC_ORDER.length; i += 1) {
       const id = RELIC_ORDER[i];
       const meta = RELIC_CATALOG[id];
       const unlocked = build.unlockedRelics.has(id);
       const equipped = build.hasRelic(id);
-      const canAfford = build.orbs >= meta.cost;
       const isSelected = this.selectedIndex === i;
 
       const cy = y + i * (cardH + gap);
@@ -995,56 +994,78 @@ export class BuildMenuController {
         cardH,
         8,
         isSelected
-          ? 'rgba(30, 41, 59, 0.96)'
+          ? unlocked
+            ? 'rgba(30, 41, 59, 0.96)'
+            : 'rgba(22, 30, 44, 0.90)'
           : equipped
             ? 'rgba(22, 34, 52, 0.90)'
-            : 'rgba(15, 23, 42, 0.78)',
+            : unlocked
+              ? 'rgba(15, 23, 42, 0.84)'
+              : 'rgba(12, 18, 32, 0.62)',
         isSelected
           ? meta.color
           : equipped
             ? 'rgba(74, 222, 128, 0.45)'
-            : 'rgba(148, 163, 184, 0.20)',
+            : unlocked
+              ? 'rgba(148, 163, 184, 0.28)'
+              : 'rgba(148, 163, 184, 0.14)',
         isSelected ? 1.6 : 1,
       );
 
-      // Left color stripe
-      fillRoundedRect(ctx, x + 1, cy + 1, 5, cardH - 2, 3, meta.color);
+      // Left color stripe (dimmed when locked)
+      fillRoundedRect(
+        ctx,
+        x + 1,
+        cy + 1,
+        5,
+        cardH - 2,
+        3,
+        unlocked ? meta.color : 'rgba(100, 116, 139, 0.55)',
+      );
 
-      // Top line: Name + Tag
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = `700 12px ${FONT_FAMILY}`;
-      ctx.fillStyle = equipped ? '#f8fafc' : '#e2e8f0';
-      ctx.fillText(meta.name, x + 14, cy + 14);
-
-      const nameW = ctx.measureText(meta.name).width;
-      const tagX = x + 22 + nameW;
-      ctx.font = `700 9px ${FONT_FAMILY}`;
-      ctx.fillStyle = meta.color;
-      ctx.fillText(`[${meta.tag}]`, tagX, cy + 14);
-
-      // Bottom line: effect + optional tradeoff
-      ctx.font = `500 10.5px ${FONT_FAMILY}`;
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText(meta.summary, x + 14, cy + 31);
-
-      if (meta.tradeoff) {
-        const effW = ctx.measureText(meta.summary).width;
-        ctx.font = `600 10.5px ${FONT_FAMILY}`;
-        ctx.fillStyle = '#fda4af';
-        ctx.fillText(`  ·  ${meta.tradeoff}`, x + 14 + effW, cy + 31);
-      }
-
-      // Action badge
+      // Action badge geometry (computed before text so synergy respects pill bounds)
       const pillW = 92;
-      const pillH = 24;
+      const pillH = 22;
       const pillX = x + w - 12 - pillW;
       const pillY = cy + Math.floor((cardH - pillH) / 2);
 
-      let label = `✦ ${meta.cost}`;
-      let fill = canAfford ? 'rgba(34, 197, 94, 0.16)' : 'rgba(244, 63, 94, 0.14)';
-      let stroke = canAfford ? 'rgba(74, 222, 128, 0.55)' : 'rgba(251, 113, 133, 0.45)';
-      let textColor = canAfford ? '#86efac' : '#fda4af';
+      // Top line: Name + [TAG] + optional soft synergy
+      const topY = cy + Math.round(cardH * 0.32);
+      const bottomY = cy + Math.round(cardH * 0.72);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 11.5px ${FONT_FAMILY}`;
+      ctx.fillStyle = equipped ? '#f8fafc' : unlocked ? '#e2e8f0' : '#94a3b8';
+      ctx.fillText(meta.name, x + 14, topY);
+
+      const nameW = ctx.measureText(meta.name).width;
+      const tagX = x + 21 + nameW;
+      const tagText = `[${meta.tag}]`;
+      ctx.font = `700 8.5px ${FONT_FAMILY}`;
+      ctx.fillStyle = unlocked ? meta.color : 'rgba(148, 163, 184, 0.78)';
+      ctx.fillText(tagText, tagX, topY);
+
+      if (meta.synergy) {
+        const tagW = ctx.measureText(tagText).width;
+        const synX = tagX + tagW + 8;
+        ctx.font = `500 9px ${FONT_FAMILY}`;
+        const synW = ctx.measureText(meta.synergy).width;
+        if (synX + synW <= pillX - 8) {
+          ctx.fillStyle = unlocked ? 'rgba(148, 163, 184, 0.78)' : 'rgba(100, 116, 139, 0.65)';
+          ctx.fillText(meta.synergy, synX, topY);
+        }
+      }
+
+      // Bottom line: clean summary (no tradeoff, no orb price)
+      ctx.font = `500 9.5px ${FONT_FAMILY}`;
+      ctx.fillStyle = unlocked ? '#cbd5e1' : '#64748b';
+      ctx.fillText(meta.summary, x + 14, bottomY);
+
+      // Action / source badge
+      let label = 'COFRE JEFE';
+      let fill = 'rgba(251, 191, 36, 0.14)';
+      let stroke = 'rgba(251, 191, 36, 0.58)';
+      let textColor = '#fde68a';
 
       if (equipped) {
         label = 'EQUIPADA';
@@ -1061,7 +1082,7 @@ export class BuildMenuController {
 
       fillRoundedRect(ctx, pillX, pillY, pillW, pillH, 6, fill, stroke);
       ctx.textAlign = 'center';
-      ctx.font = `700 10.5px ${FONT_FAMILY}`;
+      ctx.font = `700 10px ${FONT_FAMILY}`;
       ctx.fillStyle = textColor;
       ctx.fillText(label, pillX + pillW / 2, pillY + pillH / 2);
 
@@ -1300,19 +1321,11 @@ export class BuildMenuController {
 
       case 'relics': {
         const relicId: RelicId = RELIC_ORDER[this.selectedIndex] ?? RELIC_ORDER[0];
-        const result = build.buyOrToggleRelic(relicId);
+        const result = build.toggleRelic(relicId);
         const meta = RELIC_CATALOG[relicId];
         if (!result.ok) {
           this.setStatus(result.reason ?? 'No se pudo equipar', 'error');
           return { changed: false, close: false, hpDelta: 0, sound: 'error' };
-        }
-        if (result.action === 'bought_equipped') {
-          this.setStatus(`${meta.name} comprada y equipada`, 'ok');
-          return { changed: true, close: false, hpDelta: result.hpDelta, sound: 'upgrade' };
-        }
-        if (result.action === 'bought') {
-          this.setStatus(result.reason ?? `${meta.name} desbloqueada`, 'ok');
-          return { changed: true, close: false, hpDelta: result.hpDelta, sound: 'upgrade' };
         }
         if (result.action === 'equipped') {
           this.setStatus(`${meta.name} equipada`, 'ok');

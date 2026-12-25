@@ -583,4 +583,133 @@ describe('SoundEngine sword & whip synthesis', () => {
     expect(ctx.bufferSources.length).toBe(0);
     expect(ctx.gains.length).toBe(0);
   });
+
+  it('varies sword slash pitch and timbre back-to-back even when Math.random is constant', () => {
+    const engine = new SoundEngine();
+
+    interface SlashSignature {
+      fundamental: number;
+      ratios: string;
+      detuneOffset: number;
+    }
+
+    const signatures: SlashSignature[] = [];
+    for (let i = 0; i < 5; i++) {
+      engine.playSlash(1);
+      const ctx = MockAudioContext.instances[0];
+      expect(ctx).toBeDefined();
+      assertAudioSafetyInvariants(ctx);
+
+      // Osc 0 is strike click; Oscs 1..5 are the 5 ring partials; Osc 6 is the detuned pair.
+      expect(ctx.oscillators.length).toBeGreaterThanOrEqual(7);
+      const fundamental = ctx.oscillators[1]?.frequency.events[0]?.value ?? 0;
+      expect(fundamental).toBeGreaterThanOrEqual(1200);
+      const ratios = ctx.oscillators
+        .slice(1, 6)
+        .map((osc) => ((osc.frequency.events[0]?.value ?? 0) / fundamental).toFixed(3))
+        .join(',');
+      const detuneOffset = (ctx.oscillators[6]?.frequency.events[0]?.value ?? 0) - fundamental;
+
+      signatures.push({ fundamental, ratios, detuneOffset });
+
+      for (const osc of ctx.oscillators) osc.triggerEnded();
+      for (const src of ctx.bufferSources) src.triggerEnded();
+      for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+      for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+      ctx.resetRecordedNodes();
+      ctx.currentTime += 1.0;
+    }
+
+    for (let i = 1; i < signatures.length; i++) {
+      const prev = signatures[i - 1];
+      const curr = signatures[i];
+      expect(curr.fundamental).not.toBeCloseTo(prev.fundamental, 1);
+      expect(curr.ratios).not.toBe(prev.ratios);
+      expect(curr.detuneOffset).not.toBeCloseTo(prev.detuneOffset, 2);
+    }
+
+    // All 5 calls cycle through distinct voice profiles without repeats.
+    expect(new Set(signatures.map((s) => s.ratios)).size).toBe(5);
+  });
+
+  it('keeps slash durations ordered (combo 3 > combo 2 > combo 1) and frequencies >= 1200 Hz across random extremes', () => {
+    const randomMock = vi.spyOn(Math, 'random');
+
+    for (const randVal of [0, 0.25, 0.999]) {
+      randomMock.mockReturnValue(randVal);
+      const engine = new SoundEngine();
+
+      for (let round = 0; round < 5; round++) {
+        const durations: Record<1 | 2 | 3, number> = { 1: 0, 2: 0, 3: 0 };
+
+        for (const step of [1, 2, 3] as const) {
+          engine.playSlash(step);
+          const ctx = MockAudioContext.instances[MockAudioContext.instances.length - 1];
+          expect(ctx).toBeDefined();
+          assertAudioSafetyInvariants(ctx);
+
+          for (const osc of ctx.oscillators) {
+            expect(osc.frequency.events[0]?.value ?? 0).toBeGreaterThanOrEqual(1200);
+          }
+
+          const maxStop = Math.max(...ctx.oscillators.map((o) => o.stopTime ?? 0));
+          durations[step] = maxStop - ctx.currentTime;
+
+          ctx.resetRecordedNodes();
+          ctx.currentTime += 1.0;
+        }
+
+        expect(durations[2]).toBeGreaterThan(durations[1]);
+        expect(durations[3]).toBeGreaterThan(durations[2]);
+      }
+
+      MockAudioContext.instances = [];
+    }
+  });
+
+  it('plays festive playChestOpen SFX safely, disconnects nodes on end, and respects mute', () => {
+    const mutedEngine = new SoundEngine();
+    expect(mutedEngine.toggleMute()).toBe(true);
+    mutedEngine.playChestOpen();
+    expect(MockAudioContext.instances.length).toBe(0);
+
+    const engine = new SoundEngine();
+    expect(() => engine.playChestOpen()).not.toThrow();
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+
+    // Latch click (1 osc) + 5 bell arpeggio rings (5 * 4 = 20 oscs)
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(21);
+    // Latch highpass click + sparkle noise tail
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(2);
+
+    // Ascending bell arpeggio start frequencies after latch click
+    const bellFundamentals = [1, 5, 9, 13, 17].map(
+      (idx) => ctx.oscillators[idx]?.frequency.events[0]?.value ?? 0,
+    );
+    for (let i = 1; i < bellFundamentals.length; i++) {
+      expect(bellFundamentals[i]).toBeGreaterThan(bellFundamentals[i - 1]);
+    }
+    const bellStarts = [1, 5, 9, 13, 17].map((idx) => ctx.oscillators[idx]?.startTime ?? 0);
+    for (let i = 1; i < bellStarts.length; i++) {
+      expect(bellStarts[i]).toBeGreaterThan(bellStarts[i - 1]);
+    }
+
+    assertAudioSafetyInvariants(ctx);
+
+    for (const osc of ctx.oscillators) osc.triggerEnded();
+    for (const src of ctx.bufferSources) src.triggerEnded();
+    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+    for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+    // Also creates zero nodes when muted after initialization.
+    ctx.resetRecordedNodes();
+    expect(engine.toggleMute()).toBe(true);
+    engine.playChestOpen();
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
 });

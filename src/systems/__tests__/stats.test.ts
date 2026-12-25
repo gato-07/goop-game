@@ -4,6 +4,7 @@ import {
   ELEMENT_CATALOG,
   MAX_BRANCH_RANK,
   RELIC_CATALOG,
+  RELIC_ORDER,
   STAT_CAPS,
   WEAPON_CATALOG,
   WEAPON_ORDER,
@@ -74,10 +75,23 @@ describe('PlayerBuild — base stats & reset', () => {
     expect(stats.invulnDuration).toBe(1.0);
     expect(stats.parryDamageMult).toBe(1.0);
     expect(stats.dashDamage).toBe(0);
-    expect(stats.hasReflejoViscoso).toBe(false);
-    expect(stats.hasInerciaElastica).toBe(false);
-    expect(stats.hasFrenesiAmbar).toBe(false);
-    expect(stats.hasDashOfensivo).toBe(false);
+    expect(stats.chargeDurationMult).toBe(1);
+    expect(stats.specialCooldownMult).toBe(1);
+    expect(stats.specialEnergyCostMult).toBe(1);
+    expect(stats.magicCooldownMult).toBe(1);
+    expect(stats.attackCooldownMult).toBe(1);
+    expect(stats.weaponReachMult).toBe(1);
+    expect(stats.knockbackMult).toBe(1);
+    expect(stats.controlDurationMult).toBe(1);
+    expect(stats.elementalReactionRadiusMult).toBe(1);
+    expect(stats.statusBonusDamageMult).toBe(0);
+    expect(stats.elementalTriggerEnergyGain).toBe(0);
+    expect(stats.hasPrismaElemental).toBe(false);
+    expect(stats.hasCatalizadorCaustico).toBe(false);
+    expect(stats.hasImpulsoSismico).toBe(false);
+    expect(stats.hasEmbestidaElemental).toBe(false);
+    expect(stats.hasRitmoFrenetico).toBe(false);
+    expect(stats.hasCorazonVampirico).toBe(false);
 
     expect(build.orbs).toBe(0);
     expect(build.maxRelicSlots).toBe(3);
@@ -101,14 +115,19 @@ describe('PlayerBuild — base stats & reset', () => {
     const build = new PlayerBuild();
     build.addOrbs(1000);
     build.upgradeBranch('medula');
-    build.buyOrToggleRelic('reflejo_viscoso');
+    build.unlockRelic('corazon_vampirico');
+    build.unlockRelic('ritmo_frenetico');
     build.selectWeaponElement('blade', 'cryo');
     build.selectWeaponElement('whip', 'voltaic');
     build.buyWeapon('whip');
     build.buyWeapon('hammer');
     build.selectWeaponElement('hammer', 'magma');
     build.triggerParry();
-    build.killSprintTimer = 1.5;
+    build.triggerKill();
+
+    expect(build.parryGuaranteedCrit).toBe(true);
+    expect(build.killSprintTimer).toBe(2.0);
+    expect(build.siphonKillCounter).toBe(1);
 
     build.reset();
 
@@ -128,6 +147,7 @@ describe('PlayerBuild — base stats & reset', () => {
     });
     expect(build.parryGuaranteedCrit).toBe(false);
     expect(build.killSprintTimer).toBe(0);
+    expect(build.siphonKillCounter).toBe(0);
     expect(build.getStats().maxHp).toBe(300);
   });
 });
@@ -208,45 +228,42 @@ describe('PlayerBuild — soft caps', () => {
       build.upgradeBranch('ambar');
       build.upgradeBranch('medula');
     }
-    build.buyOrToggleRelic('espina');
-    build.buyOrToggleRelic('inercia_elastica');
-    build.buyOrToggleRelic('frenesi_ambar');
-    build.triggerWhipKill();
+    build.unlockRelic('filo_universal');
+    build.unlockRelic('embestida_elemental');
+    build.unlockRelic('ritmo_frenetico');
+    build.triggerKill();
 
     const stats = build.getStats(6);
-    // Raw critMult: 1.5 + 0.8 + 0.25 = 2.55 (<= 2.75 cap)
+    // Raw critMult: 1.5 + 0.8 + 0.20 = 2.50 (<= 2.75 cap)
     expect(stats.critMult).toBeLessThanOrEqual(2.75);
-    expect(stats.critMult).toBe(2.55);
-    // Raw dashCooldown: 0.55 * (1 - 0.40) = 0.33 (>= 0.32 floor)
+    expect(stats.critMult).toBe(2.5);
+    // Raw dashCooldown: 0.55 * (1 - 0.40) * 0.85 = 0.2805 -> clamped to 0.32
     expect(stats.dashCooldown).toBeGreaterThanOrEqual(0.32);
-    expect(stats.dashCooldown).toBe(0.33);
-    // Raw moveSpeed: 240 * (1 + 0.25 + 0.15 + 0.10) = 360 -> clamped to 320
+    expect(stats.dashCooldown).toBe(0.32);
+    // Raw moveSpeed: 240 * (1 + 0.25 + 0.15) = 336 -> clamped to 320
     expect(stats.moveSpeed).toBe(320);
 
-    // Explicitly verify critMult cap and dashCooldown floor defensively
+    // Explicitly verify critMult cap defensively
     build.branches.ambar = 20;
-    build.branches.medula = 15;
     expect(build.getStats().critMult).toBe(2.75);
-    expect(build.getStats().dashCooldown).toBe(0.32);
   });
 
   it('enforces critChance <= 0.55 (including combo finisher bonus), moveSpeed >= 180 and maxHp >= 100', () => {
     const build = new PlayerBuild();
-    build.addOrbs(1000);
-    build.buyOrToggleRelic('espina');
-    build.buyOrToggleRelic('frenesi_ambar');
+    build.unlockRelic('filo_universal');
+    build.unlockRelic('ritmo_frenetico');
 
     expect(STAT_CAPS.critChanceMax).toBe(0.55);
-    // Raw critChance at combo 4+: 0.05 + 0.16 + 0.15 = 0.36
-    expect(build.getStats(4).critChance).toBe(0.36);
+    // Raw critChance at combo 4+: 0.05 + 0.12 + 0.15 = 0.32
+    expect(build.getStats(4).critChance).toBe(0.32);
 
-    // With combo finisher +0.15 -> 0.51 (within 0.55 cap)
+    // With combo finisher +0.15 -> 0.47 (within 0.55 cap)
     const missAboveFinisher = build.rollDamage({
       baseDamage: 10,
       kind: 'melee',
       comboCount: 4,
       isComboFinisher: true,
-      rng: () => 0.52,
+      rng: () => 0.48,
     });
     expect(missAboveFinisher.isCrit).toBe(false);
 
@@ -255,7 +272,7 @@ describe('PlayerBuild — soft caps', () => {
       kind: 'melee',
       comboCount: 4,
       isComboFinisher: true,
-      rng: () => 0.5,
+      rng: () => 0.46,
     });
     expect(hitUnderCap.isCrit).toBe(true);
 
@@ -267,79 +284,202 @@ describe('PlayerBuild — soft caps', () => {
   });
 });
 
-describe('PlayerBuild — Proposal B relics', () => {
-  it('handles purchase, auto-equip, 3-slot limit, unequip, and re-equip without repaying', () => {
+describe('PlayerBuild — universal boss-chest relics', () => {
+  it('defines all 8 universal relics with cost 0 and source boss_chest', () => {
+    expect(RELIC_ORDER).toEqual([
+      'filo_universal',
+      'nucleo_cargado',
+      'prisma_elemental',
+      'catalizador_caustico',
+      'impulso_sismico',
+      'embestida_elemental',
+      'ritmo_frenetico',
+      'corazon_vampirico',
+    ]);
+    for (const id of RELIC_ORDER) {
+      expect(RELIC_CATALOG[id].cost).toBe(0);
+      expect(RELIC_CATALOG[id].source).toBe('boss_chest');
+    }
+  });
+
+  it('unlockRelic never spends orbs, auto-equips up to 3/3, stores 4th, and rejects duplicates', () => {
     const build = new PlayerBuild();
-    expect(build.buyOrToggleRelic('espina')).toEqual({
-      ok: false,
-      action: 'failed',
-      hpDelta: 0,
-      reason: 'Orbes insuficientes',
-    });
+    build.addOrbs(125);
 
-    build.addOrbs(500);
+    const r1 = build.unlockRelic('filo_universal');
+    expect(r1).toEqual({ ok: true, action: 'unlocked_equipped', hpDelta: 0 });
+    const r2 = build.unlockRelic('nucleo_cargado');
+    expect(r2).toEqual({ ok: true, action: 'unlocked_equipped', hpDelta: 0 });
+    const r3 = build.unlockRelic('corazon_vampirico');
+    expect(r3).toEqual({ ok: true, action: 'unlocked_equipped', hpDelta: 100 });
+    expect(build.orbs).toBe(125);
+    expect(build.equippedRelics).toEqual([
+      'filo_universal',
+      'nucleo_cargado',
+      'corazon_vampirico',
+    ]);
 
-    // 1. Espina: -50 HP delta, +0.16 critChance, +0.25 critMult
-    const r1 = build.buyOrToggleRelic('espina');
-    expect(r1).toEqual({ ok: true, action: 'bought_equipped', hpDelta: -50 });
-    expect(build.getStats().maxHp).toBe(250);
-    expect(build.getStats().critChance).toBe(0.21);
-    expect(build.getStats().critMult).toBe(1.75);
-
-    // 2. Corazón Espeso: +100 HP delta, -8% speed, +0.35s invuln
-    const r2 = build.buyOrToggleRelic('corazon_espeso');
-    expect(r2).toEqual({ ok: true, action: 'bought_equipped', hpDelta: 100 });
-    expect(build.getStats().maxHp).toBe(350);
-    expect(build.getStats().moveSpeed).toBe(220.8);
-    expect(build.getStats().invulnDuration).toBe(1.35);
-
-    // 3. Punta Resonante: sweetspot 0.56, whipCritBonus 0.20
-    const r3 = build.buyOrToggleRelic('punta_resonante');
-    expect(r3).toEqual({ ok: true, action: 'bought_equipped', hpDelta: 0 });
-    expect(build.getStats().whipSweetspotRatio).toBe(0.56);
-    expect(build.getStats().whipCritBonus).toBe(0.2);
-    expect(build.equippedRelics.length).toBe(3);
-
-    // 4. Buying 4th relic when 3/3 full unlocks it without equipping
-    const orbsBefore = build.orbs;
-    const r4 = build.buyOrToggleRelic('dash_ofensivo');
+    // 4th unlock stored without equipping and hpDelta 0
+    const r4 = build.unlockRelic('embestida_elemental');
     expect(r4.ok).toBe(true);
-    expect(r4.action).toBe('bought');
+    expect(r4.action).toBe('unlocked');
     expect(r4.hpDelta).toBe(0);
-    expect(build.orbs).toBe(orbsBefore - RELIC_CATALOG.dash_ofensivo.cost);
-    expect(build.unlockedRelics.has('dash_ofensivo')).toBe(true);
-    expect(build.hasRelic('dash_ofensivo')).toBe(false);
+    expect(build.orbs).toBe(125);
+    expect(build.unlockedRelics.has('embestida_elemental')).toBe(true);
+    expect(build.hasRelic('embestida_elemental')).toBe(false);
     expect(build.getStats().dashDamage).toBe(0);
 
-    // Trying to equip 4th unlocked relic while full fails
-    const equipFail = build.buyOrToggleRelic('dash_ofensivo');
-    expect(equipFail.ok).toBe(false);
-    expect(equipFail.action).toBe('failed');
+    // Duplicate unlock rejected
+    const dup = build.unlockRelic('filo_universal');
+    expect(dup.ok).toBe(false);
+    expect(dup.action).toBe('failed');
+    expect(dup.hpDelta).toBe(0);
+  });
 
-    // Unequip espina -> +50 HP delta, frees a slot
-    const unequip = build.buyOrToggleRelic('espina');
-    expect(unequip).toEqual({ ok: true, action: 'unequipped', hpDelta: 50 });
-    expect(build.equippedRelics.length).toBe(2);
+  it('toggleRelic rejects unowned relics, toggles freely with hpDelta, and enforces 3/3 cap', () => {
+    const build = new PlayerBuild();
+    build.addOrbs(50);
 
-    // Equip dash_ofensivo without repaying orbs
-    const orbsAfterUnequip = build.orbs;
-    const equipOk = build.buyOrToggleRelic('dash_ofensivo');
-    expect(equipOk).toEqual({ ok: true, action: 'equipped', hpDelta: 0 });
-    expect(build.orbs).toBe(orbsAfterUnequip);
-    expect(build.getStats().dashDamage).toBe(75);
-    expect(build.getStats().hasDashOfensivo).toBe(true);
+    const lockedRes = build.toggleRelic('prisma_elemental');
+    expect(lockedRes.ok).toBe(false);
+    expect(lockedRes.action).toBe('failed');
+    expect(lockedRes.hpDelta).toBe(0);
+    expect(lockedRes.reason).toContain('Cofre de Jefe');
+
+    build.unlockRelic('filo_universal');
+    build.unlockRelic('nucleo_cargado');
+    build.unlockRelic('corazon_vampirico');
+    build.unlockRelic('embestida_elemental');
+
+    // Slot cap enforced
+    const capFail = build.toggleRelic('embestida_elemental');
+    expect(capFail.ok).toBe(false);
+    expect(capFail.action).toBe('failed');
+    expect(capFail.hpDelta).toBe(0);
+
+    // Free unequip with exact hpDelta
+    const unequipHeart = build.toggleRelic('corazon_vampirico');
+    expect(unequipHeart).toEqual({ ok: true, action: 'unequipped', hpDelta: -100 });
+    expect(build.getStats().maxHp).toBe(300);
+    expect(build.orbs).toBe(50);
+
+    // Free equip of 4th relic
+    const equipDash = build.toggleRelic('embestida_elemental');
+    expect(equipDash).toEqual({ ok: true, action: 'equipped', hpDelta: 0 });
+    expect(build.getStats().dashDamage).toBe(90);
+    expect(build.orbs).toBe(50);
+
+    // Swap back to verify +100 hpDelta on re-equip
+    build.toggleRelic('embestida_elemental');
+    const reequipHeart = build.toggleRelic('corazon_vampirico');
+    expect(reequipHeart).toEqual({ ok: true, action: 'equipped', hpDelta: 100 });
+    expect(build.getStats().maxHp).toBe(400);
+    expect(build.orbs).toBe(50);
+  });
+
+  it('rollChestRelicChoices returns up to 3 unique unowned IDs, fewer near completion, and [] when all owned', () => {
+    const build = new PlayerBuild();
+    const first = build.rollChestRelicChoices(3, () => 0.42);
+    expect(first).toHaveLength(3);
+    expect(new Set(first).size).toBe(3);
+    for (const id of first) {
+      expect(RELIC_ORDER).toContain(id);
+    }
+
+    // Leave 2 unowned
+    for (const id of RELIC_ORDER.slice(0, 6)) {
+      build.unlockRelic(id);
+    }
+    const twoLeft = build.rollChestRelicChoices(3, () => 0.25);
+    expect(twoLeft).toHaveLength(2);
+    expect(new Set(twoLeft).size).toBe(2);
+    expect(twoLeft.sort()).toEqual([...RELIC_ORDER.slice(6)].sort());
+
+    // Leave 1 unowned
+    build.unlockRelic(RELIC_ORDER[6]);
+    expect(build.rollChestRelicChoices(3)).toEqual([RELIC_ORDER[7]]);
+
+    // All 8 owned
+    build.unlockRelic(RELIC_ORDER[7]);
+    expect(build.rollChestRelicChoices(3)).toEqual([]);
+  });
+
+  it('applies exact ComputedStats deltas for all 8 relics', () => {
+    // 1. filo_universal
+    const filo = new PlayerBuild();
+    filo.unlockRelic('filo_universal');
+    expect(filo.getStats().meleeDamageMult).toBe(1.18);
+    expect(filo.getStats().rangedDamageMult).toBe(1.12);
+    expect(filo.getStats().critChance).toBe(0.17);
+    expect(filo.getStats().critMult).toBe(1.7);
+    expect(filo.getStats().whipSweetspotRatio).toBe(0.52);
+
+    // 2. nucleo_cargado
+    const nucleo = new PlayerBuild();
+    nucleo.unlockRelic('nucleo_cargado');
+    expect(nucleo.getStats().chargeDurationMult).toBe(0.65);
+    expect(nucleo.getStats().specialCooldownMult).toBe(0.75);
+    expect(nucleo.getStats().specialEnergyCostMult).toBe(0.8);
+
+    // 3. prisma_elemental
+    const prisma = new PlayerBuild();
+    prisma.unlockRelic('prisma_elemental');
+    expect(prisma.getStats().elementalDamageMult).toBe(1.35);
+    expect(prisma.getStats().magicCooldownMult).toBe(0.8);
+    expect(prisma.getStats().elementalReactionRadiusMult).toBe(1.25);
+    expect(prisma.getStats().hasPrismaElemental).toBe(true);
+
+    // 4. catalizador_caustico
+    const cata = new PlayerBuild();
+    cata.unlockRelic('catalizador_caustico');
+    expect(cata.getStats().statusBonusDamageMult).toBe(0.15);
+    expect(cata.getStats().elementalTriggerEnergyGain).toBe(10);
+    expect(cata.getStats().hasCatalizadorCaustico).toBe(true);
+
+    // 5. impulso_sismico
+    const impulso = new PlayerBuild();
+    impulso.unlockRelic('impulso_sismico');
+    expect(impulso.getStats().weaponReachMult).toBe(1.2);
+    expect(impulso.getStats().knockbackMult).toBe(1.25);
+    expect(impulso.getStats().controlDurationMult).toBe(1.35);
+    expect(impulso.getStats().hasImpulsoSismico).toBe(true);
+
+    // 6. embestida_elemental
+    const embestida = new PlayerBuild();
+    embestida.unlockRelic('embestida_elemental');
+    expect(embestida.getStats().dashDamage).toBe(90);
+    expect(embestida.getStats().dashCooldown).toBe(0.4675);
+    expect(embestida.getStats().hasEmbestidaElemental).toBe(true);
+    embestida.branches.medula = 10;
+    expect(embestida.getStats().dashCooldown).toBe(0.32);
+
+    // 7. ritmo_frenetico
+    const ritmo = new PlayerBuild();
+    ritmo.unlockRelic('ritmo_frenetico');
+    expect(ritmo.getStats().hasRitmoFrenetico).toBe(true);
+    expect(ritmo.getStats(3).critChance).toBe(0.05);
+    expect(ritmo.getStats(3).attackCooldownMult).toBe(1);
+    expect(ritmo.getStats(4).critChance).toBe(0.2);
+    expect(ritmo.getStats(4).attackCooldownMult).toBe(0.82);
+
+    // 8. corazon_vampirico
+    const corazon = new PlayerBuild();
+    corazon.unlockRelic('corazon_vampirico');
+    expect(corazon.getStats().maxHp).toBe(400);
+    expect(corazon.getStats().invulnDuration).toBe(1.35);
+    expect(corazon.getStats().hasCorazonVampirico).toBe(true);
   });
 });
 
 describe('PlayerBuild — conditional crits, triggers & damage rolls', () => {
-  it('reflejo_viscoso grants +30 energy on parry and a single guaranteed crit', () => {
+  it('corazon_vampirico grants +25 energy on parry, one guaranteed crit, and heals 8 every 4th kill', () => {
     const build = new PlayerBuild();
     expect(build.triggerParry()).toBe(0);
     expect(build.parryGuaranteedCrit).toBe(false);
+    expect(build.triggerKill()).toEqual({ dashCooldownReduction: 0, healAmount: 0 });
 
-    build.addOrbs(100);
-    build.buyOrToggleRelic('reflejo_viscoso');
-    expect(build.triggerParry()).toBe(30);
+    build.unlockRelic('corazon_vampirico');
+    expect(build.triggerParry()).toBe(25);
     expect(build.parryGuaranteedCrit).toBe(true);
 
     const firstHit = build.rollDamage({
@@ -368,12 +508,21 @@ describe('PlayerBuild — conditional crits, triggers & damage rolls', () => {
       element: 'none',
       consumedParryCrit: false,
     });
+
+    // Siphon heals 8 on every 4th kill and resets counter
+    expect(build.triggerKill()).toEqual({ dashCooldownReduction: 0, healAmount: 0 });
+    expect(build.triggerKill()).toEqual({ dashCooldownReduction: 0, healAmount: 0 });
+    expect(build.triggerKill()).toEqual({ dashCooldownReduction: 0, healAmount: 0 });
+    expect(build.siphonKillCounter).toBe(3);
+    expect(build.triggerKill()).toEqual({ dashCooldownReduction: 0, healAmount: 8 });
+    expect(build.siphonKillCounter).toBe(0);
+    expect(build.triggerKill()).toEqual({ dashCooldownReduction: 0, healAmount: 0 });
+    expect(build.siphonKillCounter).toBe(1);
   });
 
-  it('whip sweetspot guarantees crit and applies whipCritBonus from punta_resonante', () => {
+  it('whip sweetspot guarantees crit and applies filo_universal damage/crit bonuses', () => {
     const build = new PlayerBuild();
-    build.addOrbs(100);
-    build.buyOrToggleRelic('punta_resonante');
+    build.unlockRelic('filo_universal');
     build.selectWeaponElement('whip', 'magma');
 
     const roll = build.rollDamage({
@@ -383,25 +532,36 @@ describe('PlayerBuild — conditional crits, triggers & damage rolls', () => {
       isWhipSweetspot: true,
       rng: () => 0.99,
     });
-    // 20 * (1.5 + 0.20) = 34
+    // 20 * 1.18 * 1.70 = 40.12 -> 40
     expect(roll).toEqual({
-      damage: 34,
+      damage: 40,
       isCrit: true,
       element: 'magma',
       consumedParryCrit: false,
     });
   });
 
-  it('frenesi_ambar activates only at comboCount >= 4', () => {
+  it('catalizador_caustico adds +15% damage on elemental status and stacks with targetCorroded', () => {
     const build = new PlayerBuild();
-    build.addOrbs(100);
-    build.buyOrToggleRelic('frenesi_ambar');
+    build.unlockRelic('catalizador_caustico');
 
-    expect(build.getStats(3).critChance).toBe(0.05);
-    expect(build.getStats(3).moveSpeed).toBe(240);
+    const statusOnly = build.rollDamage({
+      baseDamage: 100,
+      kind: 'ranged',
+      targetHasElementalStatus: true,
+      rng: () => 0.99,
+    });
+    expect(statusOnly.damage).toBe(115);
 
-    expect(build.getStats(4).critChance).toBe(0.2);
-    expect(build.getStats(4).moveSpeed).toBe(264);
+    const stacked = build.rollDamage({
+      baseDamage: 100,
+      kind: 'ranged',
+      targetCorroded: true,
+      targetHasElementalStatus: true,
+      rng: () => 0.99,
+    });
+    // 100 * 1.25 * 1.15 = 143.75 -> 144
+    expect(stacked.damage).toBe(144);
   });
 
   it('applies Acid corrosion (1.25x) and minimum integer damage of 1', () => {
@@ -423,23 +583,22 @@ describe('PlayerBuild — conditional crits, triggers & damage rolls', () => {
     expect(zeroBase.damage).toBe(1);
   });
 
-  it('inercia_elastica reduces dash CD by 0.25s and activates 1.5s sprint that decays', () => {
+  it('ritmo_frenetico reduces dash CD by 0.25s and activates 2.0s +15% sprint that decays', () => {
     const build = new PlayerBuild();
-    expect(build.triggerWhipKill()).toEqual({ dashCooldownReduction: 0 });
+    expect(build.triggerKill()).toEqual({ dashCooldownReduction: 0, healAmount: 0 });
     expect(build.killSprintTimer).toBe(0);
 
-    build.addOrbs(100);
-    build.buyOrToggleRelic('inercia_elastica');
+    build.unlockRelic('ritmo_frenetico');
 
-    expect(build.triggerWhipKill()).toEqual({ dashCooldownReduction: 0.25 });
-    expect(build.killSprintTimer).toBe(1.5);
+    expect(build.triggerKill()).toEqual({ dashCooldownReduction: 0.25, healAmount: 0 });
+    expect(build.killSprintTimer).toBe(2.0);
     expect(build.getStats().moveSpeed).toBe(276);
 
-    build.updateTimers(1.0);
-    expect(build.killSprintTimer).toBe(0.5);
+    build.updateTimers(1.25);
+    expect(build.killSprintTimer).toBe(0.75);
     expect(build.getStats().moveSpeed).toBe(276);
 
-    build.updateTimers(0.6);
+    build.updateTimers(0.8);
     expect(build.killSprintTimer).toBe(0);
     expect(build.getStats().moveSpeed).toBe(240);
   });
@@ -679,6 +838,52 @@ describe('BuildMenuController', () => {
 
     // Click the wider amber-gold continue button (x=680..904, y=38..66)
     expect(menu.handleClick(720, 52, build).close).toBe(true);
+  });
+
+  it('renders Reliquias tab with COFRE JEFE / EQUIPAR / EQUIPADA / LLENO 3/3 badges and free toggling', () => {
+    const build = new PlayerBuild();
+    build.unlockRelic('filo_universal');
+    build.unlockRelic('ritmo_frenetico');
+    const menu = new BuildMenuController();
+    menu.activeTab = 'relics';
+
+    const texts: string[] = [];
+    const ctx = createMockCanvasContext(texts);
+    menu.render(ctx, 960, 540, build, 300, 4);
+
+    expect(texts).toContain('Reliquias');
+    expect(texts).not.toContain('Reliquias B');
+    expect(texts).toContain('COFRE JEFE');
+    expect(texts).toContain('EQUIPADA');
+    expect(texts).toContain('COMBO x4!');
+    expect(texts.some((t) => t.startsWith('✦ '))).toBe(false);
+
+    // Toggle off equipped relic at index 0 (filo_universal) for free
+    const offRes = menu.handleKey('Enter', build);
+    expect(offRes).toEqual({ changed: true, close: false, hpDelta: 0, sound: 'switch' });
+    expect(build.hasRelic('filo_universal')).toBe(false);
+
+    // Verify EQUIPAR badge for unlocked unequipped relic
+    const textsAfterUnequip: string[] = [];
+    menu.render(createMockCanvasContext(textsAfterUnequip), 960, 540, build, 300, 0);
+    expect(textsAfterUnequip).toContain('EQUIPAR');
+
+    // Toggle back on for free
+    const onRes = menu.handleKey('Enter', build);
+    expect(onRes).toEqual({ changed: true, close: false, hpDelta: 0, sound: 'switch' });
+    expect(build.hasRelic('filo_universal')).toBe(true);
+
+    // Pressing Enter on locked relic (index 2: prisma_elemental) fails cleanly
+    menu.selectedIndex = 2;
+    const lockedRes = menu.handleKey('Enter', build);
+    expect(lockedRes).toEqual({ changed: false, close: false, hpDelta: 0, sound: 'error' });
+
+    // Fill 3rd slot and unlock 4th to confirm LLENO 3/3 badge
+    build.unlockRelic('nucleo_cargado');
+    build.unlockRelic('impulso_sismico');
+    const textsFull: string[] = [];
+    menu.render(createMockCanvasContext(textsFull), 960, 540, build, 300, 0);
+    expect(textsFull).toContain('LLENO 3/3');
   });
 });
 

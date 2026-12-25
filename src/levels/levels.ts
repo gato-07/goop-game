@@ -25,8 +25,8 @@ export const LEVELS: LevelDefinition[] = [
       wallTop: '#1e4633',
       wallFront: '#192b28',
       wallAccent: '#dc2626',
-      hazardBase: '#0c4a6e',
-      hazardGlow: '#7dd3fc',
+      hazardBase: '#15803d',
+      hazardGlow: '#bef264',
       accentColor: '#ef4444',
     },
     waves: [
@@ -109,8 +109,8 @@ export const LEVELS: LevelDefinition[] = [
       wallTop: '#2b4372',
       wallFront: '#182444',
       wallAccent: '#38bdf8',
-      hazardBase: '#0e4a6e',
-      hazardGlow: '#bae6fd',
+      hazardBase: '#7e22ce',
+      hazardGlow: '#f472b6',
       accentColor: '#38bdf8',
     },
     waves: [
@@ -207,8 +207,8 @@ export const LEVELS: LevelDefinition[] = [
       wallTop: '#6b1629',
       wallFront: '#3b1220',
       wallAccent: '#facc15',
-      hazardBase: '#991b1b',
-      hazardGlow: '#fb923c',
+      hazardBase: '#dc2626',
+      hazardGlow: '#fde047',
       accentColor: '#f43f5e',
     },
     waves: [

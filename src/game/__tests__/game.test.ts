@@ -5,7 +5,7 @@ import { moveAndCollideTopDown, resolveSoftSeparation } from '../../engine/physi
 import { Enemy } from '../../entities/enemy';
 import { Player } from '../../entities/player';
 import { LEVELS, parseLevel } from '../../levels/levels';
-import { generateEndlessWaves } from '../../levels/endlessWaves';
+import { generateEndlessWaves, isBossArena } from '../../levels/endlessWaves';
 import {
   createSeededRng,
   deriveArenaSeed,
@@ -326,7 +326,7 @@ describe('Elemental Statuses & Reactions', () => {
 });
 
 describe('PlayerBuild + Player + Enemy Integration', () => {
-  it('syncs branch upgrades, dash_ofensivo, punta_resonante, reflejo_viscoso, and inercia_elastica', () => {
+  it('syncs branch upgrades, boss-chest relics, and universal relic combat hooks', () => {
     const level = parseLevel(LEVELS[0]);
     const build = new PlayerBuild();
     build.addOrbs(1000);
@@ -339,37 +339,121 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
     expect(player.maxHp).toBe(350);
     expect(player.hp).toBe(350);
 
-    // Equip dash_ofensivo
-    build.buyOrToggleRelic('dash_ofensivo');
-    expect(build.getStats().dashDamage).toBe(75);
+    // Boss arena check + rollChestRelicChoices returns 3 unique relics
+    expect(isBossArena(3)).toBe(true);
+    const chestChoices = build.rollChestRelicChoices(3, () => 0.42);
+    expect(chestChoices).toHaveLength(3);
+    expect(new Set(chestChoices).size).toBe(3);
+
+    // Equip corazon_vampirico (+100 HP delta, parry +25 energy/crit, 4-kill heal)
+    const vampUnlock = build.unlockRelic('corazon_vampirico');
+    expect(vampUnlock.ok).toBe(true);
+    expect(vampUnlock.action).toBe('unlocked_equipped');
+    expect(vampUnlock.hpDelta).toBe(100);
+    player.syncStats(build.getStats(), vampUnlock.hpDelta);
+    expect(player.maxHp).toBe(450);
+    expect(player.hp).toBe(450);
+
+    player.energy = 20;
+    const parryEnergy = build.triggerParry();
+    expect(parryEnergy).toBe(25);
+    player.gainEnergy(parryEnergy);
+    expect(player.energy).toBeGreaterThanOrEqual(45);
+    const critRoll = build.rollDamage({ baseDamage: 10, kind: 'melee', rng: () => 0.99 });
+    expect(critRoll.isCrit).toBe(true);
+    expect(critRoll.consumedParryCrit).toBe(true);
+
+    expect(build.triggerKill().healAmount).toBe(0);
+    expect(build.triggerKill().healAmount).toBe(0);
+    expect(build.triggerKill().healAmount).toBe(0);
+    const fourthKill = build.triggerKill();
+    expect(fourthKill.healAmount).toBe(8);
+    player.hp = 400;
+    player.heal(fourthKill.healAmount);
+    expect(player.hp).toBe(408);
+
+    // Equip nucleo_cargado (faster charge ratio, lower special energy cost, shorter special cooldown)
+    const baseBladeCost = player.getSpecialEnergyCost('blade');
+    expect(build.unlockRelic('nucleo_cargado').action).toBe('unlocked_equipped');
+    player.syncStats(build.getStats());
+    expect(player.getSpecialEnergyCost('blade')).toBe(Math.round(baseBladeCost * 0.8));
+
+    // Charging for 0.28s exceeds 0.42 * 0.65 = 0.273s -> triggers blade_fan with reduced cooldown
+    player.energy = player.maxEnergy;
+    player.update(0.14, createMockInput([], ['melee']), level, build.getStats());
+    const midChargeRatio = player.getWeaponChargeRatio();
+    expect(midChargeRatio).toBeGreaterThan(0.14 / 0.42);
+    const fanOut = player.update(0.14, createMockInput([], ['melee']), level, build.getStats());
+    expect(fanOut.special?.kind).toBe('blade_fan');
+    expect(player.bladeSpecialCooldown).toBeCloseTo(4.5 * 0.75, 4);
+
+    // Equip impulso_sismico (wider whip/blade reach & longer hammer slam stagger duration)
+    expect(build.unlockRelic('impulso_sismico').action).toBe('unlocked_equipped');
+    expect(build.equippedRelics).toHaveLength(3);
+    player.syncStats(build.getStats());
+    for (let i = 0; i < 30; i++) player.update(0.016, createMockInput(), level, build.getStats());
+    const bladeReachOut = player.update(0.016, createMockInput(['melee']), level, build.getStats());
+    expect(bladeReachOut.attack?.range).toBeCloseTo(76 * 1.2, 4);
+
+    player.update(0.016, createMockInput(['weaponWhip']), level, build.getStats());
+    for (let i = 0; i < 30; i++) player.update(0.016, createMockInput(), level, build.getStats());
+    const whipReachOut = player.update(0.016, createMockInput(['melee']), level, build.getStats());
+    expect(whipReachOut.attack?.range).toBeCloseTo(138 * 1.2, 4);
+
+    player.update(0.016, createMockInput(['weaponHammer']), level, build.getStats());
+    player.energy = player.maxEnergy;
+    player.hammerSpecialCooldown = 0;
+    player.update(0.14, createMockInput([], ['melee']), level, build.getStats());
+    const slamOut = player.update(0.15, createMockInput([], ['melee']), level, build.getStats());
+    expect(slamOut.special?.kind).toBe('hammer_slam');
+    if (slamOut.special?.kind === 'hammer_slam') {
+      expect(slamOut.special.staggerDuration).toBeCloseTo(1.45 * 1.35, 4);
+      expect(slamOut.special.radius).toBeCloseTo(155 * 1.2, 4);
+    }
+
+    // Slot cap enforcement: unlocking 4th relic stores it unequipped, toggleRelic swaps cleanly
+    const prismaUnlock = build.unlockRelic('prisma_elemental');
+    expect(prismaUnlock.action).toBe('unlocked');
+    expect(build.hasRelic('prisma_elemental')).toBe(false);
+    expect(build.toggleRelic('impulso_sismico').action).toBe('unequipped');
+    expect(build.toggleRelic('prisma_elemental').action).toBe('equipped');
+
+    // prisma_elemental (shorter magic cooldown)
+    player.magicCooldown = 0;
+    player.energy = player.maxEnergy;
+    const magicOut = player.update(
+      0.016,
+      createMockInput(['special']),
+      level,
+      build.getStats(),
+      0,
+      0,
+      'acid',
+    );
+    expect(magicOut.magic?.element).toBe('acid');
+    expect(player.magicCooldown).toBeCloseTo(4.5 * 0.8, 4);
+
+    // embestida_elemental (dashDamage = 90)
+    expect(build.toggleRelic('nucleo_cargado').action).toBe('unequipped');
+    expect(build.unlockRelic('embestida_elemental').action).toBe('unlocked_equipped');
+    expect(build.getStats().dashDamage).toBe(90);
     player.update(0.016, createMockInput(['dash'], ['right']), level, build.getStats());
     expect(player.dashHitIds.size).toBe(0);
     const enemy = new Enemy(1, 'crawler', player.centerX + 20, player.centerY);
     player.dashHitIds.add(enemy.id);
     expect(player.dashHitIds.has(enemy.id)).toBe(true);
 
-    // Equip punta_resonante (widens whip sweetspot ratio to 0.56)
-    build.buyOrToggleRelic('punta_resonante');
-    player.update(0.016, createMockInput(['weaponWhip']), level, build.getStats());
-    const whipOut = player.update(0.016, createMockInput(['melee']), level, build.getStats());
-    expect(whipOut.attack?.sweetspotStartRatio).toBeCloseTo(1 - 0.56, 4);
+    // ritmo_frenetico (triggerKill() reduces dash cooldown universally)
+    const vampUnequip = build.toggleRelic('corazon_vampirico');
+    expect(vampUnequip.action).toBe('unequipped');
+    expect(vampUnequip.hpDelta).toBe(-100);
+    player.syncStats(build.getStats(), vampUnequip.hpDelta);
+    expect(player.maxHp).toBe(350);
 
-    // Equip reflejo_viscoso (parry grants +30 energy & guaranteed crit)
-    build.buyOrToggleRelic('reflejo_viscoso');
-    player.energy = 20;
-    const energyGain = build.triggerParry();
-    expect(energyGain).toBe(30);
-    player.gainEnergy(energyGain);
-    expect(player.energy).toBeGreaterThanOrEqual(50);
-    const critRoll = build.rollDamage({ baseDamage: 10, kind: 'melee', rng: () => 0.99 });
-    expect(critRoll.isCrit).toBe(true);
-    expect(critRoll.consumedParryCrit).toBe(true);
-
-    // Unequip dash_ofensivo so inercia_elastica fits in 3-slot limit, then verify whip kill dash CD reduction
-    build.buyOrToggleRelic('dash_ofensivo');
-    build.buyOrToggleRelic('inercia_elastica');
+    expect(build.unlockRelic('ritmo_frenetico').action).toBe('unlocked_equipped');
     const cdBefore = player.getDashCooldown();
-    const { dashCooldownReduction } = build.triggerWhipKill();
+    expect(cdBefore).toBeGreaterThan(0);
+    const { dashCooldownReduction } = build.triggerKill();
     expect(dashCooldownReduction).toBe(0.25);
     player.reduceDashCooldown(dashCooldownReduction);
     expect(player.getDashCooldown()).toBeCloseTo(Math.max(0, cdBefore - 0.25), 4);

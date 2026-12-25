@@ -212,6 +212,12 @@ describe('isNetMessage runtime guard', () => {
       { type: 'arena_change', arenaNumber: 2, runSeed: 42 },
       { type: 'input_frame', seq: 10, moveX: 1, moveY: -0.5, aimAngle: 0.25, actions: 5 },
       makeSnapshot(1),
+      makeSnapshot(2, { bossChest: null }),
+      makeSnapshot(3, { bossChest: { x: 320, y: 240, claimedIds: ['p1', 'p2'] } }),
+      { type: 'chest_offer', choices: ['filo_universal', 'nucleo_cargado', 'prisma_elemental'], fallback: false },
+      { type: 'chest_offer', choices: [], fallback: true },
+      { type: 'chest_claim', relicId: 'filo_universal' },
+      { type: 'chest_claim', relicId: null },
       { type: 'net_event', event: { kind: 'sfx', sound: 'hit' } },
       { type: 'net_event', event: { kind: 'banner', text: 'OLEADA 2', duration: 2 } },
       { type: 'shop_command', payload: { command: 'upgrade_branch', branchId: 'ambar' } },
@@ -265,6 +271,42 @@ describe('isNetMessage runtime guard', () => {
     expect(
       isNetMessage({ type: 'net_event', event: { kind: 'slash', x: 0, y: 0, radius: 10, angle: 0, arc: 1, comboStep: 4 } }),
     ).toBe(false);
+
+    // world_snapshot.bossChest validation
+    expect(isNetMessage(makeSnapshot(1, { bossChest: 'bad' as unknown as null }))).toBe(false);
+    expect(isNetMessage(makeSnapshot(1, { bossChest: { x: Number.NaN, y: 100, claimedIds: [] } }))).toBe(false);
+    expect(isNetMessage(makeSnapshot(1, { bossChest: { x: 100, y: Number.POSITIVE_INFINITY, claimedIds: [] } }))).toBe(false);
+    expect(
+      isNetMessage(makeSnapshot(1, { bossChest: { x: 100, y: 100, claimedIds: 'p1' as unknown as string[] } })),
+    ).toBe(false);
+    expect(
+      isNetMessage(makeSnapshot(1, { bossChest: { x: 100, y: 100, claimedIds: [42 as unknown as string] } })),
+    ).toBe(false);
+    expect(
+      isNetMessage(makeSnapshot(1, { bossChest: { x: 100, y: 100, claimedIds: ['a'.repeat(65)] } })),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, { bossChest: { x: 100, y: 100, claimedIds: ['p1', 'p2', 'p3', 'p4', 'p5'] } }),
+      ),
+    ).toBe(false);
+
+    // chest_offer validation
+    expect(isNetMessage({ type: 'chest_offer', choices: 'filo_universal', fallback: false })).toBe(false);
+    expect(
+      isNetMessage({ type: 'chest_offer', choices: ['a', 'b', 'c', 'd'], fallback: false }),
+    ).toBe(false);
+    expect(isNetMessage({ type: 'chest_offer', choices: [123], fallback: false })).toBe(false);
+    expect(
+      isNetMessage({ type: 'chest_offer', choices: ['r'.repeat(49)], fallback: false }),
+    ).toBe(false);
+    expect(isNetMessage({ type: 'chest_offer', choices: ['filo_universal'], fallback: 'no' })).toBe(false);
+    expect(isNetMessage({ type: 'chest_offer', choices: ['filo_universal'] })).toBe(false);
+
+    // chest_claim validation
+    expect(isNetMessage({ type: 'chest_claim' })).toBe(false);
+    expect(isNetMessage({ type: 'chest_claim', relicId: 123 })).toBe(false);
+    expect(isNetMessage({ type: 'chest_claim', relicId: 'r'.repeat(49) })).toBe(false);
   });
 });
 

@@ -39,13 +39,18 @@ import {
   type PlayerUpdateOutput,
   type SpecialEvent,
 } from '../entities/player';
-import { generateEndlessWaves } from '../levels/endlessWaves';
+import { generateEndlessWaves, isBossArena } from '../levels/endlessWaves';
 import {
   createSeededRng,
   deriveArenaSeed,
   generateProceduralLevel,
 } from '../levels/proceduralMap';
 import { BuildMenuController } from '../render/buildMenu';
+import {
+  BOSS_CHEST_FALLBACK_ORBS,
+  RelicChestModal,
+  drawBossChest,
+} from '../render/relicChestModal';
 import {
   drawFestiveLightsGarland,
   drawFestiveSnowfall,
@@ -107,7 +112,14 @@ import {
   getElementalMagicConfig,
   resolveActiveMagicElement,
 } from '../systems/magic';
-import { ELEMENT_CATALOG, PlayerBuild, type ComputedStats } from '../systems/stats';
+import {
+  ELEMENT_CATALOG,
+  PlayerBuild,
+  RELIC_CATALOG,
+  RELIC_ORDER,
+  type ComputedStats,
+  type RelicId,
+} from '../systems/stats';
 import { SnapshotInterpolator } from '../net/interpolation';
 import { CoopPeerTransport } from '../net/peerTransport';
 import {
@@ -161,6 +173,8 @@ interface HitEnemyOptions {
   knockY: number;
   isHeavy?: boolean;
   elementOverride?: ElementType;
+  actor?: Player;
+  actorBuild?: PlayerBuild;
 }
 
 export class Game {
@@ -267,6 +281,11 @@ export class Game {
   private waveBannerText = '';
   private waveBannerTimer = 0;
   private shopHintCooldown = 0;
+  private bossChest: { x: number; y: number; opened: boolean; claimedIds: Set<string> } | null = null;
+  private readonly relicChestModal = new RelicChestModal();
+  private chestKeyQueue: string[] = [];
+  private chestHintCooldown = 0;
+  private clientBossChest: { x: number; y: number; claimedIds: string[] } | null = null;
 
   // Raw keyboard event queues routed exclusively while mode === 'upgrade', 'title', or 'paused'
   private upgradeKeyQueue: string[] = [];
@@ -283,6 +302,28 @@ export class Game {
         active.tagName === 'SELECT' ||
         active.isContentEditable)
     ) {
+      return;
+    }
+    if (this.relicChestModal.isOpen) {
+      if (
+        [
+          'ArrowLeft',
+          'ArrowRight',
+          'KeyA',
+          'KeyD',
+          'Digit1',
+          'Digit2',
+          'Digit3',
+          'Enter',
+          'Space',
+          'Tab',
+        ].includes(e.code)
+      ) {
+        e.preventDefault();
+      }
+      if (!e.repeat) {
+        this.chestKeyQueue.push(e.code);
+      }
       return;
     }
     const pauseActive = this.mode === 'paused' || this.coopLocalPaused;
@@ -522,6 +563,11 @@ export class Game {
     this.clientShopTimerSec = 0;
     this.clientEnemyCache.clear();
     this.clientPlayerCache.clear();
+    this.bossChest = null;
+    this.relicChestModal.close();
+    this.chestKeyQueue = [];
+    this.chestHintCooldown = 0;
+    this.clientBossChest = null;
     if (this.coopModal?.isOpen()) {
       this.coopModal.showEntry();
     }
@@ -593,6 +639,8 @@ export class Game {
           lifeState: 'alive',
           reviveProgress: 0,
           lastInputSeq: 0,
+          pendingChestChoices: null,
+          chestClaimed: false,
         };
         this.coopSlots = [hostSlot];
         this.coopLobbyPlayers = [toLobbyPlayerInfo(hostSlot)];
@@ -706,6 +754,7 @@ export class Game {
     this.broadcastNetEvent({ kind: 'banner', text: this.waveBannerText, duration: 2.2 });
 
     if (this.mode === 'playing') {
+      this.updateBossChestOpenedState();
       const anyAlive = this.coopSlots.some((s) => s.connected && s.lifeState === 'alive');
       if (!anyAlive) {
         this.enterEndState('gameover');
@@ -756,6 +805,8 @@ export class Game {
         lifeState: 'alive',
         reviveProgress: 0,
         lastInputSeq: 0,
+        pendingChestChoices: null,
+        chestClaimed: false,
       };
       this.coopSlots.push(guestSlot);
       const lobby = this.coopSlots.map(toLobbyPlayerInfo);
@@ -801,6 +852,27 @@ export class Game {
         type: 'shop_state',
         build: serializeBuild(slot.build),
       });
+      return;
+    }
+
+    if (msg.type === 'chest_claim' && this.mode === 'playing') {
+      if (!this.bossChest || !slot.pendingChestChoices || slot.chestClaimed) return;
+      const relicId = msg.relicId;
+      if (relicId === null) {
+        if (slot.pendingChestChoices.length !== 0) return;
+      } else if (!slot.pendingChestChoices.includes(relicId as RelicId)) {
+        return;
+      }
+      this.applyLocalRelicClaim(relicId as RelicId | null, slot.player, slot.build);
+      slot.chestClaimed = true;
+      slot.pendingChestChoices = null;
+      this.bossChest.claimedIds.add(slot.id);
+      this.updateBossChestOpenedState();
+      this.coopTransport.sendTo(fromPeerId, {
+        type: 'shop_state',
+        build: serializeBuild(slot.build),
+      });
+      this.broadcastWorldSnapshot();
     }
   }
 
@@ -876,7 +948,12 @@ export class Game {
         this.clientShopReadyIds = msg.shopReadyIds;
         this.clientShopTimerSec = msg.shopTimerSec;
         this.clientLocalReady = msg.shopReadyIds.includes(this.coopLocalPlayerId);
+        this.clientBossChest = msg.bossChest ?? null;
         if (msg.mode !== prevMode) {
+          if (msg.mode !== 'playing') {
+            this.relicChestModal.close();
+            this.chestKeyQueue = [];
+          }
           if (msg.mode === 'gameover' || msg.mode === 'victory') {
             this.endScreen.reset();
             this.coopLocalPaused = false;
@@ -886,6 +963,15 @@ export class Game {
           }
           this.mode = msg.mode;
         }
+        break;
+      }
+
+      case 'chest_offer': {
+        const validSet = new Set<RelicId>(RELIC_ORDER);
+        const validChoices = msg.fallback
+          ? []
+          : msg.choices.filter((id): id is RelicId => validSet.has(id as RelicId));
+        this.openLocalChestModal(validChoices);
         break;
       }
 
@@ -936,6 +1022,11 @@ export class Game {
     this.clientWaveTotal = waves.length;
     this.clientEnemyCache.clear();
     this.clientPlayerCache.clear();
+    this.bossChest = null;
+    this.relicChestModal.close();
+    this.chestKeyQueue = [];
+    this.chestHintCooldown = 0;
+    this.clientBossChest = null;
     this.groundZones = [];
     this.lightningBeams = [];
     this.flameStreams = [];
@@ -1158,6 +1249,15 @@ export class Game {
     this.comboTimer = 0;
     this.hitstopTimer = 0;
     this.shopHintCooldown = 0;
+    this.bossChest = null;
+    this.relicChestModal.close();
+    this.chestKeyQueue = [];
+    this.chestHintCooldown = 0;
+    this.clientBossChest = null;
+    for (const slot of this.coopSlots) {
+      slot.pendingChestChoices = null;
+      slot.chestClaimed = false;
+    }
 
     this.waveIndex = 0;
     this.waveTimer = this.level.waves[0]?.delay ?? 0;
@@ -1266,6 +1366,7 @@ export class Game {
     const visible =
       this.mode === 'playing' &&
       !this.coopLocalPaused &&
+      !this.relicChestModal.isOpen &&
       !(this.authModal?.isOpen() ?? false) &&
       !(this.coopModal?.isOpen() ?? false);
     const magicEl = this.getActiveMagicElement();
@@ -1474,14 +1575,35 @@ export class Game {
     }
 
     // Playing mode controls (shop opens exclusively after clearing an arena)
+    if (this.coopRole === 'solo' && this.relicChestModal.isOpen) {
+      this.updateRelicChestModal();
+      this.particles.update(dt);
+      this.input.consumeQueued();
+      return;
+    }
+
+    if (this.chestHintCooldown > 0) {
+      this.chestHintCooldown = Math.max(0, this.chestHintCooldown - dt);
+    }
+
     if (this.coopRole === 'host' && this.coopLocalPaused) {
       this.updatePausedMenu();
+    } else if (this.coopRole === 'host' && this.relicChestModal.isOpen) {
+      this.updateRelicChestModal();
     } else {
       if (this.shopHintCooldown > 0) {
         this.shopHintCooldown = Math.max(0, this.shopHintCooldown - dt);
       }
       if (this.input.isPressed('menu')) {
-        if (this.shopHintCooldown <= 0) {
+        const hostSlotRef = this.coopRole === 'host' ? this.coopSlots[0] : null;
+        const nearUnopenedChest =
+          this.bossChest !== null &&
+          !(hostSlotRef ? hostSlotRef.chestClaimed : this.bossChest.opened) &&
+          Math.hypot(
+            this.player.centerX - this.bossChest.x,
+            this.player.centerY - this.bossChest.y,
+          ) <= 76;
+        if (!nearUnopenedChest && this.shopHintCooldown <= 0) {
           this.particles.addText(
             this.player.centerX,
             this.player.y - 18,
@@ -1515,6 +1637,51 @@ export class Game {
       this.input.consumeClick();
     }
 
+    // Boss chest proximity trigger (auto-open on walk-over or [E] nearby)
+    if (this.bossChest) {
+      if (this.coopRole === 'host') {
+        for (const slot of this.coopSlots) {
+          if (!slot.connected || slot.lifeState !== 'alive') continue;
+          if (slot.chestClaimed || slot.pendingChestChoices !== null) continue;
+          const dist = Math.hypot(
+            slot.player.centerX - this.bossChest.x,
+            slot.player.centerY - this.bossChest.y,
+          );
+          const pressedOpen =
+            slot.isHost &&
+            !this.coopLocalPaused &&
+            !this.relicChestModal.isOpen &&
+            dist <= 76 &&
+            this.input.isPressed('menu');
+          if (dist <= 46 || pressedOpen) {
+            const choices = slot.build.rollChestRelicChoices(3);
+            slot.pendingChestChoices = choices;
+            if (slot.isHost) {
+              this.openLocalChestModal(choices);
+            } else {
+              this.coopTransport.sendTo(slot.id, {
+                type: 'chest_offer',
+                choices,
+                fallback: choices.length === 0,
+              });
+            }
+          }
+        }
+      } else if (!this.bossChest.opened && !this.relicChestModal.isOpen) {
+        const dist = Math.hypot(
+          this.player.centerX - this.bossChest.x,
+          this.player.centerY - this.bossChest.y,
+        );
+        if (dist <= 46 || (dist <= 76 && this.input.isPressed('menu'))) {
+          const choices = this.build.rollChestRelicChoices(3);
+          this.openLocalChestModal(choices);
+          this.particles.update(dt);
+          this.input.consumeQueued();
+          return;
+        }
+      }
+    }
+
     // Hitstop freeze-frame for punchy impacts (solo only so co-op network clock stays smooth)
     if (this.coopRole === 'solo' && this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
@@ -1541,8 +1708,9 @@ export class Game {
     this.player.syncStats(stats, 0);
     const hostSlot = this.coopRole === 'host' ? this.coopSlots[0] : null;
     const localAlive = !hostSlot || hostSlot.lifeState === 'alive';
+    const localBlocked = this.coopLocalPaused || (this.coopRole === 'host' && this.relicChestModal.isOpen);
 
-    if (localAlive && !this.coopLocalPaused) {
+    if (localAlive && !localBlocked) {
       this.updateTouchAutoAim();
       const playerOut = this.player.update(
         dt,
@@ -1621,7 +1789,7 @@ export class Game {
         });
       }
       if (enemy.dead) {
-        this.handleEnemyKilled(enemy, false);
+        this.handleEnemyKilled(enemy);
         continue;
       }
 
@@ -1795,7 +1963,7 @@ export class Game {
               this.particles.addText(
                 other.x,
                 other.y - 12,
-                stats.hasReflejoViscoso ? 'PARRY +CRIT!' : 'PARRY!',
+                stats.hasCorazonVampirico ? 'PARRY +CRIT!' : 'PARRY!',
                 '#fde047',
                 1.1,
               );
@@ -1958,17 +2126,60 @@ export class Game {
         }
       } else if (livingCount === 0) {
         this.arenaCleared = true;
-        this.waveBannerText = '¡ARENA DESPEJADA! · PORTAL ABIERTO';
-        this.waveBannerTimer = 3.2;
-        this.sound.playLevelClear();
-        this.broadcastNetEvent({ kind: 'sfx', sound: 'level_clear' });
-        this.broadcastNetEvent({ kind: 'banner', text: this.waveBannerText, duration: 3.2 });
         const burstCenter: Vec2 = this.level.portalRect
           ? {
               x: this.level.portalRect.x + this.level.portalRect.w * 0.5,
               y: this.level.portalRect.y + this.level.portalRect.h * 0.5,
             }
           : { x: this.player.centerX, y: this.player.centerY };
+        if (isBossArena(this.arenaNumber)) {
+          const chestPos = findWalkableSpawnAround(
+            this.level,
+            burstCenter.x,
+            burstCenter.y + ts * 2,
+            0,
+            140,
+          );
+          this.bossChest = {
+            x: chestPos.x,
+            y: chestPos.y,
+            opened: false,
+            claimedIds: new Set<string>(),
+          };
+          for (const slot of this.coopSlots) {
+            slot.pendingChestChoices = null;
+            slot.chestClaimed = false;
+          }
+          this.waveBannerText = '¡JEFE DERROTADO! · ¡ABRE EL COFRE DE RELIQUIA!';
+          this.waveBannerTimer = 3.8;
+          this.particles.burst(chestPos.x, chestPos.y, 28, '#fde047', 65, 220);
+          this.particles.addRing({
+            x: chestPos.x,
+            y: chestPos.y,
+            maxRadius: 96,
+            color: '#facc15',
+            life: 0.7,
+            maxLife: 0.7,
+          });
+          this.broadcastNetEvent({
+            kind: 'ring',
+            x: chestPos.x,
+            y: chestPos.y,
+            maxRadius: 96,
+            color: '#facc15',
+            life: 0.7,
+          });
+        } else {
+          this.waveBannerText = '¡ARENA DESPEJADA! · PORTAL ABIERTO';
+          this.waveBannerTimer = 3.2;
+        }
+        this.sound.playLevelClear();
+        this.broadcastNetEvent({ kind: 'sfx', sound: 'level_clear' });
+        this.broadcastNetEvent({
+          kind: 'banner',
+          text: this.waveBannerText,
+          duration: this.waveBannerTimer,
+        });
         this.particles.burst(burstCenter.x, burstCenter.y, 26, '#facc15', 60, 220);
         this.particles.addRing({
           x: burstCenter.x,
@@ -2025,24 +2236,37 @@ export class Game {
           this.coopPortalCountdown = 0;
         }
       } else if (rectsOverlap(pRect, this.level.portalRect)) {
-        const clearedArena = this.arenaNumber;
-        const checkpointTelemetry = this.buildArenaTelemetry();
-        this.score += getArenaClearScoreBonus(this.arenaNumber, this.player.hp);
-        const clearOrbs = getArenaClearOrbBonus(this.arenaNumber);
-        this.build.addOrbs(clearOrbs);
-        this.sound.playLevelClear();
-        this.particles.burst(
-          this.level.portalRect.x + this.level.portalRect.w * 0.5,
-          this.level.portalRect.y + this.level.portalRect.h * 0.5,
-          30,
-          '#facc15',
-        );
-        this.queueSoloArenaCheckpoint(clearedArena, checkpointTelemetry);
-        this.mode = 'upgrade';
-        this.upgradeKeyQueue = [];
-        this.input.consumeClick();
-        this.input.consumeQueued();
-        return;
+        if (this.bossChest && !this.bossChest.opened) {
+          if (this.chestHintCooldown <= 0) {
+            this.particles.addText(
+              this.player.centerX,
+              this.player.y - 20,
+              '¡Abre el Cofre de Reliquia primero!',
+              '#fde047',
+              1.05,
+            );
+            this.chestHintCooldown = 1.6;
+          }
+        } else {
+          const clearedArena = this.arenaNumber;
+          const checkpointTelemetry = this.buildArenaTelemetry();
+          this.score += getArenaClearScoreBonus(this.arenaNumber, this.player.hp);
+          const clearOrbs = getArenaClearOrbBonus(this.arenaNumber);
+          this.build.addOrbs(clearOrbs);
+          this.sound.playLevelClear();
+          this.particles.burst(
+            this.level.portalRect.x + this.level.portalRect.w * 0.5,
+            this.level.portalRect.y + this.level.portalRect.h * 0.5,
+            30,
+            '#facc15',
+          );
+          this.queueSoloArenaCheckpoint(clearedArena, checkpointTelemetry);
+          this.mode = 'upgrade';
+          this.upgradeKeyQueue = [];
+          this.input.consumeClick();
+          this.input.consumeQueued();
+          return;
+        }
       }
     }
 
@@ -2093,7 +2317,10 @@ export class Game {
       }
     }
     if (actor.isDashing()) {
-      const dashColor = stats.hasDashOfensivo ? '#fb923c' : '#fbbf24';
+      const dashElement = actorBuild.getWeaponElement(actor.activeWeapon);
+      const dashColor = stats.hasEmbestidaElemental
+        ? (this.getElementAccent(dashElement) ?? '#f43f5e')
+        : '#fbbf24';
       this.particles.trail(actor.centerX, actor.centerY, dashColor, 7);
 
       if (stats.dashDamage > 0) {
@@ -2109,6 +2336,9 @@ export class Game {
               knockX: actor.dashDirX * 260,
               knockY: actor.dashDirY * 260,
               isHeavy: true,
+              elementOverride: stats.hasEmbestidaElemental ? dashElement : undefined,
+              actor,
+              actorBuild,
             });
           }
         }
@@ -2285,6 +2515,20 @@ export class Game {
   }
 
   private enterCoopUpgradeShop(): void {
+    if (this.bossChest) {
+      for (const slot of this.coopSlots) {
+        if (!slot.connected || slot.chestClaimed) continue;
+        const autoChoice = slot.build.rollChestRelicChoices(1)[0] ?? null;
+        this.applyLocalRelicClaim(autoChoice, slot.player, slot.build);
+        slot.chestClaimed = true;
+        slot.pendingChestChoices = null;
+        this.bossChest.claimedIds.add(slot.id);
+      }
+      this.updateBossChestOpenedState();
+    }
+    this.relicChestModal.close();
+    this.chestKeyQueue = [];
+
     const totalAliveHp = this.coopSlots
       .filter((s) => s.connected && s.lifeState === 'alive')
       .reduce((sum, s) => sum + s.player.hp, 0);
@@ -2449,6 +2693,13 @@ export class Game {
       pickups,
       shopReadyIds,
       shopTimerSec: Math.round(this.coopShopTimer),
+      bossChest: this.bossChest
+        ? {
+            x: Math.round(this.bossChest.x),
+            y: Math.round(this.bossChest.y),
+            claimedIds: Array.from(this.bossChest.claimedIds),
+          }
+        : null,
     });
   }
 
@@ -2515,6 +2766,12 @@ export class Game {
 
     if (this.mode === 'upgrade') {
       this.updateUpgradeMenu();
+      this.input.consumeQueued();
+      return;
+    }
+
+    if (this.relicChestModal.isOpen) {
+      this.updateRelicChestModal();
       this.input.consumeQueued();
       return;
     }
@@ -2718,6 +2975,8 @@ export class Game {
 
   private enterEndState(outcome: 'gameover' | 'victory'): void {
     this.endScreen.reset();
+    this.relicChestModal.close();
+    this.chestKeyQueue = [];
     this.coopLocalPaused = false;
     this.mode = outcome;
     if (this.coopRole !== 'solo') {
@@ -2963,6 +3222,7 @@ export class Game {
   }
 
   private spawnAcidPool(x: number, y: number, stats: ComputedStats): void {
+    const poolRadius = ACID_MAGIC.poolRadius * stats.elementalReactionRadiusMult;
     const tickDamage = Math.max(
       1,
       Math.round(ACID_MAGIC.poolTickDamage * stats.elementalDamageMult),
@@ -2972,7 +3232,7 @@ export class Game {
       kind: 'acid_pool',
       x,
       y,
-      radius: ACID_MAGIC.poolRadius,
+      radius: poolRadius,
       life: ACID_MAGIC.poolDuration,
       maxLife: ACID_MAGIC.poolDuration,
       tickTimer: 0.05,
@@ -2984,7 +3244,7 @@ export class Game {
     this.particles.addRing({
       x,
       y,
-      maxRadius: ACID_MAGIC.poolRadius,
+      maxRadius: poolRadius,
       color: ACID_MAGIC.color,
       life: 0.42,
       maxLife: 0.42,
@@ -2994,7 +3254,7 @@ export class Game {
       kind: 'ring',
       x,
       y,
-      maxRadius: ACID_MAGIC.poolRadius,
+      maxRadius: poolRadius,
       color: ACID_MAGIC.color,
       life: 0.42,
     });
@@ -3162,7 +3422,7 @@ export class Game {
         x: ev.originX,
         y: ev.originY,
         angle: ev.angle,
-        range: MAGMA_MAGIC.range,
+        range: MAGMA_MAGIC.range * stats.elementalReactionRadiusMult,
         halfArc: MAGMA_MAGIC.halfArc,
         life: MAGMA_MAGIC.duration,
         maxLife: MAGMA_MAGIC.duration,
@@ -3363,6 +3623,8 @@ export class Game {
             knockY: push.y * ev.knockback,
             isHeavy: true,
             elementOverride: elem,
+            actor,
+            actorBuild,
           });
         }
       }
@@ -3492,6 +3754,8 @@ export class Game {
             knockX: dirX * ev.knockback,
             knockY: dirY * ev.knockback,
             isHeavy: true,
+            actor,
+            actorBuild,
           });
         }
       }
@@ -3620,6 +3884,8 @@ export class Game {
           knockX: dirX * ev.knockback,
           knockY: dirY * ev.knockback,
           isHeavy: ev.isFinisher,
+          actor,
+          actorBuild,
         });
       }
     }
@@ -3823,6 +4089,8 @@ export class Game {
             knockY: dirY * atk.knockback,
             isHeavy: true,
             elementOverride: elem,
+            actor,
+            actorBuild,
           });
         }
       }
@@ -3893,6 +4161,8 @@ export class Game {
             knockX: dirX * kb,
             knockY: dirY * kb,
             isHeavy: isSweetspot,
+            actor,
+            actorBuild,
           });
           if (res.isCrit) {
             hitCrit = true;
@@ -3965,6 +4235,8 @@ export class Game {
           knockX: dirX * atk.knockback,
           knockY: dirY * atk.knockback,
           isHeavy: atk.isComboFinisher,
+          actor,
+          actorBuild,
         });
         if (res.isCrit) {
           hitCrit = true;
@@ -4022,7 +4294,7 @@ export class Game {
       this.particles.addText(
         proj.x,
         proj.y - 12,
-        stats.hasReflejoViscoso ? 'PARRY +CRIT!' : 'PARRY!',
+        stats.hasCorazonVampirico ? 'PARRY +CRIT!' : 'PARRY!',
         '#fde047',
         1.1,
       );
@@ -4035,13 +4307,17 @@ export class Game {
     stats: ComputedStats,
     opts: HitEnemyOptions,
   ): { killed: boolean; isCrit: boolean } {
-    const roll = this.build.rollDamage({
+    const triggerActor = opts.actor ?? this.player;
+    const triggerBuild = opts.actorBuild ?? this.build;
+    const hasElementalStatus = enemy.corroded || enemy.burning || enemy.chilled || enemy.frozen;
+    const roll = triggerBuild.rollDamage({
       baseDamage: opts.baseDamage,
       kind: opts.kind,
       weapon: opts.weapon,
       isWhipSweetspot: opts.isWhipSweetspot,
       isComboFinisher: opts.isComboFinisher,
       targetCorroded: enemy.corroded,
+      targetHasElementalStatus: hasElementalStatus,
       comboCount: this.comboCount,
     });
 
@@ -4084,33 +4360,61 @@ export class Game {
       );
     }
 
+    const rewardReactionEnergy = (): void => {
+      if (stats.elementalTriggerEnergyGain > 0) {
+        triggerActor.gainEnergy(stats.elementalTriggerEnergyGain);
+        this.particles.addText(
+          triggerActor.centerX,
+          triggerActor.y - 30,
+          `+${stats.elementalTriggerEnergyGain} GOOP`,
+          '#4ade80',
+          0.85,
+        );
+      }
+    };
+
     // Elemental application & reactions
     if (appliedElement !== 'none') {
       const elemRes = enemy.applyElement(appliedElement, stats.elementalDamageMult);
       if (elemRes.reaction === 'vapor') {
+        const vaporRadius = 75 * stats.elementalReactionRadiusMult;
         const vaporDmg = Math.max(1, Math.round(VAPOR_BASE_DAMAGE * stats.elementalDamageMult));
         this.particles.addRing({
           x: enemy.centerX,
           y: enemy.centerY,
-          maxRadius: 75,
+          maxRadius: vaporRadius,
           color: '#e0f2fe',
           life: 0.36,
           maxLife: 0.36,
         });
         this.particles.addText(enemy.centerX, enemy.y - enemy.jumpZ - 38, 'VAPOR!', '#bae6fd', 1.2);
-        this.applyAoEDamage(enemy.centerX, enemy.centerY, 75, vaporDmg, '#bae6fd', opts.weapon);
+        this.applyAoEDamage(
+          enemy.centerX,
+          enemy.centerY,
+          vaporRadius,
+          vaporDmg,
+          '#bae6fd',
+          triggerActor,
+          triggerBuild,
+        );
+        rewardReactionEnergy();
       } else if (elemRes.frozenNow) {
+        if (stats.controlDurationMult > 1) {
+          enemy.freezeTimer *= stats.controlDurationMult;
+        }
         this.particles.burst(enemy.centerX, enemy.centerY, 12, '#38bdf8', 40, 170);
         this.particles.addText(enemy.centerX, enemy.y - enemy.jumpZ - 34, 'CONGELADO!', '#38bdf8', 1.05);
+        rewardReactionEnergy();
       }
 
       // Magma crit detonation
       if (roll.isCrit && appliedElement === 'magma' && enemy.consumeBurn()) {
+        const detRadius = 80 * stats.elementalReactionRadiusMult;
         const detDmg = Math.max(1, Math.round(DETONATION_BASE_DAMAGE * stats.elementalDamageMult));
         this.particles.addRing({
           x: enemy.centerX,
           y: enemy.centerY,
-          maxRadius: 80,
+          maxRadius: detRadius,
           color: '#fb923c',
           life: 0.38,
           maxLife: 0.38,
@@ -4122,13 +4426,22 @@ export class Game {
           '#fb923c',
           1.18,
         );
-        this.applyAoEDamage(enemy.centerX, enemy.centerY, 80, detDmg, '#fb923c', opts.weapon);
+        this.applyAoEDamage(
+          enemy.centerX,
+          enemy.centerY,
+          detRadius,
+          detDmg,
+          '#fb923c',
+          triggerActor,
+          triggerBuild,
+        );
+        rewardReactionEnergy();
       }
 
       // Voltaic chain lightning
       if (appliedElement === 'voltaic') {
         let nearest: Enemy | null = null;
-        let nearestDist = 175;
+        let nearestDist = 175 * stats.elementalReactionRadiusMult;
         for (const other of this.enemies) {
           if (other.dead || other.id === enemy.id) continue;
           const d = Math.hypot(other.centerX - enemy.centerX, other.centerY - enemy.centerY);
@@ -4149,13 +4462,14 @@ export class Game {
             maxLife: 0.22,
           });
           this.particles.addText(nearest.centerX, nearest.y - 20, 'ZAP!', '#e9d5ff', 0.95);
-          this.applyBonusDamage(nearest, chainDmg, '#c084fc', 0, 0, opts.weapon);
+          this.applyBonusDamage(nearest, chainDmg, '#c084fc', 0, 0, triggerActor, triggerBuild);
+          rewardReactionEnergy();
         }
       }
     }
 
     if (killed) {
-      this.handleEnemyKilled(enemy, opts.weapon === 'whip');
+      this.handleEnemyKilled(enemy, triggerActor, triggerBuild);
     } else {
       this.sound.playEnemyHit();
     }
@@ -4169,7 +4483,8 @@ export class Game {
     radius: number,
     damage: number,
     color: string,
-    weapon?: MeleeWeapon,
+    actor: Player = this.player,
+    actorBuild: PlayerBuild = this.build,
   ): void {
     for (const target of this.enemies) {
       if (target.dead) continue;
@@ -4178,7 +4493,7 @@ export class Game {
       const dist = Math.hypot(dx, dy);
       if (dist <= radius + (target.w + target.h) * 0.25) {
         const push = normalize(dx, dy);
-        this.applyBonusDamage(target, damage, color, push.x * 160, push.y * 160, weapon);
+        this.applyBonusDamage(target, damage, color, push.x * 160, push.y * 160, actor, actorBuild);
       }
     }
   }
@@ -4189,17 +4504,22 @@ export class Game {
     color: string,
     knockX: number,
     knockY: number,
-    weapon?: MeleeWeapon,
+    actor: Player = this.player,
+    actorBuild: PlayerBuild = this.build,
   ): void {
     if (target.dead) return;
     const killed = target.takeDamage(damage, knockX, knockY);
     this.particles.addText(target.centerX, target.y - target.jumpZ - 8, `${damage}`, color, 0.95);
     if (killed) {
-      this.handleEnemyKilled(target, weapon === 'whip');
+      this.handleEnemyKilled(target, actor, actorBuild);
     }
   }
 
-  private handleEnemyKilled(enemy: Enemy, killedByWhip: boolean): void {
+  private handleEnemyKilled(
+    enemy: Enemy,
+    actor: Player = this.player,
+    actorBuild: PlayerBuild = this.build,
+  ): void {
     const isBoss = isBossEnemyKind(enemy.kind);
     const bonus = Math.min(3, 1 + Math.floor(this.comboCount / 4) * 0.5);
     const pts = Math.round(enemy.scoreValue * bonus);
@@ -4220,12 +4540,14 @@ export class Game {
     }
     this.particles.addText(enemy.centerX, enemy.centerY - 16, `+${pts}`, '#fde047', 1.15);
 
-    if (killedByWhip) {
-      const { dashCooldownReduction } = this.build.triggerWhipKill();
-      if (dashCooldownReduction > 0) {
-        this.player.reduceDashCooldown(dashCooldownReduction);
-        this.particles.addText(this.player.centerX, this.player.y - 18, 'INERCIA!', '#a3e635', 0.9);
-      }
+    const { dashCooldownReduction, healAmount } = actorBuild.triggerKill();
+    if (dashCooldownReduction > 0) {
+      actor.reduceDashCooldown(dashCooldownReduction);
+      this.particles.addText(actor.centerX, actor.y - 18, '¡FRENESÍ!', '#a3e635', 0.9);
+    }
+    if (healAmount > 0) {
+      actor.hp = Math.min(actor.maxHp, actor.hp + healAmount);
+      this.particles.addText(actor.centerX, actor.y - 32, `+${healAmount} HP`, '#fb7185', 0.95);
     }
 
     if (isBoss) {
@@ -4251,6 +4573,173 @@ export class Game {
         this.pickups.push(new Pickup('heart', enemy.centerX + 12, enemy.centerY - 8));
       } else if (r < 0.27) {
         this.pickups.push(new Pickup('energy', enemy.centerX - 12, enemy.centerY - 8));
+      }
+    }
+  }
+
+  private openLocalChestModal(choices: RelicId[]): void {
+    this.relicChestModal.open(choices);
+    this.chestKeyQueue = [];
+    this.input.consumeClick();
+    this.input.consumeQueued();
+    this.sound.playChestOpen();
+  }
+
+  private applyLocalRelicClaim(
+    relicId: RelicId | null,
+    actor: Player,
+    actorBuild: PlayerBuild,
+  ): void {
+    if (relicId !== null) {
+      const res = actorBuild.unlockRelic(relicId);
+      if (!res.ok) return;
+      actor.syncStats(actorBuild.getStats(this.comboCount), res.hpDelta);
+      this.sound.playCheckpoint();
+      const meta = RELIC_CATALOG[relicId];
+      const badgeText =
+        res.action === 'unlocked_equipped' ? '+RELIQUIA EQUIPADA' : '+RELIQUIA GUARDADA';
+      this.particles.burst(actor.centerX, actor.centerY, 22, meta.color, 60, 210);
+      this.particles.addRing({
+        x: actor.centerX,
+        y: actor.centerY,
+        maxRadius: 72,
+        color: meta.color,
+        life: 0.5,
+        maxLife: 0.5,
+      });
+      this.particles.addText(actor.centerX, actor.y - 28, badgeText, '#fde047', 1.1);
+      this.particles.addText(actor.centerX, actor.y - 12, meta.name, meta.color, 1.0);
+      this.broadcastNetEvent({
+        kind: 'burst',
+        x: actor.centerX,
+        y: actor.centerY,
+        count: 22,
+        color: meta.color,
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: actor.centerX,
+        y: actor.y - 28,
+        text: badgeText,
+        color: '#fde047',
+        scale: 1.1,
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: actor.centerX,
+        y: actor.y - 12,
+        text: meta.name,
+        color: meta.color,
+        scale: 1.0,
+      });
+    } else {
+      actorBuild.addOrbs(BOSS_CHEST_FALLBACK_ORBS);
+      actor.hp = actor.maxHp;
+      actor.energy = actor.maxEnergy;
+      this.sound.playCheckpoint();
+      this.particles.burst(actor.centerX, actor.centerY, 24, '#facc15', 60, 210);
+      this.particles.addText(
+        actor.centerX,
+        actor.y - 20,
+        `+${BOSS_CHEST_FALLBACK_ORBS} ORBES · FULL HP!`,
+        '#fde047',
+        1.1,
+      );
+      this.broadcastNetEvent({
+        kind: 'burst',
+        x: actor.centerX,
+        y: actor.centerY,
+        count: 24,
+        color: '#facc15',
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: actor.centerX,
+        y: actor.y - 20,
+        text: `+${BOSS_CHEST_FALLBACK_ORBS} ORBES · FULL HP!`,
+        color: '#fde047',
+        scale: 1.1,
+      });
+    }
+  }
+
+  private updateBossChestOpenedState(): void {
+    if (!this.bossChest) return;
+    if (this.coopRole === 'host') {
+      const connected = this.coopSlots.filter((s) => s.connected);
+      this.bossChest.opened =
+        connected.length > 0 && connected.every((s) => s.chestClaimed);
+    } else {
+      this.bossChest.opened = this.bossChest.claimedIds.has('local');
+    }
+  }
+
+  private resolveChestModalClaim(relicId: RelicId | null): void {
+    this.relicChestModal.close();
+    this.chestKeyQueue = [];
+    this.canvas.style.cursor = 'default';
+
+    if (this.coopRole === 'client') {
+      this.coopTransport.sendToHost({ type: 'chest_claim', relicId });
+      return;
+    }
+
+    if (this.coopRole === 'host') {
+      const hostSlot = this.coopSlots[0];
+      if (!hostSlot || !this.bossChest || !hostSlot.pendingChestChoices || hostSlot.chestClaimed) {
+        return;
+      }
+      if (relicId === null) {
+        if (hostSlot.pendingChestChoices.length !== 0) return;
+      } else if (!hostSlot.pendingChestChoices.includes(relicId)) {
+        return;
+      }
+      this.applyLocalRelicClaim(relicId, hostSlot.player, hostSlot.build);
+      hostSlot.chestClaimed = true;
+      hostSlot.pendingChestChoices = null;
+      this.bossChest.claimedIds.add(hostSlot.id);
+      this.updateBossChestOpenedState();
+      this.broadcastWorldSnapshot();
+      return;
+    }
+
+    if (!this.bossChest || this.bossChest.opened) return;
+    this.applyLocalRelicClaim(relicId, this.player, this.build);
+    this.bossChest.claimedIds.add('local');
+    this.bossChest.opened = true;
+  }
+
+  private updateRelicChestModal(): void {
+    if (!this.relicChestModal.isOpen) return;
+
+    while (this.chestKeyQueue.length > 0 && this.relicChestModal.isOpen) {
+      const code = this.chestKeyQueue.shift()!;
+      const res = this.relicChestModal.handleKey(code);
+      if (res.action === 'navigate') {
+        this.sound.playWeaponSwitch();
+      } else if (res.action === 'pick_relic' && res.relicId) {
+        this.resolveChestModalClaim(res.relicId);
+        return;
+      } else if (res.action === 'claim_fallback') {
+        this.resolveChestModalClaim(null);
+        return;
+      }
+    }
+
+    if (!this.input.touchMode && this.input.hasMouseMoved) {
+      const hovered = this.relicChestModal.updateHover(this.input.mouseX, this.input.mouseY);
+      this.canvas.style.cursor = hovered ? 'pointer' : 'default';
+    } else {
+      this.canvas.style.cursor = 'default';
+    }
+
+    const click = this.input.consumeClick();
+    if (click) {
+      const res = this.relicChestModal.handleClick(click.x, click.y);
+      if (res.action === 'pick_relic' && res.relicId) {
+        this.resolveChestModalClaim(res.relicId);
+      } else if (res.action === 'claim_fallback') {
+        this.resolveChestModalClaim(null);
       }
     }
   }
@@ -4292,6 +4781,42 @@ export class Game {
       this.worldTime,
       this.arenaCleared,
     );
+
+    // Boss Reward Chest (world space)
+    if (this.coopRole === 'client') {
+      if (this.clientBossChest) {
+        const opened = this.clientBossChest.claimedIds.includes(this.coopLocalPlayerId);
+        const dist = Math.hypot(
+          this.player.centerX - this.clientBossChest.x,
+          this.player.centerY - this.clientBossChest.y,
+        );
+        drawBossChest(
+          ctx,
+          this.clientBossChest.x,
+          this.clientBossChest.y,
+          this.worldTime,
+          opened,
+          !opened && dist <= 90,
+        );
+      }
+    } else if (this.bossChest) {
+      const opened =
+        this.coopRole === 'host'
+          ? Boolean(this.coopSlots[0]?.chestClaimed)
+          : this.bossChest.opened;
+      const dist = Math.hypot(
+        this.player.centerX - this.bossChest.x,
+        this.player.centerY - this.bossChest.y,
+      );
+      drawBossChest(
+        ctx,
+        this.bossChest.x,
+        this.bossChest.y,
+        this.worldTime,
+        opened,
+        !opened && dist <= 90,
+      );
+    }
 
     // Elemental ground hazard zones (e.g. Acid Poison Pools)
     for (const zone of this.groundZones) {
@@ -4804,6 +5329,64 @@ export class Game {
           this.coopRole === 'host' ? this.coopPortalCountdown : this.clientPortalCountdown,
         );
       }
+
+      // Offscreen golden diamond arrow pointing toward unopened Boss Reward Chest
+      const chestTarget =
+        this.coopRole === 'client'
+          ? this.clientBossChest &&
+            !this.clientBossChest.claimedIds.includes(this.coopLocalPlayerId)
+            ? this.clientBossChest
+            : null
+          : this.bossChest &&
+              !(this.coopRole === 'host'
+                ? Boolean(this.coopSlots[0]?.chestClaimed)
+                : this.bossChest.opened)
+            ? this.bossChest
+            : null;
+      if (chestTarget) {
+        const sx = chestTarget.x - camX;
+        const sy = chestTarget.y - camY;
+        if (sx < 20 || sx > this.width - 20 || sy < 20 || sy > this.height - 20) {
+          const cx = this.width * 0.5;
+          const cy = this.height * 0.5;
+          const angle = Math.atan2(sy - cy, sx - cx);
+          const pad = 38;
+          const ex = Math.max(pad, Math.min(this.width - pad, sx));
+          const ey = Math.max(pad, Math.min(this.height - pad, sy));
+          const pulse = 1 + Math.sin(this.worldTime * 5) * 0.1;
+          ctx.save();
+          if (typeof ctx.translate === 'function' && typeof ctx.rotate === 'function') {
+            ctx.translate(ex, ey);
+            ctx.rotate(angle);
+            if (typeof ctx.scale === 'function') {
+              ctx.scale(pulse, pulse);
+            }
+            ctx.fillStyle = '#facc15';
+            ctx.strokeStyle = '#78350f';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(14, 0);
+            ctx.lineTo(-4, -9);
+            ctx.lineTo(-9, 0);
+            ctx.lineTo(-4, 9);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#fef9c3';
+            ctx.beginPath();
+            ctx.moveTo(6, 0);
+            ctx.lineTo(-1, -4);
+            ctx.lineTo(-4, 0);
+            ctx.lineTo(-1, 4);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            ctx.fillStyle = '#facc15';
+            ctx.fillRect(ex - 8, ey - 8, 16, 16);
+          }
+          ctx.restore();
+        }
+      }
     }
 
     if (this.mode === 'upgrade') {
@@ -4876,6 +5459,10 @@ export class Game {
         statusLine: statusLine || null,
         statusTone,
       });
+    }
+
+    if (this.relicChestModal.isOpen) {
+      this.relicChestModal.render(ctx, this.width, this.height, this.build, this.worldTime);
     }
   }
 

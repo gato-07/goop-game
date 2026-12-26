@@ -29,6 +29,10 @@ export const ENEMY_BASE_STATS: Record<EnemyKind, {
   bulwark: { hp: 440, contactDamage: 48, projectileDamage: 40, scoreValue: 340 },
   boss: { hp: 1200, contactDamage: 48, projectileDamage: 38, scoreValue: 1500 },
   grinch_boss: { hp: 1200, contactDamage: 48, projectileDamage: 38, scoreValue: 1500 },
+  mech_boss: { hp: 1300, contactDamage: 52, projectileDamage: 40, scoreValue: 1500 },
+  frost_boss: { hp: 1220, contactDamage: 46, projectileDamage: 38, scoreValue: 1500 },
+  magma_boss: { hp: 1350, contactDamage: 54, projectileDamage: 42, scoreValue: 1500 },
+  void_boss: { hp: 1250, contactDamage: 48, projectileDamage: 40, scoreValue: 1500 },
 };
 
 export function normalizePlayerCount(playerCount = 1): 1 | 2 | 3 | 4 {

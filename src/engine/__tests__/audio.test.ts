@@ -927,4 +927,89 @@ describe('SoundEngine sword & whip synthesis', () => {
     expect(ctx.bufferSources.length).toBe(0);
     expect(ctx.gains.length).toBe(0);
   });
+
+  it('plays triumphant playUltimateReady SFX safely, disconnects nodes on end, and respects mute', () => {
+    const mutedEngine = new SoundEngine();
+    expect(mutedEngine.toggleMute()).toBe(true);
+    mutedEngine.playUltimateReady();
+    expect(MockAudioContext.instances.length).toBe(0);
+
+    const engine = new SoundEngine();
+    expect(() => engine.playUltimateReady()).not.toThrow();
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+
+    // Charge-up ping (1 osc) + 4 crystalline-gold bell rings (4 * 4 = 16 oscs)
+    expect(ctx.oscillators.length).toBeGreaterThanOrEqual(17);
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(1);
+
+    // Ascending C5 -> G5 -> C6 -> E6 fundamentals staggered in time
+    const bellFundamentals = [1, 5, 9, 13].map(
+      (idx) => ctx.oscillators[idx]?.frequency.events[0]?.value ?? 0,
+    );
+    expect(bellFundamentals[0]).toBeCloseTo(523.25, 1);
+    expect(bellFundamentals[1]).toBeCloseTo(783.99, 1);
+    expect(bellFundamentals[2]).toBeCloseTo(1046.5, 1);
+    expect(bellFundamentals[3]).toBeCloseTo(1318.51, 1);
+    const bellStarts = [1, 5, 9, 13].map((idx) => ctx.oscillators[idx]?.startTime ?? 0);
+    for (let i = 1; i < bellStarts.length; i++) {
+      expect(bellStarts[i]).toBeGreaterThan(bellStarts[i - 1]);
+    }
+
+    assertAudioSafetyInvariants(ctx);
+
+    for (const osc of ctx.oscillators) osc.triggerEnded();
+    for (const src of ctx.bufferSources) src.triggerEnded();
+    for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+    for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+    ctx.resetRecordedNodes();
+    expect(engine.toggleMute()).toBe(true);
+    engine.playUltimateReady();
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
+
+  it('plays all 4 playUltimateCast variants safely, disconnects nodes on end, and respects mute', () => {
+    const characters = ['ninja', 'mage', 'orc', 'engineer'] as const;
+
+    const mutedEngine = new SoundEngine();
+    expect(mutedEngine.toggleMute()).toBe(true);
+    for (const characterId of characters) {
+      mutedEngine.playUltimateCast(characterId);
+    }
+    expect(MockAudioContext.instances.length).toBe(0);
+
+    const engine = new SoundEngine();
+    for (let i = 0; i < characters.length; i++) {
+      const characterId = characters[i];
+      expect(() => engine.playUltimateCast(characterId)).not.toThrow();
+      const ctx = MockAudioContext.instances[0];
+      expect(ctx).toBeDefined();
+      expect(ctx.oscillators.length).toBeGreaterThanOrEqual(3);
+      expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(2);
+      assertAudioSafetyInvariants(ctx);
+
+      for (const osc of ctx.oscillators) osc.triggerEnded();
+      for (const src of ctx.bufferSources) src.triggerEnded();
+      for (const osc of ctx.oscillators) expect(osc.disconnectCount).toBeGreaterThanOrEqual(1);
+      for (const src of ctx.bufferSources) expect(src.disconnectCount).toBeGreaterThanOrEqual(1);
+
+      ctx.resetRecordedNodes();
+      ctx.currentTime = 2.0 + i;
+    }
+
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx).toBeDefined();
+    expect(engine.toggleMute()).toBe(true);
+    for (const characterId of characters) {
+      engine.playUltimateCast(characterId);
+    }
+    expect(ctx.oscillators.length).toBe(0);
+    expect(ctx.filters.length).toBe(0);
+    expect(ctx.bufferSources.length).toBe(0);
+    expect(ctx.gains.length).toBe(0);
+  });
 });

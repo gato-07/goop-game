@@ -169,6 +169,7 @@ describe('protocol action mask helpers', () => {
       shootHeld: false,
       weaponHammer: false,
       weaponBoomerang: false,
+      ultimate: false,
     });
 
     const mask = encodeActionMask({
@@ -199,13 +200,18 @@ describe('protocol action mask helpers', () => {
       shootHeld: false,
       weaponHammer: false,
       weaponBoomerang: true,
+      ultimate: false,
     });
 
     const heldAndHammerMask = encodeActionMask({
       shootHeld: true,
       weaponHammer: true,
+      ultimate: true,
     });
-    expect(heldAndHammerMask).toBe(ACTION_MASK.shootHeld | ACTION_MASK.weaponHammer);
+    expect(ACTION_MASK.ultimate).toBe(2048);
+    expect(heldAndHammerMask).toBe(
+      ACTION_MASK.shootHeld | ACTION_MASK.weaponHammer | ACTION_MASK.ultimate,
+    );
     expect(decodeActionMask(heldAndHammerMask)).toEqual({
       melee: false,
       shoot: false,
@@ -218,6 +224,7 @@ describe('protocol action mask helpers', () => {
       shootHeld: true,
       weaponHammer: true,
       weaponBoomerang: false,
+      ultimate: true,
     });
   });
 });
@@ -302,6 +309,19 @@ describe('isNetMessage runtime guard', () => {
             characterId: 'orc',
             classAbilityCooldown: 4.5,
             orcRoarActive: true,
+            ultimateCharge: 100,
+            orcUltActive: true,
+          }),
+          makePlayer({
+            id: 'p2',
+            slotIndex: 1,
+            ultimateCharge: 0,
+            orcUltActive: false,
+          }),
+          makePlayer({
+            id: 'p3',
+            slotIndex: 2,
+            ultimateCharge: 55.5,
           }),
         ],
         blackHoles: [
@@ -328,6 +348,34 @@ describe('isNetMessage runtime guard', () => {
             maxLife: 16,
             hurtFlashTimer: 0,
             muzzleFlashTimer: 0.08,
+          },
+          {
+            id: 3,
+            ownerId: 'p1',
+            x: 360,
+            y: 220,
+            hp: 120,
+            maxHp: 120,
+            aimAngle: 0.4,
+            life: 12,
+            maxLife: 16,
+            hurtFlashTimer: 0,
+            muzzleFlashTimer: 0,
+            overcharged: true,
+          },
+          {
+            id: 4,
+            ownerId: 'p1',
+            x: 410,
+            y: 220,
+            hp: 80,
+            maxHp: 120,
+            aimAngle: -0.2,
+            life: 8,
+            maxLife: 16,
+            hurtFlashTimer: 0,
+            muzzleFlashTimer: 0,
+            overcharged: false,
           },
         ],
         shadowClones: [
@@ -369,6 +417,20 @@ describe('isNetMessage runtime guard', () => {
             angle: 0,
             life: 0.8,
             maxLife: 1.0,
+          },
+          {
+            id: 2,
+            x: 90,
+            y: 110,
+            vx: 260,
+            vy: -20,
+            radius: 8,
+            color: '#f59e0b',
+            fromPlayer: true,
+            shape: 'mech_missile',
+            angle: -0.08,
+            life: 1.2,
+            maxLife: 1.5,
           },
         ],
       }),
@@ -607,6 +669,55 @@ describe('isNetMessage runtime guard', () => {
         }),
       ),
     ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          players: [makePlayer({ ultimateCharge: -1 })],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          players: [makePlayer({ ultimateCharge: 100.1 })],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          players: [makePlayer({ ultimateCharge: Number.NaN })],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          players: [makePlayer({ ultimateCharge: Number.POSITIVE_INFINITY })],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          players: [makePlayer({ ultimateCharge: '50' as unknown as number })],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          players: [makePlayer({ orcUltActive: 'yes' as unknown as boolean })],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          players: [makePlayer({ orcUltActive: 1 as unknown as boolean })],
+        }),
+      ),
+    ).toBe(false);
 
     // world_snapshot.blackHoles validation
     expect(
@@ -676,6 +787,50 @@ describe('isNetMessage runtime guard', () => {
               maxLife: 16,
               hurtFlashTimer: 0,
               muzzleFlashTimer: 0,
+            },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          turrets: [
+            {
+              id: 1,
+              ownerId: 'p1',
+              x: 0,
+              y: 0,
+              hp: 90,
+              maxHp: 90,
+              aimAngle: 0,
+              life: 5,
+              maxLife: 16,
+              hurtFlashTimer: 0,
+              muzzleFlashTimer: 0,
+              overcharged: 'yes' as unknown as boolean,
+            },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNetMessage(
+        makeSnapshot(1, {
+          turrets: [
+            {
+              id: 1,
+              ownerId: 'p1',
+              x: 0,
+              y: 0,
+              hp: 90,
+              maxHp: 90,
+              aimAngle: 0,
+              life: 5,
+              maxLife: 16,
+              hurtFlashTimer: 0,
+              muzzleFlashTimer: 0,
+              overcharged: 1 as unknown as boolean,
             },
           ],
         }),

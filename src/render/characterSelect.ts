@@ -19,6 +19,13 @@ export type CharacterSelectAction =
   | { action: 'start'; characterId: CharacterId }
   | { action: 'back' };
 
+const ULTIMATE_BADGES: Record<CharacterId, string> = {
+  ninja: '[R] Danza Umbría',
+  mage: '[R] Supernova Astral',
+  orc: '[R] Furia Titánica',
+  engineer: '[R] Fortaleza Orbital',
+};
+
 interface Rect {
   x: number;
   y: number;
@@ -423,6 +430,7 @@ export class CharacterSelectController {
 
     const cdLabel = `CD: ${meta.ability.cooldown.toFixed(1)}s`;
     const costLabel = `${meta.ability.energyCost} Goop`;
+    const ultLabel = ULTIMATE_BADGES[card.characterId];
 
     if (compact) {
       // 2x2 compact card layout (480x320 safe)
@@ -448,22 +456,39 @@ export class CharacterSelectController {
       safeFillText(ctx, meta.role, textX, card.y + 27);
 
       // Ability name
-      ctx.font = '700 9.5px system-ui, -apple-system, sans-serif';
+      ctx.font = '700 9px system-ui, -apple-system, sans-serif';
       ctx.fillStyle = meta.color;
-      safeFillText(ctx, meta.ability.name, card.x + 8, card.y + 42);
+      safeFillText(ctx, meta.ability.name, card.x + 8, card.y + 39);
 
       // Compact wrapped description (2 lines)
-      const descSize = 8;
+      const descSize = 7.5;
       ctx.font = `500 ${descSize}px system-ui, -apple-system, sans-serif`;
       ctx.fillStyle = '#cbd5e1';
       const lines = wrapTextLines(ctx, meta.description, card.w - 16, descSize, 2);
       for (let i = 0; i < lines.length; i += 1) {
-        safeFillText(ctx, lines[i], card.x + 8, card.y + 55 + i * 10);
+        safeFillText(ctx, lines[i], card.x + 8, card.y + 49 + i * 8.5);
       }
 
-      // Bottom stats strip
+      // Golden [R] Ultimate pill badge
       const statY = card.y + card.h - 17;
       const statH = 13;
+      const ultH = 14;
+      const ultY = statY - ultH - 4;
+      const ultX = card.x + 8;
+      const ultW = card.w - 16;
+      ctx.fillStyle = 'rgba(42, 26, 4, 0.94)';
+      ctx.fillRect(ultX, ultY, ultW, ultH);
+      ctx.strokeStyle = selected ? '#fde047' : 'rgba(250, 204, 21, 0.72)';
+      ctx.lineWidth = selected ? 1.3 : 1;
+      ctx.strokeRect(ultX, ultY, ultW, ultH);
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.25)';
+      ctx.fillRect(ultX + 1, ultY + 1, ultW - 2, 1.5);
+      ctx.textAlign = 'center';
+      ctx.font = '800 8px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = '#fef08a';
+      safeFillText(ctx, ultLabel, ultX + ultW * 0.5, ultY + ultH * 0.5 + 0.5);
+
+      // Bottom stats strip
       const halfW = (card.w - 20) * 0.5;
       ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
       ctx.fillRect(card.x + 8, statY, halfW, statH);
@@ -528,9 +553,25 @@ export class CharacterSelectController {
       safeFillText(ctx, lines[i], cx, card.y + 190 + i * 14.5);
     }
 
-    // Bottom stat pills
+    // Golden [R] Ultimate pill badge
     const pillH = 24;
     const pillY = card.y + card.h - pillH - 12;
+    const ultH = 22;
+    const ultY = pillY - ultH - 8;
+    const ultX = card.x + 10;
+    const ultW = card.w - 20;
+    ctx.fillStyle = selected ? 'rgba(69, 36, 4, 0.96)' : 'rgba(34, 21, 5, 0.92)';
+    ctx.fillRect(ultX, ultY, ultW, ultH);
+    ctx.strokeStyle = selected ? '#fde047' : 'rgba(250, 204, 21, 0.72)';
+    ctx.lineWidth = selected ? 1.6 : 1.2;
+    ctx.strokeRect(ultX, ultY, ultW, ultH);
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.28)';
+    ctx.fillRect(ultX + 2, ultY + 1.5, ultW - 4, 2);
+    ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = '#fef08a';
+    safeFillText(ctx, ultLabel, cx, ultY + ultH * 0.5 + 0.5);
+
+    // Bottom stat pills
     const pillW = (card.w - 28) * 0.5;
 
     ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';

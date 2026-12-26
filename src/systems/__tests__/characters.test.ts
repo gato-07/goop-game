@@ -3,6 +3,8 @@ import {
   CHARACTER_CATALOG,
   CHARACTER_ORDER,
   DEFAULT_CHARACTER_ID,
+  ULTIMATE_CHARGE_RULES,
+  ULTIMATE_MAX_CHARGE,
   getCharacterMeta,
   isCharacterId,
   type CharacterId,
@@ -58,6 +60,18 @@ describe('characters catalog', () => {
         damageScale: 0.60,
         mirrorDistance: 56,
       },
+      ultimate: {
+        id: 'ninja_ult',
+        name: 'Danza Umbría',
+        glyph: '刃',
+        description:
+          'Invoca 2 clones espejo (7s), otorga invisibilidad breve y lanza 12 ondas espectrales en 360°.',
+        cloneCount: 2,
+        cloneDuration: 7.0,
+        invulnDuration: 1.2,
+        waveCount: 12,
+        waveBaseDamage: 140,
+      },
     });
   });
 
@@ -87,6 +101,21 @@ describe('characters catalog', () => {
         tickDamage: 42,
         collapseDamage: 110,
       },
+      ultimate: {
+        id: 'mage_ult',
+        name: 'Supernova Astral',
+        glyph: '✸',
+        description:
+          'Detonación cósmica que aplica los 4 elementos y genera un Mega Black Hole (5s).',
+        blastRadius: 290,
+        blastDamage: 240,
+        staggerDuration: 1.5,
+        megaPullRadius: 260,
+        megaDamageRadius: 125,
+        megaDuration: 5.0,
+        megaTickDamage: 62,
+        megaCollapseDamage: 180,
+      },
     });
   });
 
@@ -113,6 +142,24 @@ describe('characters catalog', () => {
         knockback: 260,
         moveSpeedMult: 1.28,
         attackCooldownMult: 0.70,
+      },
+      ultimate: {
+        id: 'orc_ult',
+        name: 'Furia Titánica',
+        glyph: 'Ω',
+        description:
+          '3 ondas sísmicas, cura +35% HP, invulnerabilidad breve y modo Coloso por 8s.',
+        waveCount: 3,
+        radius: 260,
+        shockDamage: 200,
+        staggerDuration: 2.8,
+        knockback: 360,
+        healRatio: 0.35,
+        invulnDuration: 1.5,
+        buffDuration: 8.0,
+        moveSpeedMult: 1.40,
+        attackCooldownMult: 0.60,
+        meleeDamageMultBonus: 0.35,
       },
     });
   });
@@ -142,6 +189,37 @@ describe('characters catalog', () => {
         baseDamage: 62,
         projectileSpeed: 500,
       },
+      ultimate: {
+        id: 'engineer_ult',
+        name: 'Fortaleza Orbital',
+        glyph: '◈',
+        description:
+          'Despliega 2 mega-torretas sobrecargadas (20s) y dispara un bombardeo EMP orbital a 6 enemigos.',
+        turretCount: 2,
+        maxTotalTurrets: 3,
+        turretHpMult: 1.6,
+        turretDuration: 20.0,
+        turretFireInterval: 0.42,
+        beamTargets: 6,
+        beamDamage: 185,
+        beamStaggerDuration: 1.6,
+      },
+    });
+  });
+
+  it('defines ultimate max charge and charge rules constants', () => {
+    expect(ULTIMATE_MAX_CHARGE).toBe(100);
+    expect(ULTIMATE_CHARGE_RULES).toEqual({
+      hitBase: 1.2,
+      hitPerDamageDiv: 75,
+      hitMin: 1.2,
+      hitMax: 5.5,
+      critBonus: 1.5,
+      killNormal: 6,
+      killBoss: 25,
+      hurt: 14,
+      shieldBlock: 10,
+      parry: 12,
     });
   });
 });

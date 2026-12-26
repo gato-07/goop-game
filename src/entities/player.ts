@@ -17,9 +17,11 @@ import {
 import {
   CHARACTER_CATALOG,
   DEFAULT_CHARACTER_ID,
+  ULTIMATE_MAX_CHARGE,
   getCharacterMeta,
   type CharacterId,
   type ClassAbilityId,
+  type UltimateId,
 } from '../systems/characters';
 import type { InputManager } from '../engine/input';
 import type {
@@ -178,6 +180,14 @@ export interface ClassAbilityEvent {
   angle: number;
 }
 
+export interface UltimateEvent {
+  characterId: CharacterId;
+  ultimateId: UltimateId;
+  originX: number;
+  originY: number;
+  angle: number;
+}
+
 export interface PlayerRenderOptions {
   displayName?: string;
   nameColor?: string;
@@ -187,6 +197,8 @@ export interface PlayerRenderOptions {
   characterId?: CharacterId;
   isShadowClone?: boolean;
   orcRoarActive?: boolean;
+  ultimateReady?: boolean;
+  orcUltActive?: boolean;
 }
 
 export interface PlayerUpdateOutput {
@@ -194,6 +206,7 @@ export interface PlayerUpdateOutput {
   special: SpecialEvent | null;
   magic: MagicCastEvent | null;
   classAbility: ClassAbilityEvent | null;
+  ultimate: UltimateEvent | null;
   switchedWeapon: MeleeWeapon | null;
   shoot: ShootEvent | null;
   dashed: boolean;
@@ -244,6 +257,8 @@ export class Player {
   public magicCooldown = 0;
   public classAbilityCooldown = 0;
   public orcRoarBuffTimer = 0;
+  public ultimateCharge = 0;
+  public orcUltBuffTimer = 0;
   private cachedChargeDuration = WEAPON_CHARGE_DURATION;
   private cachedMagicChargeDuration = MAGIC_CHARGE_DURATION;
   private cachedSpecialCooldownMult = 1;
@@ -287,6 +302,7 @@ export class Player {
     this.magicCooldown = 0;
     this.classAbilityCooldown = 0;
     this.orcRoarBuffTimer = 0;
+    this.orcUltBuffTimer = 0;
     this.whipFlurryRemaining = 0;
     this.whipFlurryTimer = 0;
     this.whipFlurryStrikeIndex = 0;
@@ -408,6 +424,30 @@ export class Player {
     return this.orcRoarBuffTimer > 0;
   }
 
+  public addUltimateCharge(amount: number): boolean {
+    if (!Number.isFinite(amount) || amount <= 0) return false;
+    const wasReady = this.ultimateCharge >= ULTIMATE_MAX_CHARGE;
+    this.ultimateCharge = Math.min(ULTIMATE_MAX_CHARGE, this.ultimateCharge + amount);
+    return !wasReady && this.ultimateCharge >= ULTIMATE_MAX_CHARGE;
+  }
+
+  public getUltimateChargeRatio(): number {
+    return Math.max(0, Math.min(1, this.ultimateCharge / ULTIMATE_MAX_CHARGE));
+  }
+
+  public isUltimateReady(): boolean {
+    return this.ultimateCharge >= ULTIMATE_MAX_CHARGE;
+  }
+
+  public isOrcUltActive(): boolean {
+    return this.orcUltBuffTimer > 0;
+  }
+
+  public resetUltimateState(): void {
+    this.ultimateCharge = 0;
+    this.orcUltBuffTimer = 0;
+  }
+
   private createWhipFlurryStrikeEvent(
     strikeIndex: number,
     stats: ComputedStats,
@@ -513,6 +553,7 @@ export class Player {
       special: null,
       magic: null,
       classAbility: null,
+      ultimate: null,
       switchedWeapon: null,
       shoot: null,
       dashed: false,
@@ -548,6 +589,9 @@ export class Player {
     }
     if (this.orcRoarBuffTimer > 0) {
       this.orcRoarBuffTimer = Math.max(0, this.orcRoarBuffTimer - dt);
+    }
+    if (this.orcUltBuffTimer > 0) {
+      this.orcUltBuffTimer = Math.max(0, this.orcUltBuffTimer - dt);
     }
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.hurtStunTimer > 0) {
@@ -621,7 +665,14 @@ export class Player {
     } else {
       const flurryMult = this.whipFlurryRemaining > 0 ? WHIP_SPECIAL.moveSpeedMult : 1;
       const orcMoveMult =
-        this.orcRoarBuffTimer > 0 ? CHARACTER_CATALOG.orc.ability.moveSpeedMult : 1;
+        this.orcUltBuffTimer > 0
+          ? Math.max(
+              CHARACTER_CATALOG.orc.ultimate.moveSpeedMult,
+              this.orcRoarBuffTimer > 0 ? CHARACTER_CATALOG.orc.ability.moveSpeedMult : 1,
+            )
+          : this.orcRoarBuffTimer > 0
+            ? CHARACTER_CATALOG.orc.ability.moveSpeedMult
+            : 1;
       const speed = stats.moveSpeed * (this.boostTimer > 0 ? 1.4 : 1) * flurryMult * orcMoveMult;
       if (moveVec.x !== 0 || moveVec.y !== 0) {
         this.vx = approach(this.vx, moveVec.x * speed, 2200 * dt);
@@ -822,8 +873,46 @@ export class Player {
       };
     }
 
+    // Character Class Ultimate on 'ultimate' press (R / Touch Ultimate button)
+    if (
+      !suppressStandardActions &&
+      input.isPressed('ultimate') &&
+      this.hurtStunTimer <= 0 &&
+      this.isUltimateReady()
+    ) {
+      const meta = getCharacterMeta(this.characterId);
+      this.ultimateCharge = 0;
+      if (this.characterId === 'orc') {
+        this.orcUltBuffTimer = CHARACTER_CATALOG.orc.ultimate.buffDuration;
+        this.invulnTimer = Math.max(
+          this.invulnTimer,
+          CHARACTER_CATALOG.orc.ultimate.invulnDuration,
+        );
+      } else if (this.characterId === 'ninja') {
+        this.invulnTimer = Math.max(
+          this.invulnTimer,
+          CHARACTER_CATALOG.ninja.ultimate.invulnDuration,
+        );
+      }
+      this.attackVisualTimer = 0.28;
+      out.ultimate = {
+        characterId: this.characterId,
+        ultimateId: meta.ultimate.id,
+        originX: this.centerX,
+        originY: this.centerY,
+        angle: this.aimAngle,
+      };
+    }
+
     const orcAttackCooldownMult =
-      this.orcRoarBuffTimer > 0 ? CHARACTER_CATALOG.orc.ability.attackCooldownMult : 1;
+      this.orcUltBuffTimer > 0
+        ? Math.min(
+            CHARACTER_CATALOG.orc.ultimate.attackCooldownMult,
+            this.orcRoarBuffTimer > 0 ? CHARACTER_CATALOG.orc.ability.attackCooldownMult : 1,
+          )
+        : this.orcRoarBuffTimer > 0
+          ? CHARACTER_CATALOG.orc.ability.attackCooldownMult
+          : 1;
 
     // 360° Melee Attack (Hoja Goop combo arc or Látigo Goop elastic line)
     if (
@@ -1024,6 +1113,8 @@ export class Player {
       characterId: options?.characterId ?? this.characterId,
       isShadowClone: options?.isShadowClone,
       orcRoarActive: options?.orcRoarActive ?? this.isOrcRoarActive(),
+      ultimateReady: options?.ultimateReady ?? this.isUltimateReady(),
+      orcUltActive: options?.orcUltActive ?? this.isOrcUltActive(),
     });
   }
 }

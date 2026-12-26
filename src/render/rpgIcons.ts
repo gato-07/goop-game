@@ -11,6 +11,7 @@ export interface GoopPortraitOptions {
   arenaNumber: number;
   animTime: number;
   accentColor?: string;
+  characterId?: 'ninja' | 'mage' | 'orc' | 'engineer';
 }
 
 const DARK_OUTLINE = '#090d16';
@@ -218,10 +219,50 @@ export function drawGoopPortrait(
     ctx.stroke();
   }
 
-  // Mini Goop hero dome silhouette
+  // Mini Goop hero dome silhouette (class-matched when characterId is set)
+  const charId = opts.characterId;
   const headY = cy + r * 0.1 + bob;
-  const headW = innerR * 0.76;
+  const headW = charId === 'orc' ? innerR * 0.84 : innerR * 0.76;
   const headH = innerR * 0.72;
+
+  const bodyFill =
+    charId === 'ninja'
+      ? '#312e81'
+      : charId === 'mage'
+        ? '#7e22ce'
+        : charId === 'orc'
+          ? '#15803d'
+          : charId === 'engineer'
+            ? '#c2410c'
+            : '#16a34a';
+  const bodyHighlight =
+    charId === 'ninja'
+      ? '#6366f1'
+      : charId === 'mage'
+        ? '#c084fc'
+        : charId === 'orc'
+          ? '#4ade80'
+          : charId === 'engineer'
+            ? '#fbbf24'
+            : '#4ade80';
+  const bodyOutline =
+    charId === 'ninja'
+      ? '#0f172a'
+      : charId === 'mage'
+        ? '#3b0764'
+        : charId === 'engineer'
+          ? '#451a03'
+          : '#052e16';
+  const bandFill =
+    charId === 'ninja'
+      ? '#e11d48'
+      : charId === 'orc'
+        ? '#dc2626'
+        : charId === 'engineer'
+          ? '#b45309'
+          : '#ef4444';
+  const bandStroke =
+    charId === 'ninja' ? '#4c0519' : charId === 'engineer' ? '#451a03' : '#7f1d1d';
 
   ctx.beginPath();
   ctx.moveTo(cx - headW, headY + headH * 0.52);
@@ -229,9 +270,9 @@ export function drawGoopPortrait(
   quadTo(ctx, cx + headW * 1.05, headY - headH * 0.68, cx + headW, headY + headH * 0.52);
   quadTo(ctx, cx, headY + headH * 0.72, cx - headW, headY + headH * 0.52);
   ctx.closePath();
-  ctx.fillStyle = '#16a34a';
+  ctx.fillStyle = bodyFill;
   ctx.fill();
-  ctx.strokeStyle = '#052e16';
+  ctx.strokeStyle = bodyOutline;
   ctx.lineWidth = Math.max(1.1, r * 0.06);
   ctx.stroke();
 
@@ -242,22 +283,53 @@ export function drawGoopPortrait(
   quadTo(ctx, cx + headW * 0.78, headY - headH * 0.6, cx + headW * 0.8, headY + headH * 0.08);
   quadTo(ctx, cx, headY - headH * 0.1, cx - headW * 0.84, headY + headH * 0.12);
   ctx.closePath();
-  ctx.fillStyle = '#4ade80';
+  ctx.fillStyle = bodyHighlight;
   ctx.fill();
 
-  // Crimson hero headband
+  // Headband / warband / brass helmet rim (mage wears wide starry wizard hat rim instead)
   const bandY = headY - headH * 0.28;
-  ctx.beginPath();
-  ctx.moveTo(cx - headW * 0.92, bandY);
-  quadTo(ctx, cx, bandY - headH * 0.14, cx + headW * 0.92, bandY);
-  ctx.lineTo(cx + headW * 0.94, bandY + headH * 0.22);
-  quadTo(ctx, cx, bandY + headH * 0.1, cx - headW * 0.94, bandY + headH * 0.22);
-  ctx.closePath();
-  ctx.fillStyle = '#ef4444';
-  ctx.fill();
-  ctx.strokeStyle = '#7f1d1d';
-  ctx.lineWidth = 0.9;
-  ctx.stroke();
+  if (charId !== 'mage') {
+    ctx.beginPath();
+    ctx.moveTo(cx - headW * 0.92, bandY);
+    quadTo(ctx, cx, bandY - headH * 0.14, cx + headW * 0.92, bandY);
+    ctx.lineTo(cx + headW * 0.94, bandY + headH * 0.22);
+    quadTo(ctx, cx, bandY + headH * 0.1, cx - headW * 0.94, bandY + headH * 0.22);
+    ctx.closePath();
+    ctx.fillStyle = bandFill;
+    ctx.fill();
+    ctx.strokeStyle = bandStroke;
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    if (charId === 'engineer') {
+      // Brass helmet rim rivets
+      ctx.fillStyle = '#fef3c7';
+      for (const rxOff of [-0.55, 0, 0.55]) {
+        ctx.beginPath();
+        ctx.arc(cx + headW * rxOff, bandY + headH * 0.07, Math.max(0.9, r * 0.045), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Ninja: dark shinobi face mask wrapping lower face beneath visor
+  if (charId === 'ninja') {
+    const maskTopY = headY + headH * 0.22;
+    ctx.beginPath();
+    ctx.moveTo(cx - headW * 0.92, maskTopY - headH * 0.08);
+    quadTo(ctx, cx, maskTopY + headH * 0.12, cx + headW * 0.92, maskTopY - headH * 0.08);
+    quadTo(ctx, cx + headW * 0.88, headY + headH * 0.54, cx, headY + headH * 0.68);
+    quadTo(ctx, cx - headW * 0.88, headY + headH * 0.54, cx - headW * 0.92, maskTopY - headH * 0.08);
+    ctx.closePath();
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+    ctx.strokeStyle = '#f43f5e';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(cx - headW * 0.72, maskTopY + headH * 0.02);
+    quadTo(ctx, cx, maskTopY + headH * 0.18, cx + headW * 0.72, maskTopY + headH * 0.02);
+    ctx.stroke();
+  }
 
   // Glossy jelly specular dot on forehead
   ctx.beginPath();
@@ -265,17 +337,78 @@ export function drawGoopPortrait(
   ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
   ctx.fill();
 
-  // Miniature festive Santa hat atop Goop portrait
-  drawSantaHat(ctx, {
-    x: cx,
-    y: headY - headH * 0.42,
-    width: headW * 2.05,
-    height: headH * 0.95,
-    tilt: -0.14,
-    droop: Math.sin(opts.animTime * 4.5) * (r * 0.08),
-    withHolly: false,
-    pomScale: 0.95,
-  });
+  // Class-matched festive headwear
+  if (charId === 'mage') {
+    // Tall pointed starry wizard hat with festive white fur rim & gold pom-pom
+    const hatBaseY = headY - headH * 0.46;
+    const tipX = cx - headW * 0.58 + Math.sin(opts.animTime * 4) * (r * 0.06);
+    const tipY = hatBaseY - headH * 0.98;
+
+    // Wide violet brim
+    ctx.fillStyle = '#4c1d95';
+    ctx.strokeStyle = '#1e1b4b';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(cx - headW * 1.18, hatBaseY + headH * 0.04);
+    quadTo(ctx, cx, hatBaseY - headH * 0.2, cx + headW * 1.18, hatBaseY + headH * 0.04);
+    quadTo(ctx, cx, hatBaseY + headH * 0.24, cx - headW * 1.18, hatBaseY + headH * 0.04);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Pointed starry cone
+    ctx.fillStyle = '#6d28d9';
+    ctx.strokeStyle = '#2e1065';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(cx - headW * 0.78, hatBaseY - headH * 0.02);
+    quadTo(ctx, cx - headW * 0.36, hatBaseY - headH * 0.62, tipX, tipY);
+    quadTo(ctx, cx + headW * 0.24, hatBaseY - headH * 0.65, cx + headW * 0.76, hatBaseY - headH * 0.02);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Gold stars on hat
+    drawFourPointSparkle(ctx, cx + headW * 0.14, hatBaseY - headH * 0.34, Math.max(1.8, r * 0.12), '#fde047');
+    drawFourPointSparkle(ctx, cx - headW * 0.24, hatBaseY - headH * 0.62, Math.max(1.3, r * 0.08), '#fde047');
+
+    // White winter fur rim puffs
+    ctx.fillStyle = '#f8fafc';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 0.6;
+    for (let i = -3; i <= 3; i += 1) {
+      const fx = cx + i * headW * 0.24;
+      const fy = hatBaseY + Math.abs(i) * headH * 0.015;
+      ctx.beginPath();
+      ctx.arc(fx, fy, Math.max(1.6, r * 0.11), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Glowing gold pom-pom at hat tip
+    ctx.fillStyle = '#fde047';
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, Math.max(2.0, r * 0.13), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Floating cyan sparkle beside hat
+    drawFourPointSparkle(ctx, cx + headW * 0.92, hatBaseY - headH * 0.28, Math.max(1.6, r * 0.11), '#38bdf8');
+  } else {
+    // Festive Santa hat atop portrait (slightly smaller & tilted on orc crest)
+    drawSantaHat(ctx, {
+      x: charId === 'orc' ? cx + headW * 0.18 : cx,
+      y: charId === 'orc' ? headY - headH * 0.5 : headY - headH * 0.42,
+      width: charId === 'orc' ? headW * 1.38 : charId === 'engineer' ? headW * 1.82 : headW * 2.05,
+      height: charId === 'orc' ? headH * 0.72 : headH * 0.95,
+      tilt: charId === 'orc' ? 0.22 : -0.14,
+      droop: Math.sin(opts.animTime * 4.5) * (r * 0.08),
+      withHolly: false,
+      pomScale: charId === 'orc' ? 0.8 : 0.95,
+    });
+  }
 
   // Dark visor mask
   const visorW = headW * 1.24;
@@ -285,7 +418,16 @@ export function drawGoopPortrait(
   roundedRectPath(ctx, visorX, visorY, visorW, visorH, visorH * 0.42);
   ctx.fillStyle = '#0f172a';
   ctx.fill();
-  ctx.strokeStyle = '#312e81';
+  ctx.strokeStyle =
+    charId === 'ninja'
+      ? '#4338ca'
+      : charId === 'mage'
+        ? '#38bdf8'
+        : charId === 'orc'
+          ? '#7c2d12'
+          : charId === 'engineer'
+            ? '#d97706'
+            : '#312e81';
   ctx.lineWidth = 0.9;
   ctx.stroke();
 
@@ -325,11 +467,52 @@ export function drawGoopPortrait(
     ctx.closePath();
     ctx.fillStyle = '#38bdf8';
     ctx.fill();
-  } else {
-    // Determined bright hero eyes
+  } else if (charId === 'engineer') {
+    // Brass goggles with twin glowing cyan lenses + nose bridge
     for (const dir of [-1, 1]) {
       const ex = cx + dir * eyeOffsetX;
-      ctx.fillStyle = '#fef08a';
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      ctx.arc(ex, eyeY, eyeR * 1.48, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(ex, eyeY, eyeR * 1.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = Math.max(1.2, r * 0.075);
+      ctx.beginPath();
+      ctx.arc(ex, eyeY, eyeR * 1.48, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex - eyeR * 0.42, eyeY - eyeR * 0.42, Math.max(0.9, eyeR * 0.38), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = Math.max(1.0, r * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(cx - eyeOffsetX + eyeR * 1.45, eyeY);
+    ctx.lineTo(cx + eyeOffsetX - eyeR * 1.45, eyeY);
+    ctx.stroke();
+  } else {
+    // Determined bright hero eyes (class-tinted!)
+    for (const dir of [-1, 1]) {
+      const ex = cx + dir * eyeOffsetX;
+      const eyeFill =
+        charId === 'ninja'
+          ? dir < 0
+            ? '#22d3ee'
+            : '#fb7185'
+          : charId === 'mage'
+            ? '#38bdf8'
+            : charId === 'orc'
+              ? '#fb923c'
+              : '#fef08a';
+      ctx.fillStyle = eyeFill;
       ctx.beginPath();
       ctx.moveTo(ex - dir * eyeR * 0.9, eyeY - eyeR * 0.3);
       ctx.lineTo(ex + dir * eyeR * 0.95, eyeY - eyeR * 0.85);
@@ -343,6 +526,71 @@ export function drawGoopPortrait(
       ctx.arc(ex - eyeR * 0.2, eyeY - eyeR * 0.15, eyeR * 0.34, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // Orc fierce furrowed war-brow lines
+    if (charId === 'orc') {
+      ctx.strokeStyle = '#052e16';
+      ctx.lineWidth = Math.max(1.3, r * 0.085);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - eyeOffsetX - eyeR * 1.15, eyeY - eyeR * 1.05);
+      ctx.lineTo(cx - eyeOffsetX + eyeR * 0.95, eyeY - eyeR * 0.32);
+      ctx.moveTo(cx + eyeOffsetX + eyeR * 1.15, eyeY - eyeR * 1.05);
+      ctx.lineTo(cx + eyeOffsetX - eyeR * 0.95, eyeY - eyeR * 0.32);
+      ctx.stroke();
+    }
+  }
+
+  // Class-specific cheek/lower-face badges
+  if (charId === 'orc') {
+    // Crimson war-paint streaks
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = Math.max(1.1, r * 0.06);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - headW * 0.72, visorY + visorH * 0.65);
+    ctx.lineTo(cx - headW * 0.48, visorY + visorH * 1.18);
+    ctx.moveTo(cx + headW * 0.72, visorY + visorH * 0.65);
+    ctx.lineTo(cx + headW * 0.48, visorY + visorH * 1.18);
+    ctx.stroke();
+
+    // Curved ivory bottom tusks jutting upward
+    ctx.fillStyle = '#fefce8';
+    ctx.strokeStyle = '#14532d';
+    ctx.lineWidth = Math.max(0.75, r * 0.045);
+    for (const dir of [-1, 1]) {
+      const tx = cx + dir * headW * 0.42;
+      const ty = visorY + visorH * 1.15;
+      ctx.beginPath();
+      ctx.moveTo(tx - dir * r * 0.08, ty + r * 0.08);
+      quadTo(ctx, tx + dir * r * 0.16, ty - r * 0.04, tx + dir * r * 0.12, ty - r * 0.24);
+      quadTo(ctx, tx + dir * r * 0.01, ty - r * 0.06, tx + dir * r * 0.08, ty + r * 0.08);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (charId === 'engineer') {
+    // Miniature 6-tooth brass gear badge near lower-right collar
+    const gx = cx + headW * 0.62;
+    const gy = headY + headH * 0.44;
+    const gr = Math.max(2.6, r * 0.16);
+    ctx.fillStyle = '#f59e0b';
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 0.7;
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i * Math.PI) / 3;
+      const tx = gx + Math.cos(a) * gr * 1.08;
+      const ty = gy + Math.sin(a) * gr * 1.08;
+      ctx.fillRect(tx - gr * 0.24, ty - gr * 0.24, gr * 0.48, gr * 0.48);
+    }
+    ctx.beginPath();
+    ctx.arc(gx, gy, gr * 0.78, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(gx, gy, gr * 0.34, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // Festive holly sprig tucked on the top-left gold bezel

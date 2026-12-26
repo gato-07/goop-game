@@ -133,6 +133,7 @@ function createMockDom(
     'touch-special-cd',
     'touch-btn-attack',
     'touch-btn-special',
+    'touch-btn-ultimate',
     'touch-btn-shoot',
     'touch-btn-dash',
     'touch-btn-weapon',
@@ -146,6 +147,8 @@ function createMockDom(
   }
   elements['touch-controls'].classList.add('hidden');
   elements['touch-controls'].setAttribute('aria-hidden', 'true');
+  elements['touch-btn-ultimate'].classList.add('hidden');
+  elements['touch-btn-ultimate'].setAttribute('aria-hidden', 'true');
   elements['touch-joystick'].rect = { left: 0, top: 0, width: 100, height: 100 };
 
   class FakePointerEvent {}
@@ -1136,5 +1139,211 @@ describe('TouchControlsController', () => {
     expect(mainNodes['touch-btn-shoot'].classList.contains('touch-symbol')).toBe(true);
 
     controller.detach();
+  });
+
+  it('shows ultimate button strictly when visible && mobileActive && ultimateReady, fires ultimate, and hides cleanly', () => {
+    const dom = createMockDom({ maxTouchPoints: 5, coarsePointer: true, hoverNone: true });
+    const ultGlyph = { textContent: '★', classList: new MockClassList() };
+    Object.assign(dom.elements['touch-btn-ultimate'], {
+      querySelector: (selector: string) => (selector === '.touch-btn-main' ? ultGlyph : null),
+    });
+
+    const controller = new TouchControlsController();
+    const sink = createSink();
+    controller.attach(sink);
+
+    const ultBtn = dom.elements['touch-btn-ultimate'];
+    expect(ultBtn.classList.contains('hidden')).toBe(true);
+    expect(ultBtn.classList.contains('ult-ready-pop')).toBe(false);
+    expect(ultBtn.getAttribute('aria-hidden')).toBe('true');
+    expect(ultBtn.getAttribute('aria-disabled')).toBe('true');
+
+    // Omitted ultimateReady -> stays strictly hidden
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      characterId: 'ninja',
+    });
+    expect(ultBtn.classList.contains('hidden')).toBe(true);
+    expect(ultBtn.classList.contains('ult-ready-pop')).toBe(false);
+    expect(ultBtn.getAttribute('aria-hidden')).toBe('true');
+    expect(ultBtn.getAttribute('aria-disabled')).toBe('true');
+
+    // ultimateReady: false even at 99% charge -> stays strictly hidden
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      characterId: 'mage',
+      ultimateReady: false,
+      ultimateChargeRatio: 0.99,
+    });
+    expect(ultBtn.classList.contains('hidden')).toBe(true);
+    expect(ultBtn.classList.contains('ult-ready-pop')).toBe(false);
+    expect(ultBtn.getAttribute('aria-hidden')).toBe('true');
+    expect(ultBtn.getAttribute('aria-disabled')).toBe('true');
+
+    // Ready for each class -> pops visible with exact glyph, data-character, and aria-label
+    const classes: Array<{ id: 'ninja' | 'mage' | 'orc' | 'engineer'; glyph: string; name: string }> = [
+      { id: 'ninja', glyph: '刃', name: 'Ninja' },
+      { id: 'mage', glyph: '✸', name: 'Mago' },
+      { id: 'orc', glyph: 'Ω', name: 'Orko' },
+      { id: 'engineer', glyph: '◈', name: 'Ingeniero' },
+    ];
+    for (const cls of classes) {
+      controller.syncHudState({
+        visible: true,
+        weapon: 'blade',
+        muted: false,
+        specialReady: true,
+        specialCooldownSec: 0,
+        dashReady: true,
+        canShoot: true,
+        characterId: cls.id,
+        ultimateReady: true,
+        ultimateChargeRatio: 1,
+      });
+      expect(ultBtn.classList.contains('hidden')).toBe(false);
+      expect(ultBtn.classList.contains('ult-ready-pop')).toBe(true);
+      expect(ultBtn.getAttribute('aria-hidden')).toBe('false');
+      expect(ultBtn.getAttribute('aria-disabled')).toBe('false');
+      expect(ultGlyph.textContent).toBe(cls.glyph);
+      expect(ultGlyph.classList.contains('touch-symbol')).toBe(true);
+      expect(ultBtn.dataset.character).toBe(cls.id);
+      expect(ultBtn.getAttribute('data-character')).toBe(cls.id);
+      expect(ultBtn.getAttribute('aria-label')).toBe(`Definitiva lista: ${cls.name}`);
+    }
+
+    // Tapping fires 'ultimate'
+    ultBtn.dispatch('pointerdown', {
+      pointerId: 42,
+      pointerType: 'touch',
+      cancelable: true,
+      preventDefault: vi.fn(),
+    });
+    expect(sink.pressVirtualAction).toHaveBeenCalledWith('ultimate');
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('ultimate', true);
+    expect(ultBtn.classList.contains('pressed')).toBe(true);
+
+    // Becoming not ready immediately hides button and clears held/pressed state
+    sink.setVirtualActionHeld.mockClear();
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      characterId: 'engineer',
+      ultimateReady: false,
+      ultimateChargeRatio: 0,
+    });
+    expect(ultBtn.classList.contains('hidden')).toBe(true);
+    expect(ultBtn.classList.contains('ult-ready-pop')).toBe(false);
+    expect(ultBtn.classList.contains('pressed')).toBe(false);
+    expect(ultBtn.getAttribute('aria-hidden')).toBe('true');
+    expect(ultBtn.getAttribute('aria-disabled')).toBe('true');
+    expect(ultBtn.dataset.character).toBeUndefined();
+    expect(ultBtn.getAttribute('aria-label')).toBe('Habilidad Definitiva');
+    expect(sink.setVirtualActionHeld).toHaveBeenCalledWith('ultimate', false);
+
+    // Re-show and verify hiding controls (visible: false) also hides ultimate
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      ultimateReady: true,
+    });
+    expect(ultBtn.classList.contains('hidden')).toBe(false);
+    expect(ultGlyph.textContent).toBe('★');
+    expect(ultBtn.getAttribute('aria-label')).toBe('Definitiva lista');
+
+    controller.syncHudState({
+      visible: false,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      ultimateReady: true,
+    });
+    expect(ultBtn.classList.contains('hidden')).toBe(true);
+    expect(ultBtn.classList.contains('ult-ready-pop')).toBe(false);
+    expect(ultBtn.getAttribute('aria-hidden')).toBe('true');
+
+    // Also stays hidden when displayMode is 'off' (mobileActive === false)
+    controller.setDisplayMode('off');
+    controller.syncHudState({
+      visible: true,
+      weapon: 'blade',
+      muted: false,
+      specialReady: true,
+      specialCooldownSec: 0,
+      dashReady: true,
+      canShoot: true,
+      characterId: 'ninja',
+      ultimateReady: true,
+    });
+    expect(ultBtn.classList.contains('hidden')).toBe(true);
+    expect(ultBtn.getAttribute('aria-hidden')).toBe('true');
+
+    controller.detach();
+  });
+
+  it('guards optional DOM methods on touch-btn-ultimate minimal mocks without throwing', () => {
+    const dom = createMockDom({ maxTouchPoints: 5, coarsePointer: true, hoverNone: true });
+    dom.elements['touch-btn-ultimate'] = Object.assign(new MockEventTarget(), {
+      classList: undefined,
+      setAttribute: undefined,
+      removeAttribute: undefined,
+      dataset: undefined,
+      querySelector: undefined,
+    }) as unknown as MockElement;
+
+    const controller = new TouchControlsController();
+    const sink = createSink();
+    expect(() => controller.attach(sink)).not.toThrow();
+    expect(() =>
+      controller.syncHudState({
+        visible: true,
+        weapon: 'blade',
+        muted: false,
+        specialReady: true,
+        specialCooldownSec: 0,
+        dashReady: true,
+        canShoot: true,
+        characterId: 'ninja',
+        ultimateReady: true,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      controller.syncHudState({
+        visible: true,
+        weapon: 'blade',
+        muted: false,
+        specialReady: true,
+        specialCooldownSec: 0,
+        dashReady: true,
+        canShoot: true,
+        characterId: 'ninja',
+        ultimateReady: false,
+      }),
+    ).not.toThrow();
+    expect(() => controller.detach()).not.toThrow();
   });
 });

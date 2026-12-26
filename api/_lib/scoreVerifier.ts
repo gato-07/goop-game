@@ -25,7 +25,11 @@ type EnemyKind =
   | 'charger'
   | 'bulwark'
   | 'boss'
-  | 'grinch_boss';
+  | 'grinch_boss'
+  | 'mech_boss'
+  | 'frost_boss'
+  | 'magma_boss'
+  | 'void_boss';
 
 // Mirrored solo base score values from src/systems/scaling.ts
 const ENEMY_BASE_SCORE: Record<EnemyKind, number> = {
@@ -39,6 +43,10 @@ const ENEMY_BASE_SCORE: Record<EnemyKind, number> = {
   bulwark: 340,
   boss: 1500,
   grinch_boss: 1500,
+  mech_boss: 1500,
+  frost_boss: 1500,
+  magma_boss: 1500,
+  void_boss: 1500,
 };
 
 const MAX_NON_BOSS_BASE_SCORE = Math.max(

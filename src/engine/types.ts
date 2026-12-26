@@ -47,13 +47,24 @@ export type EnemyKind =
   | 'charger'
   | 'boss'
   | 'grinch_boss'
+  | 'mech_boss'
+  | 'frost_boss'
+  | 'magma_boss'
+  | 'void_boss'
   | 'orbiter'
   | 'bulwark'
   | 'bomber'
   | 'phantom';
 
 export function isBossEnemyKind(kind: EnemyKind): boolean {
-  return kind === 'boss' || kind === 'grinch_boss';
+  return (
+    kind === 'boss' ||
+    kind === 'grinch_boss' ||
+    kind === 'mech_boss' ||
+    kind === 'frost_boss' ||
+    kind === 'magma_boss' ||
+    kind === 'void_boss'
+  );
 }
 
 export type PickupKind = 'orb' | 'heart' | 'energy';
@@ -145,7 +156,15 @@ export interface Projectile {
   pierce: number;
   element?: ElementType;
   hitIds: Set<number>;
-  shape?: 'orb' | 'slash_wave' | 'acid_glob' | 'cryo_shard' | 'boomerang' | 'gift_bomb' | 'spectral_dagger';
+  shape?:
+    | 'orb'
+    | 'slash_wave'
+    | 'acid_glob'
+    | 'cryo_shard'
+    | 'boomerang'
+    | 'gift_bomb'
+    | 'spectral_dagger'
+    | 'mech_missile';
   homing?: boolean;
   angle?: number;
   arcWidth?: number;

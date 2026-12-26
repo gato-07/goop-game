@@ -8,6 +8,7 @@ export type Action =
   | 'down'
   | 'melee'
   | 'special'
+  | 'ultimate'
   | 'switchWeapon'
   | 'weaponBlade'
   | 'weaponWhip'
@@ -51,7 +52,7 @@ const KEY_BINDINGS: Record<string, Action[]> = {
   KeyE: ['menu'],
   Escape: ['pause'],
   KeyP: ['pause'],
-  KeyR: ['restart'],
+  KeyR: ['ultimate'],
   KeyM: ['mute'],
   Enter: ['confirm'],
 };

@@ -3,7 +3,39 @@ import { normalizePlayerCount } from '../systems/scaling';
 
 export const ACTIVE_ENDLESS_BOSS_KIND: EnemyKind = 'grinch_boss';
 
-type NonBossEnemyKind = Exclude<EnemyKind, 'boss' | 'grinch_boss'>;
+export const BOSS_ROTATION: readonly EnemyKind[] = [
+  'grinch_boss',
+  'mech_boss',
+  'frost_boss',
+  'magma_boss',
+  'void_boss',
+  'boss',
+];
+
+export function getBossKindForArena(arenaNumber: number): EnemyKind {
+  const arena = normalizeArena(arenaNumber);
+  const bossIndex = Math.max(0, Math.floor(arena / 3) - 1);
+  return BOSS_ROTATION[bossIndex % BOSS_ROTATION.length];
+}
+
+type NonBossEnemyKind = Exclude<
+  EnemyKind,
+  'boss' | 'grinch_boss' | 'mech_boss' | 'frost_boss' | 'magma_boss' | 'void_boss'
+>;
+
+type BossOnlyKind = Exclude<
+  EnemyKind,
+  'crawler' | 'jumper' | 'spitter' | 'charger' | 'orbiter' | 'bulwark' | 'bomber' | 'phantom'
+>;
+
+const RED_ORB_BOSS_ROTATION: readonly BossOnlyKind[] = [
+  'mech_boss',
+  'frost_boss',
+  'magma_boss',
+  'void_boss',
+  'boss',
+  'grinch_boss',
+];
 
 const NON_BOSS_KINDS: readonly NonBossEnemyKind[] = [
   'crawler',
@@ -195,10 +227,11 @@ function buildBossWaveSpawns(
   cycle: number,
   rng: () => number,
 ): { kind: EnemyKind; count: number }[] {
+  const bossKind = getBossKindForArena(arena);
   if (arena <= 3) {
     return mergeAndCapSpawns(
       [
-        { kind: ACTIVE_ENDLESS_BOSS_KIND, count: 1 },
+        { kind: bossKind, count: 1 },
         { kind: 'crawler', count: 2 },
         { kind: 'spitter', count: 1 },
       ],
@@ -210,7 +243,7 @@ function buildBossWaveSpawns(
     const escortElite = pickOne(['charger', 'orbiter', 'bomber'] as const, rng);
     return mergeAndCapSpawns(
       [
-        { kind: ACTIVE_ENDLESS_BOSS_KIND, count: 1 },
+        { kind: bossKind, count: 1 },
         { kind: 'crawler', count: 2 },
         { kind: 'spitter', count: 2 },
         { kind: escortElite, count: 1 },
@@ -223,7 +256,7 @@ function buildBossWaveSpawns(
     const extraRanged = pickOne(['orbiter', 'bomber'] as const, rng);
     return mergeAndCapSpawns(
       [
-        { kind: ACTIVE_ENDLESS_BOSS_KIND, count: 1 },
+        { kind: bossKind, count: 1 },
         { kind: 'spitter', count: 2 },
         { kind: 'bulwark', count: 1 },
         { kind: 'phantom', count: 2 },
@@ -236,7 +269,7 @@ function buildBossWaveSpawns(
 
   return mergeAndCapSpawns(
     [
-      { kind: ACTIVE_ENDLESS_BOSS_KIND, count: 1 },
+      { kind: bossKind, count: 1 },
       { kind: 'bulwark', count: Math.min(2, 1 + Math.floor((cycle - 3) / 2)) },
       { kind: 'phantom', count: Math.min(3, 2 + Math.floor((cycle - 4) / 3)) },
       { kind: 'spitter', count: Math.min(3, 2 + Math.floor((cycle - 4) / 2)) },
@@ -280,12 +313,9 @@ export function rollRedBossOrbSpawn(
   return nextRand(rng) < chance;
 }
 
-export function pickRedOrbBossKind(arenaNumber: number): 'boss' | 'grinch_boss' {
+export function pickRedOrbBossKind(arenaNumber: number): BossOnlyKind {
   const arena = normalizeArena(arenaNumber);
-  if (isBossArena(arena) || arena % 2 === 1) {
-    return 'boss';
-  }
-  return 'grinch_boss';
+  return RED_ORB_BOSS_ROTATION[(arena - 1) % RED_ORB_BOSS_ROTATION.length];
 }
 
 const COOP_MAX_WAVE_ENEMIES = 26;

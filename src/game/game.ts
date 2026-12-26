@@ -1,6 +1,7 @@
 import { SoundEngine } from '../engine/audio';
 import { Camera } from '../engine/camera';
 import { InputManager } from '../engine/input';
+import { ProceduralMusicEngine } from '../engine/music';
 import {
   circleIntersectsArc,
   circleIntersectsRect,
@@ -38,6 +39,7 @@ import {
   type MagicCastEvent,
   type PlayerUpdateOutput,
   type SpecialEvent,
+  type UltimateEvent,
 } from '../entities/player';
 import {
   generateEndlessWaves,
@@ -125,6 +127,7 @@ import {
 import {
   CHARACTER_CATALOG,
   DEFAULT_CHARACTER_ID,
+  ULTIMATE_CHARGE_RULES,
   getCharacterMeta,
   isCharacterId,
   type CharacterId,
@@ -220,6 +223,7 @@ interface ShadowCloneState {
   life: number;
   maxLife: number;
   damageScale: number;
+  mirrorSide?: -1 | 1;
 }
 
 interface BlackHoleZone {
@@ -260,6 +264,7 @@ interface EngineerTurret {
   invulnTimer: number;
   hurtFlashTimer: number;
   muzzleFlashTimer: number;
+  overcharged?: boolean;
 }
 
 export class Game {
@@ -269,6 +274,7 @@ export class Game {
   private readonly height: number;
   private readonly input = new InputManager();
   private readonly sound = new SoundEngine();
+  private readonly music = new ProceduralMusicEngine();
   private readonly particles = new ParticleSystem();
   private readonly camera: Camera;
   private readonly build = new PlayerBuild();
@@ -308,6 +314,12 @@ export class Game {
 
   private readonly onFirstCanvasTouch = (): void => {
     this.sound.unlock();
+    this.music.unlock();
+  };
+
+  private readonly onFirstUserGesture = (): void => {
+    this.sound.unlock();
+    this.music.unlock();
   };
 
   private userStatus: TitleUserStatus = {
@@ -366,6 +378,7 @@ export class Game {
   private comboCount = 0;
   private comboTimer = 0;
   private hitstopTimer = 0;
+  private hurtVignetteTimer = 0;
   private worldTime = 0;
   private rafId = 0;
   private lastTimestamp = 0;
@@ -416,6 +429,8 @@ export class Game {
     ) {
       return;
     }
+    this.sound.unlock();
+    this.music.unlock();
     if (this.relicChestModal.isOpen) {
       if (
         [
@@ -521,6 +536,8 @@ export class Game {
     this.coopModal = coopModal ?? null;
     this.pendingUrlRoomCode = readRoomCodeFromUrl();
     this.sound.setVolume(this.settings.volume);
+    this.music.setVolume(this.sound.getVolume());
+    this.music.setMuted(this.sound.muted);
     this.touchControls?.setDisplayMode(this.settings.touchControlsMode);
     this.titleMenu.setSettingsState(this.settings);
     this.pauseMenu.setSettingsState(this.settings);
@@ -592,6 +609,10 @@ export class Game {
       once: true,
       passive: true,
     });
+    window.addEventListener('pointerdown', this.onFirstUserGesture, {
+      once: true,
+      passive: true,
+    });
     this.touchControls?.attach({
       setTouchMode: (enabled) => this.input.setTouchMode(enabled),
       setVirtualMove: (x, y) => this.input.setVirtualMove(x, y),
@@ -601,7 +622,10 @@ export class Game {
       setVirtualActionHeld: (action: TouchAction, held: boolean) => {
         this.input.setVirtualActionHeld(action === 'swapWeapon' ? 'switchWeapon' : action, held);
       },
-      onFirstGesture: () => this.sound.unlock(),
+      onFirstGesture: () => {
+        this.sound.unlock();
+        this.music.unlock();
+      },
     });
     window.addEventListener('keydown', this.onUpgradeKeyDown);
     void this.bootstrapSession();
@@ -619,7 +643,9 @@ export class Game {
   stop(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.onUpgradeKeyDown);
+    window.removeEventListener('pointerdown', this.onFirstUserGesture);
     this.canvas.removeEventListener('touchstart', this.onFirstCanvasTouch);
+    this.music.stop();
     this.touchControls?.detach();
     this.leaveCoopRoom(false);
     this.canvas.style.cursor = 'default';
@@ -1284,6 +1310,12 @@ export class Game {
         else if (ev.sound === 'black_hole') this.sound.playBlackHole();
         else if (ev.sound === 'orc_roar') this.sound.playOrcRoar();
         else if (ev.sound === 'turret_deploy') this.sound.playTurretDeploy();
+        else if (ev.sound === 'ultimate_ready') this.sound.playUltimateReady();
+        else if (ev.sound === 'ultimate_cast_ninja') this.sound.playUltimateCast('ninja');
+        else if (ev.sound === 'ultimate_cast_mage') this.sound.playUltimateCast('mage');
+        else if (ev.sound === 'ultimate_cast_orc') this.sound.playUltimateCast('orc');
+        else if (ev.sound === 'ultimate_cast_engineer') this.sound.playUltimateCast('engineer');
+        else if (ev.sound === 'ultimate_cast') this.sound.playUltimateCast(this.player.characterId);
         else if (ev.sound === 'pickup' && ev.pickupKind) this.sound.playPickup(ev.pickupKind);
         break;
       case 'slash':
@@ -1383,11 +1415,17 @@ export class Game {
     const biomeId = this.level.biomeId ?? 1;
 
     const spawns = getCoopSpawnPositions(this.level.playerSpawn, playerCount);
+    const prevUltimateCharge = this.player?.ultimateCharge ?? 0;
     this.player = new Player(spawns[0].x, spawns[0].y);
     this.player.characterId =
       this.coopRole === 'host'
         ? (this.coopSlots[0]?.characterId ?? this.selectedCharacterId)
         : this.selectedCharacterId;
+    if (resetRun) {
+      this.player.resetUltimateState();
+    } else {
+      this.player.ultimateCharge = prevUltimateCharge;
+    }
     this.build.resetArenaTransientState();
     const stats = this.build.getStats(0);
     this.player.syncStats(stats, 0);
@@ -1424,9 +1462,15 @@ export class Game {
           }
           const prevSlotHp = slot.player.hp;
           const prevSlotWeapon = slot.player.activeWeapon;
+          const prevSlotUltCharge = slot.player.ultimateCharge;
           const wasDowned = slot.lifeState === 'downed';
           slot.player = new Player(sp.x, sp.y);
           slot.player.characterId = slot.characterId;
+          if (resetRun) {
+            slot.player.resetUltimateState();
+          } else if (slot.connected) {
+            slot.player.ultimateCharge = prevSlotUltCharge;
+          }
           slot.build.resetArenaTransientState();
           const slotStats = slot.build.getStats(0);
           slot.player.syncStats(slotStats, 0);
@@ -1546,6 +1590,74 @@ export class Game {
     return ELEMENT_CATALOG[element].color;
   }
 
+  private getBossMeta(kind: EnemyKind): {
+    name: string;
+    color: string;
+    enragedColor: string;
+    labelColor: string;
+    enragedLabelColor: string;
+    banner: string;
+    hasSantaHat?: boolean;
+  } {
+    switch (kind) {
+      case 'grinch_boss':
+        return {
+          name: 'EL GRINCH',
+          color: '#22c55e',
+          enragedColor: '#ef4444',
+          labelColor: '#bbf7d0',
+          enragedLabelColor: '#fca5a5',
+          banner: '¡EL GRINCH HA APARECIDO!',
+          hasSantaHat: true,
+        };
+      case 'mech_boss':
+        return {
+          name: 'G.O.O.P.-X9',
+          color: '#38bdf8',
+          enragedColor: '#f97316',
+          labelColor: '#bae6fd',
+          enragedLabelColor: '#fdba74',
+          banner: '¡G.O.O.P.-X9 HA APARECIDO!',
+        };
+      case 'frost_boss':
+        return {
+          name: 'EMPERATRIZ GLACIAL',
+          color: '#7dd3fc',
+          enragedColor: '#e0f2fe',
+          labelColor: '#bae6fd',
+          enragedLabelColor: '#f0f9ff',
+          banner: '¡EMPERATRIZ GLACIAL HA APARECIDO!',
+        };
+      case 'magma_boss':
+        return {
+          name: 'FORJADOR VOLCÁNICO',
+          color: '#fb923c',
+          enragedColor: '#ef4444',
+          labelColor: '#fed7aa',
+          enragedLabelColor: '#fca5a5',
+          banner: '¡FORJADOR VOLCÁNICO HA APARECIDO!',
+        };
+      case 'void_boss':
+        return {
+          name: 'OJO DEL VACÍO',
+          color: '#c084fc',
+          enragedColor: '#f43f5e',
+          labelColor: '#e9d5ff',
+          enragedLabelColor: '#fda4af',
+          banner: '¡OJO DEL VACÍO HA APARECIDO!',
+        };
+      default:
+        return {
+          name: 'REY GLOOM',
+          color: '#a855f7',
+          enragedColor: '#f43f5e',
+          labelColor: '#fda4af',
+          enragedLabelColor: '#fda4af',
+          banner: '¡REY GLOOM HA APARECIDO!',
+        };
+    }
+  }
+
   private spawnNextWave(): void {
     const wave = this.level.waves[this.waveIndex];
     if (!wave) return;
@@ -1556,12 +1668,9 @@ export class Game {
     for (const group of wave.spawns) {
       if (isBossEnemyKind(group.kind)) spawnedBossKind = group.kind;
       const ringRadius = isBossEnemyKind(group.kind) ? 68 : 30;
-      const ringColor =
-        group.kind === 'grinch_boss'
-          ? '#22c55e'
-          : group.kind === 'boss'
-            ? '#f43f5e'
-            : '#c084fc';
+      const ringColor = isBossEnemyKind(group.kind)
+        ? this.getBossMeta(group.kind).color
+        : '#c084fc';
       for (let i = 0; i < group.count; i++) {
         const pos = findWalkableSpawnAround(
           this.level,
@@ -1595,12 +1704,9 @@ export class Game {
 
     this.waveIndex += 1;
     this.waveTimer = this.level.waves[this.waveIndex]?.delay ?? 0;
-    this.waveBannerText =
-      spawnedBossKind === 'grinch_boss'
-        ? '¡EL GRINCH HA APARECIDO!'
-        : spawnedBossKind === 'boss'
-          ? '¡REY GLOOM HA APARECIDO!'
-          : `OLEADA ${this.waveIndex}/${this.level.waves.length}`;
+    this.waveBannerText = spawnedBossKind
+      ? this.getBossMeta(spawnedBossKind).banner
+      : `OLEADA ${this.waveIndex}/${this.level.waves.length}`;
     this.waveBannerTimer = 2.4;
     this.broadcastNetEvent({ kind: 'banner', text: this.waveBannerText, duration: 2.4 });
     if (spawnedBossKind !== null) {
@@ -1611,7 +1717,27 @@ export class Game {
 
   private update(dt: number): void {
     this.updateInternal(dt);
+    this.syncMusicTheme();
     this.syncTouchControls();
+  }
+
+  private syncMusicTheme(): void {
+    if (this.mode === 'title' || this.mode === 'character_select') {
+      this.music.setTheme('menu');
+      return;
+    }
+    if (this.mode === 'upgrade' || this.mode === 'level_clear') {
+      this.music.setTheme('shop');
+      return;
+    }
+    if (this.mode === 'gameover' || this.mode === 'victory') {
+      this.music.setTheme('gameover');
+      return;
+    }
+    const bossList =
+      this.coopRole === 'client' ? Array.from(this.clientEnemyCache.values()) : this.enemies;
+    const hasBoss = bossList.some((e) => !e.dead && isBossEnemyKind(e.kind));
+    this.music.setTheme(hasBoss ? 'boss' : 'combat');
   }
 
   private getActiveMagicElement(
@@ -1655,6 +1781,8 @@ export class Game {
       characterId: this.player.characterId,
       classAbilityReady: this.player.isClassAbilityReady(),
       classAbilityCooldownSec: this.player.getClassAbilityCooldown(),
+      ultimateReady: this.player.isUltimateReady(),
+      ultimateChargeRatio: this.player.getUltimateChargeRatio(),
     });
   }
 
@@ -1710,10 +1838,15 @@ export class Game {
 
   private updateInternal(dt: number): void {
     this.worldTime += dt;
+    if (this.hurtVignetteTimer > 0) {
+      this.hurtVignetteTimer = Math.max(0, this.hurtVignetteTimer - dt);
+    }
     this.input.update();
 
     if (this.input.isPressed('mute')) {
       this.sound.toggleMute();
+      this.music.setVolume(this.sound.getVolume());
+      this.music.setMuted(this.sound.muted);
       const effectiveSettings: GameSettings = {
         ...this.settings,
         volume: this.sound.getVolume(),
@@ -1844,7 +1977,7 @@ export class Game {
           this.canvas.style.cursor = 'default';
           this.mode = 'title';
         }
-      } else if (this.input.isPressed('confirm') || this.input.isPressed('restart')) {
+      } else if (this.input.isPressed('confirm') || this.input.isPressed('ultimate')) {
         this.endScreen.reset();
         this.canvas.style.cursor = 'default';
         this.loadArena(1, true);
@@ -1921,12 +2054,6 @@ export class Game {
           this.input.consumeClick();
           return;
         }
-      }
-      if (this.coopRole === 'solo' && this.input.isPressed('restart')) {
-        this.loadArena(this.arenaNumber, false);
-        this.input.consumeQueued();
-        this.input.consumeClick();
-        return;
       }
 
       // Discard clicks when not in upgrade menu (mouse clicks queue melee via InputManager)
@@ -2107,7 +2234,9 @@ export class Game {
         this.level,
       );
       if (enemyOut.landedShockwave) {
-        const shockColor = enemy.kind === 'grinch_boss' ? '#22c55e' : '#f43f5e';
+        const shockColor = isBossEnemyKind(enemy.kind)
+          ? this.getBossMeta(enemy.kind).color
+          : '#f43f5e';
         this.camera.shake(7, 0.2);
         this.particles.addRing({
           x: enemy.centerX,
@@ -2305,6 +2434,7 @@ export class Game {
               if (bonusEnergy > 0) {
                 this.player.gainEnergy(bonusEnergy);
               }
+              this.grantUltimateCharge(this.player, ULTIMATE_CHARGE_RULES.parry, true);
               this.particles.burst(other.x, other.y, 8, '#fde047');
               this.particles.addText(
                 other.x,
@@ -2735,6 +2865,10 @@ export class Game {
       this.executeClassAbility(playerOut.classAbility, actor, actorBuild, stats, slot);
     }
 
+    if (!fromClone && playerOut.ultimate) {
+      this.executeUltimate(playerOut.ultimate, actor, actorBuild, stats, slot);
+    }
+
     if (playerOut.attack) {
       this.resolveMeleeAttack(playerOut.attack, stats, actor, actorBuild);
     }
@@ -2843,6 +2977,492 @@ export class Game {
       tryPos(fallbackCx, fallbackCy) ??
       findWalkableSpawnAround(this.level, fallbackCx, fallbackCy, 0, 64)
     );
+  }
+
+  private grantUltimateCharge(actor: Player, amount: number, isLocal = true): void {
+    const becameReady = actor.addUltimateCharge(amount);
+    if (!becameReady) return;
+    if (isLocal) {
+      this.sound.playUltimateReady();
+      this.particles.addRing({
+        x: actor.centerX,
+        y: actor.centerY,
+        maxRadius: 56,
+        color: '#facc15',
+        life: 0.45,
+        maxLife: 0.45,
+      });
+      this.particles.burst(actor.centerX, actor.centerY, 18, '#fde047', 45, 190);
+      this.particles.addText(
+        actor.centerX,
+        actor.y - 28,
+        '¡DEFINITIVA LISTA [R]!',
+        '#fde047',
+        1.15,
+      );
+    } else {
+      this.broadcastNetEvent({ kind: 'sfx', sound: 'ultimate_ready' });
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: actor.centerX,
+        y: actor.centerY,
+        maxRadius: 56,
+        color: '#facc15',
+        life: 0.45,
+      });
+      this.broadcastNetEvent({
+        kind: 'burst',
+        x: actor.centerX,
+        y: actor.centerY,
+        count: 18,
+        color: '#fde047',
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: actor.centerX,
+        y: actor.y - 28,
+        text: '¡DEFINITIVA LISTA [R]!',
+        color: '#fde047',
+        scale: 1.15,
+      });
+    }
+  }
+
+  private executeUltimate(
+    ev: UltimateEvent,
+    actor: Player,
+    actorBuild: PlayerBuild,
+    stats: ComputedStats,
+    slot?: CoopPlayerSlot,
+  ): void {
+    const ownerId = slot?.id ?? 'local';
+    this.sound.playUltimateCast(ev.characterId);
+    this.broadcastNetEvent({ kind: 'sfx', sound: `ultimate_cast_${ev.characterId}` });
+
+    if (ev.ultimateId === 'ninja_ult') {
+      const cfg = CHARACTER_CATALOG.ninja.ultimate;
+      const cloneCfg = CHARACTER_CATALOG.ninja.ability;
+      const perpX = -Math.sin(ev.angle);
+      const perpY = Math.cos(ev.angle);
+
+      this.shadowClones = this.shadowClones.filter((c) => c.ownerId !== ownerId);
+      const sides: readonly (-1 | 1)[] = [-1, 1];
+      for (const side of sides) {
+        const pos = this.clampWalkableCenter(
+          actor.centerX + perpX * cloneCfg.mirrorDistance * side,
+          actor.centerY + perpY * cloneCfg.mirrorDistance * side,
+          actor.centerX,
+          actor.centerY,
+          actor.centerX - perpX * cloneCfg.mirrorDistance * side,
+          actor.centerY - perpY * cloneCfg.mirrorDistance * side,
+        );
+        this.shadowClones.push({
+          ownerId,
+          x: pos.x - actor.w * 0.5,
+          y: pos.y - actor.h * 0.5,
+          w: actor.w,
+          h: actor.h,
+          facing: actor.facing,
+          aimAngle: actor.aimAngle,
+          activeWeapon: actor.activeWeapon,
+          comboStep: actor.comboStep,
+          attackVisualTimer: 0.22,
+          life: cfg.cloneDuration,
+          maxLife: cfg.cloneDuration,
+          damageScale: cloneCfg.damageScale,
+          mirrorSide: side,
+        });
+      }
+
+      const activeElem = actorBuild.getWeaponElement(actor.activeWeapon);
+      const waveColor = this.getElementAccent(activeElem) ?? '#818cf8';
+      for (let i = 0; i < cfg.waveCount; i++) {
+        const a = ev.angle + (i * Math.PI * 2) / cfg.waveCount;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const pid = this.nextEntityId++;
+        this.turretProjectileOwners.set(pid, ownerId);
+        this.projectiles.push({
+          id: pid,
+          x: ev.originX + ca * 18,
+          y: ev.originY + sa * 18,
+          vx: ca * 520,
+          vy: sa * 520,
+          radius: 26,
+          damage: cfg.waveBaseDamage,
+          fromPlayer: true,
+          life: 0.78,
+          maxLife: 0.78,
+          color: waveColor,
+          gravity: 0,
+          pierce: 99,
+          element: activeElem,
+          hitIds: new Set(),
+          shape: 'slash_wave',
+          angle: a,
+          arcWidth: 0.9,
+        });
+      }
+
+      this.camera.shake(9, 0.28);
+      this.broadcastNetEvent({ kind: 'shake', intensity: 9, duration: 0.28 });
+      this.particles.addRing({
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: 150,
+        color: '#6366f1',
+        life: 0.45,
+        maxLife: 0.45,
+      });
+      this.particles.burst(ev.originX, ev.originY, 28, '#f43f5e', 65, 250);
+      this.particles.addText(ev.originX, ev.originY - 30, '¡DANZA UMBRÍA!', '#c7d2fe', 1.28);
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: 150,
+        color: '#6366f1',
+        life: 0.45,
+      });
+      this.broadcastNetEvent({ kind: 'burst', x: ev.originX, y: ev.originY, count: 28, color: '#f43f5e' });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 30,
+        text: '¡DANZA UMBRÍA!',
+        color: '#c7d2fe',
+        scale: 1.28,
+      });
+      return;
+    }
+
+    if (ev.ultimateId === 'mage_ult') {
+      const cfg = CHARACTER_CATALOG.mage.ultimate;
+      const bhCfg = CHARACTER_CATALOG.mage.ability;
+      const blastDmg = Math.max(1, Math.round(cfg.blastDamage * stats.elementalDamageMult));
+      const staggerDur = cfg.staggerDuration * stats.controlDurationMult;
+
+      for (const enemy of this.enemies) {
+        if (enemy.dead) continue;
+        const dist = Math.hypot(enemy.centerX - ev.originX, enemy.centerY - ev.originY);
+        if (dist <= cfg.blastRadius + (enemy.w + enemy.h) * 0.25) {
+          enemy.applyElement('acid', stats.elementalDamageMult);
+          enemy.applyElement('magma', stats.elementalDamageMult);
+          enemy.applyElement('cryo', stats.elementalDamageMult);
+          enemy.applyElement('voltaic', stats.elementalDamageMult);
+          enemy.applyStagger(staggerDur);
+        }
+      }
+
+      this.applyAoEDamage(
+        ev.originX,
+        ev.originY,
+        cfg.blastRadius,
+        blastDmg,
+        '#f0abfc',
+        actor,
+        actorBuild,
+      );
+
+      this.blackHoles.push({
+        id: this.nextEntityId++,
+        ownerId,
+        x: ev.originX,
+        y: ev.originY,
+        radius: 40,
+        pullRadius: cfg.megaPullRadius,
+        damageRadius: cfg.megaDamageRadius,
+        pullStrength: bhCfg.pullStrength * 1.35,
+        bossPullMult: bhCfg.bossPullMult * 1.25,
+        tickTimer: 0.05,
+        tickInterval: bhCfg.tickInterval,
+        tickDamage: Math.max(1, Math.round(cfg.megaTickDamage * stats.elementalDamageMult)),
+        collapseDamage: Math.max(1, Math.round(cfg.megaCollapseDamage * stats.elementalDamageMult)),
+        life: cfg.megaDuration,
+        maxLife: cfg.megaDuration,
+      });
+
+      this.camera.shake(12, 0.35);
+      this.broadcastNetEvent({ kind: 'shake', intensity: 12, duration: 0.35 });
+      this.particles.addRing({
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: cfg.blastRadius,
+        color: '#a855f7',
+        life: 0.58,
+        maxLife: 0.58,
+      });
+      this.particles.addRing({
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: cfg.blastRadius * 0.72,
+        color: '#38bdf8',
+        life: 0.48,
+        maxLife: 0.48,
+      });
+      this.particles.addRing({
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: cfg.blastRadius * 0.45,
+        color: '#facc15',
+        life: 0.38,
+        maxLife: 0.38,
+      });
+      this.particles.burst(ev.originX, ev.originY, 34, '#c084fc', 70, 290);
+      this.particles.addText(ev.originX, ev.originY - 32, '¡SUPERNOVA ASTRAL!', '#e9d5ff', 1.3);
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: cfg.blastRadius,
+        color: '#a855f7',
+        life: 0.58,
+      });
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: ev.originX,
+        y: ev.originY,
+        maxRadius: cfg.blastRadius * 0.72,
+        color: '#38bdf8',
+        life: 0.48,
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 32,
+        text: '¡SUPERNOVA ASTRAL!',
+        color: '#e9d5ff',
+        scale: 1.3,
+      });
+      return;
+    }
+
+    if (ev.ultimateId === 'orc_ult') {
+      const cfg = CHARACTER_CATALOG.orc.ultimate;
+      const healAmount = Math.round(actor.maxHp * cfg.healRatio);
+      actor.heal(healAmount);
+      const radius = cfg.radius * stats.elementalReactionRadiusMult;
+      const shockDmg = Math.max(1, Math.round(cfg.shockDamage * stats.meleeDamageMult));
+      const staggerDur = cfg.staggerDuration * stats.controlDurationMult;
+      const kbMag = cfg.knockback * stats.knockbackMult;
+
+      const ringColors = ['#fbbf24', '#fb923c', '#22c55e'];
+      const ringScales = [0.55, 0.8, 1.0];
+      for (let i = 0; i < cfg.waveCount; i++) {
+        const ringColor = ringColors[i % ringColors.length];
+        const ringRadius = radius * ringScales[i % ringScales.length];
+        const ringLife = 0.34 + i * 0.14;
+        this.particles.addRing({
+          x: ev.originX,
+          y: ev.originY,
+          maxRadius: ringRadius,
+          color: ringColor,
+          life: ringLife,
+          maxLife: ringLife,
+        });
+        this.broadcastNetEvent({
+          kind: 'ring',
+          x: ev.originX,
+          y: ev.originY,
+          maxRadius: ringRadius,
+          color: ringColor,
+          life: ringLife,
+        });
+      }
+
+      for (const enemy of this.enemies) {
+        if (enemy.dead) continue;
+        const dx = enemy.centerX - ev.originX;
+        const dy = enemy.centerY - ev.originY;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= radius + (enemy.w + enemy.h) * 0.25) {
+          enemy.applyStagger(staggerDur);
+          const push = normalize(dx, dy);
+          this.applyBonusDamage(
+            enemy,
+            shockDmg,
+            '#fb923c',
+            push.x * kbMag,
+            push.y * kbMag,
+            actor,
+            actorBuild,
+          );
+        }
+      }
+
+      this.camera.shake(12, 0.36);
+      this.broadcastNetEvent({ kind: 'shake', intensity: 12, duration: 0.36 });
+      this.particles.burst(ev.originX, ev.originY, 32, '#4ade80', 70, 270);
+      this.particles.addText(ev.originX, ev.originY - 34, '¡FURIA TITÁNICA!', '#fde047', 1.32);
+      this.particles.addText(ev.originX, ev.originY - 52, `+${healAmount} HP`, '#4ade80', 1.05);
+      this.broadcastNetEvent({ kind: 'burst', x: ev.originX, y: ev.originY, count: 32, color: '#4ade80' });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 34,
+        text: '¡FURIA TITÁNICA!',
+        color: '#fde047',
+        scale: 1.32,
+      });
+      this.broadcastNetEvent({
+        kind: 'text',
+        x: ev.originX,
+        y: ev.originY - 52,
+        text: `+${healAmount} HP`,
+        color: '#4ade80',
+        scale: 1.05,
+      });
+      return;
+    }
+
+    // Engineer engineer_ult (Fortaleza Orbital)
+    const cfg = CHARACTER_CATALOG.engineer.ultimate;
+    const baseCfg = CHARACTER_CATALOG.engineer.ability;
+    const owned = this.turrets.filter((t) => t.ownerId === ownerId);
+    while (owned.length > cfg.maxTotalTurrets - cfg.turretCount) {
+      const oldest = owned.shift()!;
+      const idx = this.turrets.indexOf(oldest);
+      if (idx >= 0) {
+        this.particles.burst(
+          oldest.x + oldest.w * 0.5,
+          oldest.y + oldest.h * 0.5,
+          10,
+          '#f59e0b',
+          35,
+          140,
+        );
+        this.turrets.splice(idx, 1);
+      }
+    }
+
+    const turretW = 28;
+    const turretH = 28;
+    const maxHp = Math.max(
+      baseCfg.minHp,
+      Math.round(stats.maxHp * baseCfg.hpRatio * cfg.turretHpMult),
+    );
+    const offsets = [-0.55, 0.55];
+    for (let i = 0; i < cfg.turretCount; i++) {
+      const angle = ev.angle + offsets[i % offsets.length];
+      const pos = this.clampWalkableCenter(
+        actor.centerX + Math.cos(angle) * 48,
+        actor.centerY + Math.sin(angle) * 48,
+        actor.centerX,
+        actor.centerY,
+      );
+      this.turrets.push({
+        id: this.nextEntityId++,
+        ownerId,
+        x: pos.x - turretW * 0.5,
+        y: pos.y - turretH * 0.5,
+        w: turretW,
+        h: turretH,
+        hp: maxHp,
+        maxHp,
+        aimAngle: ev.angle,
+        fireTimer: 0.12,
+        fireInterval: cfg.turretFireInterval,
+        range: baseCfg.range * 1.18,
+        baseDamage: Math.round(baseCfg.baseDamage * 1.25),
+        projectileSpeed: baseCfg.projectileSpeed * 1.15,
+        life: cfg.turretDuration,
+        maxLife: cfg.turretDuration,
+        invulnTimer: 0.4,
+        hurtFlashTimer: 0,
+        muzzleFlashTimer: 0,
+        overcharged: true,
+      });
+      this.particles.addRing({
+        x: pos.x,
+        y: pos.y,
+        maxRadius: 56,
+        color: '#facc15',
+        life: 0.42,
+        maxLife: 0.42,
+      });
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: pos.x,
+        y: pos.y,
+        maxRadius: 56,
+        color: '#facc15',
+        life: 0.42,
+      });
+    }
+
+    const targets = this.enemies
+      .filter((e) => !e.dead)
+      .map((enemy) => ({
+        enemy,
+        dist: Math.hypot(enemy.centerX - ev.originX, enemy.centerY - ev.originY),
+      }))
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, cfg.beamTargets);
+    const beamDmg = Math.max(1, Math.round(cfg.beamDamage * stats.rangedDamageMult));
+    const beamStagger = cfg.beamStaggerDuration * stats.controlDurationMult;
+    for (const { enemy: target } of targets) {
+      const tx = target.centerX;
+      const ty = target.centerY;
+      target.applyStagger(beamStagger);
+      this.lightningBeams.push({
+        x1: tx,
+        y1: ty - 260,
+        x2: tx,
+        y2: ty,
+        color: '#facc15',
+        life: 0.42,
+        maxLife: 0.42,
+        width: 24,
+      });
+      this.lightningBeams.push({
+        x1: tx,
+        y1: ty - 260,
+        x2: tx,
+        y2: ty,
+        color: '#38bdf8',
+        life: 0.34,
+        maxLife: 0.34,
+        width: 12,
+      });
+      this.particles.addRing({
+        x: tx,
+        y: ty,
+        maxRadius: 52,
+        color: '#38bdf8',
+        life: 0.36,
+        maxLife: 0.36,
+      });
+      this.particles.burst(tx, ty, 16, '#fde047', 45, 200);
+      this.broadcastNetEvent({
+        kind: 'lightning',
+        x1: tx,
+        y1: ty - 260,
+        x2: tx,
+        y2: ty,
+        color: '#facc15',
+      });
+      this.broadcastNetEvent({
+        kind: 'ring',
+        x: tx,
+        y: ty,
+        maxRadius: 52,
+        color: '#38bdf8',
+        life: 0.36,
+      });
+      this.applyBonusDamage(target, beamDmg, '#38bdf8', 0, 0, actor, actorBuild);
+    }
+
+    this.camera.shake(10, 0.3);
+    this.broadcastNetEvent({ kind: 'shake', intensity: 10, duration: 0.3 });
+    this.particles.addText(ev.originX, ev.originY - 32, '¡FORTALEZA ORBITAL!', '#fde047', 1.28);
+    this.broadcastNetEvent({
+      kind: 'text',
+      x: ev.originX,
+      y: ev.originY - 32,
+      text: '¡FORTALEZA ORBITAL!',
+      color: '#fde047',
+      scale: 1.28,
+    });
   }
 
   private executeClassAbility(
@@ -3301,13 +3921,14 @@ export class Game {
 
       const perpX = -Math.sin(owner.actor.aimAngle);
       const perpY = Math.cos(owner.actor.aimAngle);
+      const side = clone.mirrorSide ?? 1;
       const pos = this.clampWalkableCenter(
-        owner.actor.centerX + perpX * mirrorDist,
-        owner.actor.centerY + perpY * mirrorDist,
+        owner.actor.centerX + perpX * mirrorDist * side,
+        owner.actor.centerY + perpY * mirrorDist * side,
         owner.actor.centerX,
         owner.actor.centerY,
-        owner.actor.centerX - perpX * mirrorDist,
-        owner.actor.centerY - perpY * mirrorDist,
+        owner.actor.centerX - perpX * mirrorDist * side,
+        owner.actor.centerY - perpY * mirrorDist * side,
       );
       clone.x = pos.x - clone.w * 0.5;
       clone.y = pos.y - clone.h * 0.5;
@@ -3458,7 +4079,8 @@ export class Game {
         turret.muzzleFlashTimer = 0.12;
 
         const elem = owner.actorBuild.getWeaponElement(owner.actor.activeWeapon);
-        const color = this.getElementAccent(elem) ?? '#f59e0b';
+        const color =
+          this.getElementAccent(elem) ?? (turret.overcharged ? '#38bdf8' : '#f59e0b');
         const ca = Math.cos(turret.aimAngle);
         const sa = Math.sin(turret.aimAngle);
         const pid = this.nextEntityId++;
@@ -3469,20 +4091,32 @@ export class Game {
           y: ty + sa * 16,
           vx: ca * turret.projectileSpeed,
           vy: sa * turret.projectileSpeed,
-          radius: 6,
+          radius: turret.overcharged ? 7.5 : 6,
           damage: turret.baseDamage,
           fromPlayer: true,
           life: 1.2,
           maxLife: 1.2,
           color,
           gravity: 0,
-          pierce: 0,
+          pierce: turret.overcharged ? 2 : 0,
           element: elem,
           hitIds: new Set(),
           shape: 'orb',
         });
         this.sound.playShoot();
-        this.particles.burst(tx + ca * 16, ty + sa * 16, 4, '#fde047', 25, 95, 1.5, 3, 0, 0.06, 0.16);
+        this.particles.burst(
+          tx + ca * 16,
+          ty + sa * 16,
+          turret.overcharged ? 6 : 4,
+          turret.overcharged ? '#38bdf8' : '#fde047',
+          25,
+          95,
+          1.5,
+          3,
+          0,
+          0.06,
+          0.16,
+        );
       }
     }
   }
@@ -3557,6 +4191,7 @@ export class Game {
       slot.build.tryAbsorbHitWithShield()
     ) {
       slot.player.invulnTimer = 0.75;
+      this.grantUltimateCharge(slot.player, ULTIMATE_CHARGE_RULES.shieldBlock, slot.isHost);
       this.sound.playShieldBlock();
       this.broadcastNetEvent({ kind: 'sfx', sound: 'shield_block' });
       if (slot.isHost) {
@@ -3599,10 +4234,12 @@ export class Game {
     }
     const hurt = slot.player.takeDamage(amount, fromX, fromY, invulnDuration);
     if (!hurt) return;
+    this.grantUltimateCharge(slot.player, ULTIMATE_CHARGE_RULES.hurt, slot.isHost);
     this.sound.playPlayerHurt();
     this.broadcastNetEvent({ kind: 'sfx', sound: 'player_hurt' });
     if (slot.isHost) {
       this.comboCount = 0;
+      this.hurtVignetteTimer = 0.38;
       this.camera.shake(7.5, 0.18);
     }
     this.particles.burst(slot.player.centerX, slot.player.centerY, 14, '#fb7185');
@@ -3760,6 +4397,8 @@ export class Game {
       characterId: slot.characterId,
       classAbilityCooldown: Math.round(slot.player.getClassAbilityCooldown() * 100) / 100,
       orcRoarActive: slot.player.isOrcRoarActive(),
+      ultimateCharge: Math.round(slot.player.ultimateCharge * 10) / 10,
+      orcUltActive: slot.player.isOrcUltActive(),
     }));
 
     const enemies: NetEnemySnapshot[] = this.enemies
@@ -3865,6 +4504,7 @@ export class Game {
         maxLife: Math.round(t.maxLife * 100) / 100,
         hurtFlashTimer: Math.round(t.hurtFlashTimer * 100) / 100,
         muzzleFlashTimer: Math.round(t.muzzleFlashTimer * 100) / 100,
+        overcharged: Boolean(t.overcharged),
       })),
       shadowClones: this.shadowClones.map((c) => ({
         ownerId: c.ownerId,
@@ -3928,14 +4568,22 @@ export class Game {
 
       const localSnap = snap.players.find((p) => p.id === this.coopLocalPlayerId);
       if (localSnap) {
+        const prevLocalHp = this.player.hp;
         applyPlayerSnapshotToEntity(this.player, localSnap);
+        if (localSnap.hp < prevLocalHp) {
+          this.hurtVignetteTimer = 0.38;
+        }
         if (localSnap.characterId) {
           this.player.characterId = localSnap.characterId;
         }
         if (localSnap.classAbilityCooldown !== undefined) {
           this.player.classAbilityCooldown = localSnap.classAbilityCooldown;
         }
+        if (localSnap.ultimateCharge !== undefined) {
+          this.player.ultimateCharge = localSnap.ultimateCharge;
+        }
         this.player.orcRoarBuffTimer = localSnap.orcRoarActive ? 0.2 : 0;
+        this.player.orcUltBuffTimer = localSnap.orcUltActive ? 0.2 : 0;
         this.player.animTime += dt;
         const ts = this.level.tileSize;
         this.camera.update(
@@ -4052,6 +4700,7 @@ export class Game {
       shootHeld,
       weaponHammer: this.input.isPressed('weaponHammer'),
       weaponBoomerang: this.input.isPressed('weaponBoomerang'),
+      ultimate: this.input.isPressed('ultimate'),
     });
 
     this.coopInputAccum += dt;
@@ -4444,6 +5093,8 @@ export class Game {
         changed = true;
       }
       this.sound.setVolume(nextVol);
+      this.music.setVolume(this.sound.getVolume());
+      this.music.setMuted(this.sound.muted);
     }
     if (change.touchControlsMode !== undefined) {
       if (change.touchControlsMode !== this.settings.touchControlsMode) {
@@ -5575,6 +6226,7 @@ export class Game {
       if (bonusEnergy > 0) {
         this.player.gainEnergy(bonusEnergy);
       }
+      this.grantUltimateCharge(this.player, ULTIMATE_CHARGE_RULES.parry, true);
 
       this.particles.burst(proj.x, proj.y, 8, '#fde047');
       this.particles.addText(
@@ -5598,8 +6250,12 @@ export class Game {
     const hasElementalStatus = enemy.corroded || enemy.burning || enemy.chilled || enemy.frozen;
     const targetIsBoss = isBossEnemyKind(enemy.kind);
     const targetHpRatio = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 0;
+    const orcUltMeleeMult =
+      opts.kind === 'melee' && triggerActor.isOrcUltActive()
+        ? 1 + CHARACTER_CATALOG.orc.ultimate.meleeDamageMultBonus
+        : 1;
     const roll = triggerBuild.rollDamage({
-      baseDamage: opts.baseDamage,
+      baseDamage: Math.round(opts.baseDamage * orcUltMeleeMult),
       kind: opts.kind,
       weapon: opts.weapon,
       isWhipSweetspot: opts.isWhipSweetspot,
@@ -5812,8 +6468,17 @@ export class Game {
       }
     }
 
-    // Primary-hit relic procs (recursion-safe: skipped on secondary procs)
+    // Primary-hit relic procs & ultimate charge (recursion-safe: skipped on secondary procs)
     if (!opts.fromSecondaryProc) {
+      const ultGain =
+        Math.min(
+          ULTIMATE_CHARGE_RULES.hitMax,
+          Math.max(
+            ULTIMATE_CHARGE_RULES.hitMin,
+            ULTIMATE_CHARGE_RULES.hitBase + roll.damage / ULTIMATE_CHARGE_RULES.hitPerDamageDiv,
+          ),
+        ) + (roll.isCrit ? ULTIMATE_CHARGE_RULES.critBonus : 0);
+      this.grantUltimateCharge(triggerActor, ultGain, triggerActor === this.player);
       if (
         stats.ukeleleProcChance > 0 &&
         triggerBuild.rollChanceWithLuck(stats.ukeleleProcChance)
@@ -6053,11 +6718,16 @@ export class Game {
       this.arenaBossesKilled += 1;
     }
     this.sound.playEnemyDefeat();
+    this.grantUltimateCharge(
+      actor,
+      isBoss ? ULTIMATE_CHARGE_RULES.killBoss : ULTIMATE_CHARGE_RULES.killNormal,
+      actor === this.player,
+    );
     this.particles.burst(
       enemy.centerX,
       enemy.centerY,
       isBoss ? 40 : 18,
-      enemy.kind === 'grinch_boss' ? '#22c55e' : '#f43f5e',
+      isBoss ? this.getBossMeta(enemy.kind).color : '#f43f5e',
     );
     if (enemy.kind === 'grinch_boss') {
       this.particles.burst(enemy.centerX, enemy.centerY, 20, '#fde047');
@@ -6317,7 +6987,8 @@ export class Game {
       maxLife: 0.55,
     });
     this.particles.burst(this.redBossOrb.x, this.redBossOrb.y, 26, '#ef4444', 60, 220);
-    this.waveBannerText = '¡ORBE ROJO ACTIVADO! · ¡UN JEFE HA DESPERTADO!';
+    const redBossMeta = this.getBossMeta(bossKind);
+    this.waveBannerText = `¡ORBE ROJO ACTIVADO! · ¡${redBossMeta.name} HA DESPERTADO!`;
     this.waveBannerTimer = 3.2;
     this.broadcastNetEvent({
       kind: 'ring',
@@ -6588,6 +7259,7 @@ export class Game {
       this.build.tryAbsorbHitWithShield()
     ) {
       this.player.invulnTimer = 0.75;
+      this.grantUltimateCharge(this.player, ULTIMATE_CHARGE_RULES.shieldBlock, true);
       this.sound.playShieldBlock();
       this.camera.shake(4, 0.12);
       this.particles.addRing({
@@ -6604,6 +7276,8 @@ export class Game {
     }
     const hurt = this.player.takeDamage(amount, fromX, fromY, invulnDuration);
     if (!hurt) return;
+    this.hurtVignetteTimer = 0.38;
+    this.grantUltimateCharge(this.player, ULTIMATE_CHARGE_RULES.hurt, true);
     this.sound.playPlayerHurt();
     this.comboCount = 0;
     this.camera.shake(7.5, 0.18);
@@ -6801,6 +7475,7 @@ export class Game {
           pEntity.classAbilityCooldown = pSnap.classAbilityCooldown;
         }
         pEntity.orcRoarBuffTimer = pSnap.orcRoarActive ? 0.2 : 0;
+        pEntity.orcUltBuffTimer = pSnap.orcUltActive ? 0.2 : 0;
         pEntity.animTime = this.worldTime;
         drawables.push({
           sortY: pEntity.y + pEntity.h,
@@ -6813,13 +7488,25 @@ export class Game {
               reviveProgress: pSnap.reviveProgress,
               characterId: pSnap.characterId ?? pEntity!.characterId,
               orcRoarActive: Boolean(pSnap.orcRoarActive),
+              orcUltActive: Boolean(pSnap.orcUltActive),
+              ultimateReady: (pSnap.ultimateCharge ?? 0) >= 100,
             }),
         });
       }
       for (const t of this.clientTurrets) {
         drawables.push({
           sortY: t.y + 28,
-          draw: () =>
+          draw: () => {
+            if (t.overcharged) {
+              ctx.save();
+              ctx.strokeStyle = '#facc15';
+              ctx.globalAlpha = 0.55 + Math.sin(this.worldTime * 8) * 0.2;
+              ctx.lineWidth = 2.4;
+              ctx.beginPath();
+              ctx.arc(t.x + 14, t.y + 22, 20 + Math.sin(this.worldTime * 6) * 2, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
             drawEngineerTurret(
               ctx,
               {
@@ -6836,7 +7523,8 @@ export class Game {
                 muzzleFlashTimer: t.muzzleFlashTimer,
               },
               this.worldTime,
-            ),
+            );
+          },
         });
       }
       for (const c of this.clientShadowClones) {
@@ -6886,7 +7574,25 @@ export class Game {
         if (turret.hp <= 0 || turret.life <= 0) continue;
         drawables.push({
           sortY: turret.y + turret.h,
-          draw: () => drawEngineerTurret(ctx, turret, this.worldTime),
+          draw: () => {
+            if (turret.overcharged) {
+              ctx.save();
+              ctx.strokeStyle = '#facc15';
+              ctx.globalAlpha = 0.55 + Math.sin(this.worldTime * 8) * 0.2;
+              ctx.lineWidth = 2.4;
+              ctx.beginPath();
+              ctx.arc(
+                turret.x + turret.w * 0.5,
+                turret.y + turret.h * 0.78,
+                20 + Math.sin(this.worldTime * 6) * 2,
+                0,
+                Math.PI * 2,
+              );
+              ctx.stroke();
+              ctx.restore();
+            }
+            drawEngineerTurret(ctx, turret, this.worldTime);
+          },
         });
       }
       for (const clone of this.shadowClones) {
@@ -7134,6 +7840,65 @@ export class Game {
         ctx.beginPath();
         ctx.arc(proj.x - 2.2, proj.y - 2.2, proj.radius * 0.42, 0, Math.PI * 2);
         ctx.fill();
+      } else if (proj.shape === 'mech_missile') {
+        const angle = proj.angle ?? Math.atan2(proj.vy, proj.vx);
+        const canTransform =
+          typeof ctx.translate === 'function' && typeof ctx.rotate === 'function';
+        if (canTransform) {
+          ctx.translate(proj.x, proj.y);
+          ctx.rotate(angle);
+        }
+        const mx = canTransform ? 0 : proj.x;
+        const my = canTransform ? 0 : proj.y;
+        const r = Math.max(6, proj.radius);
+        const flameLen = r * (1.25 + Math.sin(this.worldTime * 36 + proj.id) * 0.35);
+
+        // Blazing orange thruster plume
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.moveTo(mx - r * 0.9, my - r * 0.34);
+        ctx.lineTo(mx - r * 0.9 - flameLen, my);
+        ctx.lineTo(mx - r * 0.9, my + r * 0.34);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.moveTo(mx - r * 0.9, my - r * 0.16);
+        ctx.lineTo(mx - r * 0.9 - flameLen * 0.55, my);
+        ctx.lineTo(mx - r * 0.9, my + r * 0.16);
+        ctx.closePath();
+        ctx.fill();
+
+        // Tail fins
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.moveTo(mx - r * 0.95, my - r * 0.38);
+        ctx.lineTo(mx - r * 1.2, my - r * 0.85);
+        ctx.lineTo(mx - r * 0.45, my - r * 0.42);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(mx - r * 0.95, my + r * 0.38);
+        ctx.lineTo(mx - r * 1.2, my + r * 0.85);
+        ctx.lineTo(mx - r * 0.45, my + r * 0.42);
+        ctx.closePath();
+        ctx.fill();
+
+        // Armored slate body + crimson warhead nose
+        ctx.fillStyle = '#475569';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.6;
+        ctx.fillRect(mx - r * 0.9, my - r * 0.42, r * 1.5, r * 0.84);
+        ctx.strokeRect(mx - r * 0.9, my - r * 0.42, r * 1.5, r * 0.84);
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.moveTo(mx + r * 0.55, my - r * 0.44);
+        ctx.lineTo(mx + r * 1.45, my);
+        ctx.lineTo(mx + r * 0.55, my + r * 0.44);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(mx - r * 0.65, my - r * 0.24, r * 1.0, r * 0.16);
       } else if (proj.shape === 'gift_bomb') {
         const size = Math.max(10, proj.radius * 1.75);
         const half = size * 0.5;
@@ -7300,19 +8065,55 @@ export class Game {
     this.particles.render(ctx);
     ctx.restore();
 
-    // Subtle winter frost vignette around edges for atmosphere
-    const vignette = ctx.createRadialGradient(
-      this.width * 0.5,
-      this.height * 0.5,
-      this.height * 0.36,
-      this.width * 0.5,
-      this.height * 0.5,
-      this.width * 0.65,
-    );
-    vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vignette.addColorStop(1, 'rgba(4, 14, 30, 0.42)');
-    ctx.fillStyle = vignette;
-    ctx.fillRect(0, 0, this.width, this.height);
+    // Subtle winter frost vignette + boss tension / hurt edge vignette
+    if (typeof ctx.createRadialGradient === 'function') {
+      const vignette = ctx.createRadialGradient(
+        this.width * 0.5,
+        this.height * 0.5,
+        this.height * 0.36,
+        this.width * 0.5,
+        this.height * 0.5,
+        this.width * 0.65,
+      );
+      vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vignette.addColorStop(1, 'rgba(4, 14, 30, 0.42)');
+      ctx.fillStyle = vignette;
+      ctx.fillRect(0, 0, this.width, this.height);
+
+      const vignetteBossList =
+        this.coopRole === 'client' ? Array.from(this.clientEnemyCache.values()) : this.enemies;
+      if (vignetteBossList.some((e) => !e.dead && isBossEnemyKind(e.kind))) {
+        const pulse = 0.12 + Math.sin(this.worldTime * 3.5) * 0.04;
+        const bossVig = ctx.createRadialGradient(
+          this.width * 0.5,
+          this.height * 0.5,
+          this.height * 0.34,
+          this.width * 0.5,
+          this.height * 0.5,
+          this.width * 0.68,
+        );
+        bossVig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        bossVig.addColorStop(1, `rgba(124, 58, 237, ${pulse.toFixed(3)})`);
+        ctx.fillStyle = bossVig;
+        ctx.fillRect(0, 0, this.width, this.height);
+      }
+
+      if (this.hurtVignetteTimer > 0) {
+        const intensity = Math.min(1, this.hurtVignetteTimer / 0.38) * 0.44;
+        const hurtVig = ctx.createRadialGradient(
+          this.width * 0.5,
+          this.height * 0.5,
+          this.height * 0.3,
+          this.width * 0.5,
+          this.height * 0.5,
+          this.width * 0.64,
+        );
+        hurtVig.addColorStop(0, 'rgba(220, 38, 38, 0)');
+        hurtVig.addColorStop(1, `rgba(220, 38, 38, ${intensity.toFixed(3)})`);
+        ctx.fillStyle = hurtVig;
+        ctx.fillRect(0, 0, this.width, this.height);
+      }
+    }
 
     // Gentle screen-space foreground snowfall
     drawFestiveSnowfall(ctx, this.width, this.height, this.worldTime, 24, camX * 0.4, camY * 0.4, 0.65);
@@ -7557,6 +8358,7 @@ export class Game {
       hpRatio,
       arenaNumber: this.arenaNumber,
       animTime: this.worldTime,
+      characterId: this.player.characterId,
     });
 
     // Segmented Hearts row (6 glossy hearts) + crisp outlined HP number
@@ -7781,6 +8583,59 @@ export class Game {
       ctx.fillText(cdText, magicX + magicSize * 0.5, magicY + magicSize * 0.5);
     }
 
+    // Compact [R] Ultimate Charge Gauge slot right beside Magic badge
+    const ultMeta = CHARACTER_CATALOG[this.player.characterId].ultimate;
+    const ultRatio = this.player.getUltimateChargeRatio();
+    const ultReady = this.player.isUltimateReady();
+    const ultX = magicX + magicSize + 8;
+    const ultSize = 34;
+    const ultPulse = ultReady ? 0.55 + Math.sin(this.worldTime * 8) * 0.45 : 0;
+
+    ctx.fillStyle = ultReady ? 'rgba(69, 26, 3, 0.92)' : 'rgba(15, 23, 42, 0.88)';
+    ctx.strokeStyle = ultReady
+      ? ultPulse > 0.5
+        ? '#fef08a'
+        : '#f59e0b'
+      : 'rgba(148, 163, 184, 0.42)';
+    ctx.lineWidth = ultReady ? 2.4 : 1.2;
+    ctx.beginPath();
+    ctx.roundRect(ultX, slotsY, ultSize, ultSize, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    if (ultRatio > 0) {
+      ctx.save();
+      ctx.globalAlpha = ultReady ? 0.42 + ultPulse * 0.18 : 0.34;
+      ctx.fillStyle = ultReady ? '#facc15' : classMeta.color;
+      const fillH = ultSize * ultRatio;
+      ctx.beginPath();
+      ctx.roundRect(ultX, slotsY + (ultSize - fillH), ultSize, fillH, 8);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 13px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillStyle = ultReady ? '#fef9c3' : '#e2e8f0';
+    ctx.fillText(ultMeta.glyph, ultX + ultSize * 0.5, slotsY + ultSize * 0.45);
+
+    ctx.font = '800 8px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillStyle = ultReady ? '#fde047' : '#94a3b8';
+    ctx.fillText(
+      ultReady ? '¡R!' : `${Math.floor(ultRatio * 100)}%`,
+      ultX + ultSize * 0.5,
+      slotsY + ultSize - 5.5,
+    );
+
+    if (!ultReady) {
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = '800 8px ui-sans-serif, system-ui, sans-serif';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText('R', ultX + 3.5, slotsY + 2.5);
+    }
+
     ctx.restore();
 
     // Compact, borderless run summary to match the player HUD.
@@ -7844,50 +8699,41 @@ export class Game {
       this.coopRole === 'client' ? Array.from(this.clientEnemyCache.values()) : this.enemies;
     const boss = bossList.find((e) => !e.dead && isBossEnemyKind(e.kind));
     if (boss) {
-      const isGrinch = boss.kind === 'grinch_boss';
+      const meta = this.getBossMeta(boss.kind);
       const enraged = boss.hp <= boss.maxHp * 0.5;
+      const activeColor = enraged ? meta.enragedColor : meta.color;
       const barW = 420;
       const bx = (this.width - barW) * 0.5;
       const by = this.height - 50;
       ctx.save();
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(10, 20, 34, 0.88)';
-      ctx.strokeStyle = isGrinch
-        ? enraged
-          ? 'rgba(239, 68, 68, 0.85)'
-          : 'rgba(34, 197, 94, 0.78)'
-        : 'rgba(239, 68, 68, 0.62)';
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = activeColor;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.roundRect(bx - 10, by - 22, barW + 20, 42, 10);
       ctx.fill();
       ctx.stroke();
 
-      drawSantaHat(ctx, {
-        x: bx - 4,
-        y: by - 20,
-        width: 24,
-        height: 17,
-        tilt: -0.22,
-        droop: Math.sin(this.worldTime * 4) * 1.5,
-      });
+      if (meta.hasSantaHat) {
+        drawSantaHat(ctx, {
+          x: bx - 4,
+          y: by - 20,
+          width: 24,
+          height: 17,
+          tilt: -0.22,
+          droop: Math.sin(this.worldTime * 4) * 1.5,
+        });
+      }
 
-      ctx.fillStyle = isGrinch ? (enraged ? '#fca5a5' : '#bbf7d0') : '#fda4af';
+      ctx.fillStyle = enraged ? meta.enragedLabelColor : meta.labelColor;
       ctx.font = '800 12px ui-sans-serif, system-ui, sans-serif';
-      const bossLabel = isGrinch
-        ? `EL GRINCH NV.${boss.enemyLevel}  (${Math.round(boss.hp)}/${boss.maxHp})`
-        : `REY GLOOM NV.${boss.enemyLevel}  (${Math.round(boss.hp)}/${boss.maxHp})`;
+      const bossLabel = `${meta.name} NV.${boss.enemyLevel}  (${Math.round(boss.hp)}/${boss.maxHp})`;
       ctx.fillText(bossLabel, this.width * 0.5, by - 7);
 
       ctx.fillStyle = '#1e293b';
       ctx.fillRect(bx, by, barW, 12);
-      ctx.fillStyle = isGrinch
-        ? enraged
-          ? '#ef4444'
-          : '#22c55e'
-        : enraged
-          ? '#f43f5e'
-          : '#a855f7';
+      ctx.fillStyle = activeColor;
       ctx.fillRect(bx, by, barW * (boss.hp / boss.maxHp), 12);
       ctx.restore();
     }
@@ -7899,7 +8745,7 @@ export class Game {
       ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
       ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
       ctx.fillText(
-        'J/X Atacar (Mant.: Hab.) · K/Der Disparo (Mant.: Magia) · F Clase · Shift Dash · Q Arma',
+        'J/X Atacar · K/Der Disparo (Mant.: Magia) · F Clase · R Definitiva · Shift Dash',
         14,
         this.height - 10,
       );

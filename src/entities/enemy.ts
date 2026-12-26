@@ -13,7 +13,7 @@ export interface EnemyProjectileSpawn {
   radius: number;
   damage: number;
   color: string;
-  shape?: 'orb' | 'gift_bomb';
+  shape?: 'orb' | 'gift_bomb' | 'mech_missile' | 'cryo_shard';
 }
 
 export interface EnemyUpdateOutput {
@@ -117,7 +117,22 @@ export class Enemy {
   private leapDirX = 0;
   private leapDirY = 0;
   private bossPatternIndex = 0;
-  private bossAttackKind: 'ring' | 'spread' = 'spread';
+  private bossAttackKind:
+    | 'ring'
+    | 'spread'
+    | 'missiles'
+    | 'spiral'
+    | 'shards'
+    | 'twin_rings'
+    | 'glide_charge'
+    | 'fireball'
+    | 'bull_charge'
+    | 'lava_ring'
+    | 'blink_ring'
+    | 'cosmic_spiral'
+    | 'cross_barrage' = 'spread';
+  private aimDirX = 1;
+  private aimDirY = 0;
   private orbiterShotIndex = 0;
   private slamCount = 0;
   private telegraphProgress = 0;
@@ -169,6 +184,26 @@ export class Enemy {
       case 'grinch_boss':
         this.w = 64;
         this.h = 68;
+        this.stompImmune = false;
+        break;
+      case 'mech_boss':
+        this.w = 68;
+        this.h = 68;
+        this.stompImmune = true;
+        break;
+      case 'frost_boss':
+        this.w = 64;
+        this.h = 66;
+        this.stompImmune = false;
+        break;
+      case 'magma_boss':
+        this.w = 70;
+        this.h = 68;
+        this.stompImmune = true;
+        break;
+      case 'void_boss':
+        this.w = 66;
+        this.h = 66;
         this.stompImmune = false;
         break;
       case 'orbiter':
@@ -443,6 +478,10 @@ export class Enemy {
     const dy = playerCy - this.centerY;
     const dist = Math.hypot(dx, dy);
     const dirToPlayer = normalize(dx, dy);
+    if (dist > 1) {
+      this.aimDirX = dirToPlayer.x;
+      this.aimDirY = dirToPlayer.y;
+    }
     const speedMult = this.chilled ? 0.65 : 1.0;
 
     if (this.hurtFlashTimer > 0) {
@@ -977,6 +1016,514 @@ export class Enemy {
         }
         break;
       }
+
+      case 'mech_boss': {
+        const enraged = this.hp < this.maxHp * 0.5;
+        this.aiTimer -= dt;
+        if (this.actionState === 'patrol') {
+          this.telegraphProgress = 0;
+          const speed = (enraged ? 98 : 74) * speedMult;
+          this.vx = dirToPlayer.x * speed;
+          this.vy = dirToPlayer.y * speed;
+          if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+
+          if (this.aiTimer <= 0) {
+            const pattern = this.bossPatternIndex % 3;
+            this.bossPatternIndex += 1;
+            if (pattern === 0) {
+              this.bossAttackKind = 'missiles';
+              this.actionState = 'windup';
+              this.aiTimer = enraged ? 0.36 : 0.5;
+              this.telegraphProgress = 0;
+              this.vx = 0;
+              this.vy = 0;
+            } else if (pattern === 1) {
+              this.leapDirX = dirToPlayer.x || this.facing;
+              this.leapDirY = dirToPlayer.y;
+              this.jumpTimer = 0;
+              this.jumpDuration = enraged ? 0.52 : 0.62;
+              this.actionState = 'leap';
+            } else {
+              this.bossAttackKind = 'spiral';
+              this.actionState = 'windup';
+              this.aiTimer = enraged ? 0.38 : 0.52;
+              this.telegraphProgress = 0;
+              this.vx = 0;
+              this.vy = 0;
+            }
+          }
+        } else if (this.actionState === 'windup') {
+          this.vx = 0;
+          this.vy = 0;
+          if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+          const windupDur =
+            this.bossAttackKind === 'missiles'
+              ? enraged ? 0.36 : 0.5
+              : enraged ? 0.38 : 0.52;
+          this.telegraphProgress = Math.min(1, 1 - Math.max(0, this.aiTimer) / windupDur);
+          if (this.aiTimer <= 0) {
+            if (this.bossAttackKind === 'missiles') {
+              const baseAngle = Math.atan2(dy, dx);
+              const perSide = enraged ? 4 : 3;
+              const speed = enraged ? 305 : 260;
+              const perpX = -Math.sin(baseAngle);
+              const perpY = Math.cos(baseAngle);
+              for (const side of [-1, 1] as const) {
+                const podX = this.centerX + perpX * side * 28;
+                const podY = this.centerY + perpY * side * 28 - 10;
+                for (let i = 0; i < perSide; i++) {
+                  const spread = (i - (perSide - 1) * 0.5) * 0.14 + side * 0.1;
+                  const a = baseAngle + spread;
+                  projectiles.push({
+                    x: podX + Math.cos(a) * 10,
+                    y: podY + Math.sin(a) * 10,
+                    vx: Math.cos(a) * (speed + i * 12),
+                    vy: Math.sin(a) * (speed + i * 12),
+                    radius: 7.5,
+                    damage: this.projectileDamage,
+                    color: i % 2 === 0 ? '#f97316' : '#38bdf8',
+                    shape: 'mech_missile',
+                  });
+                }
+              }
+              this.aiTimer = enraged ? 1.1 : 1.55;
+            } else {
+              const count = enraged ? 10 : 8;
+              const baseSpeed = enraged ? 260 : 220;
+              for (let i = 0; i < count; i++) {
+                const a = (i * Math.PI * 2) / count + this.animTime * 0.65;
+                const orbSpeed = baseSpeed + (i % 2) * 35;
+                projectiles.push({
+                  x: this.centerX + Math.cos(a) * 28,
+                  y: this.centerY + Math.sin(a) * 28,
+                  vx: Math.cos(a) * orbSpeed,
+                  vy: Math.sin(a) * orbSpeed,
+                  radius: 7.5,
+                  damage: this.projectileDamage,
+                  color: theme.projectile,
+                  shape: 'orb',
+                });
+              }
+              this.aiTimer = enraged ? 1.05 : 1.5;
+            }
+            this.telegraphProgress = 0;
+            this.actionState = 'patrol';
+          }
+        } else if (this.actionState === 'leap') {
+          this.jumpTimer += dt;
+          const progress = Math.min(1, this.jumpTimer / this.jumpDuration);
+          this.jumpZ = Math.sin(progress * Math.PI) * 68;
+          const leapSpeed = (enraged ? 265 : 210) * speedMult;
+          this.vx = this.leapDirX * leapSpeed;
+          this.vy = this.leapDirY * leapSpeed;
+
+          if (progress >= 1) {
+            this.jumpZ = 0;
+            landedShockwave = true;
+            const ringCount = enraged ? 8 : 6;
+            const orbSpeed = enraged ? 255 : 215;
+            for (let i = 0; i < ringCount; i++) {
+              const a = (i * Math.PI * 2) / ringCount;
+              projectiles.push({
+                x: this.centerX + Math.cos(a) * 28,
+                y: this.centerY + Math.sin(a) * 28,
+                vx: Math.cos(a) * orbSpeed,
+                vy: Math.sin(a) * orbSpeed,
+                radius: 7,
+                damage: this.projectileDamage,
+                color: i % 2 === 0 ? theme.projectile : '#38bdf8',
+                shape: 'orb',
+              });
+            }
+            this.actionState = 'patrol';
+            this.aiTimer = enraged ? 1.0 : 1.4;
+            this.vx = 0;
+            this.vy = 0;
+          }
+        }
+        break;
+      }
+
+      case 'frost_boss': {
+        const enraged = this.hp < this.maxHp * 0.5;
+        this.aiTimer -= dt;
+        if (this.actionState === 'patrol') {
+          this.telegraphProgress = 0;
+          const speed = (enraged ? 114 : 88) * speedMult;
+          this.vx = dirToPlayer.x * speed;
+          this.vy = dirToPlayer.y * speed;
+          if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+
+          if (this.aiTimer <= 0) {
+            const pattern = this.bossPatternIndex % 3;
+            this.bossPatternIndex += 1;
+            if (pattern === 0) {
+              this.bossAttackKind = 'shards';
+              this.actionState = 'windup';
+              this.aiTimer = enraged ? 0.32 : 0.46;
+              this.telegraphProgress = 0;
+              this.vx = 0;
+              this.vy = 0;
+            } else if (pattern === 1) {
+              this.bossAttackKind = 'twin_rings';
+              this.actionState = 'windup';
+              this.aiTimer = enraged ? 0.36 : 0.5;
+              this.telegraphProgress = 0;
+              this.vx = 0;
+              this.vy = 0;
+            } else {
+              this.bossAttackKind = 'glide_charge';
+              this.chargeDirX = dirToPlayer.x || this.facing;
+              this.chargeDirY = dirToPlayer.y;
+              this.facing = this.chargeDirX >= 0 ? 1 : -1;
+              this.actionState = 'windup';
+              this.aiTimer = enraged ? 0.38 : 0.52;
+              this.telegraphProgress = 0;
+              this.vx = 0;
+              this.vy = 0;
+            }
+          }
+        } else if (this.actionState === 'windup') {
+          this.vx = 0;
+          this.vy = 0;
+          if (this.bossAttackKind !== 'glide_charge' && Math.abs(dx) > 2) {
+            this.facing = dx >= 0 ? 1 : -1;
+          }
+          const windupDur =
+            this.bossAttackKind === 'shards'
+              ? enraged ? 0.32 : 0.46
+              : this.bossAttackKind === 'twin_rings'
+                ? enraged ? 0.36 : 0.5
+                : enraged ? 0.38 : 0.52;
+          this.telegraphProgress = Math.min(1, 1 - Math.max(0, this.aiTimer) / windupDur);
+          if (this.aiTimer <= 0) {
+            if (this.bossAttackKind === 'shards') {
+              const count = enraged ? 7 : 5;
+              const baseAngle = Math.atan2(dy, dx);
+              const step = enraged ? 0.16 : 0.2;
+              const speed = enraged ? 320 : 275;
+              for (let i = 0; i < count; i++) {
+                const a = baseAngle + (i - (count - 1) * 0.5) * step;
+                projectiles.push({
+                  x: this.centerX + Math.cos(a) * 26,
+                  y: this.centerY + Math.sin(a) * 26,
+                  vx: Math.cos(a) * speed,
+                  vy: Math.sin(a) * speed,
+                  radius: 7,
+                  damage: this.projectileDamage,
+                  color: i % 2 === 0 ? '#38bdf8' : '#bae6fd',
+                  shape: 'cryo_shard',
+                });
+              }
+              this.actionState = 'patrol';
+              this.aiTimer = enraged ? 1.05 : 1.5;
+            } else if (this.bossAttackKind === 'twin_rings') {
+              const ringCount = 8;
+              const outerSpeed = enraged ? 280 : 240;
+              const innerSpeed = enraged ? 225 : 185;
+              const outerBase = this.animTime * 0.5;
+              const innerBase = -this.animTime * 0.5 + Math.PI / ringCount;
+              for (let i = 0; i < ringCount; i++) {
+                const ao = outerBase + (i * Math.PI * 2) / ringCount;
+                projectiles.push({
+                  x: this.centerX + Math.cos(ao) * 28,
+                  y: this.centerY + Math.sin(ao) * 28,
+                  vx: Math.cos(ao) * outerSpeed,
+                  vy: Math.sin(ao) * outerSpeed,
+                  radius: 6.5,
+                  damage: this.projectileDamage,
+                  color: '#38bdf8',
+                  shape: 'cryo_shard',
+                });
+                const ai = innerBase + (i * Math.PI * 2) / ringCount;
+                projectiles.push({
+                  x: this.centerX + Math.cos(ai) * 22,
+                  y: this.centerY + Math.sin(ai) * 22,
+                  vx: Math.cos(ai) * innerSpeed,
+                  vy: Math.sin(ai) * innerSpeed,
+                  radius: 6.5,
+                  damage: this.projectileDamage,
+                  color: theme.projectile,
+                  shape: 'orb',
+                });
+              }
+              this.actionState = 'patrol';
+              this.aiTimer = enraged ? 1.15 : 1.6;
+            } else {
+              this.actionState = 'charge';
+              this.aiTimer = enraged ? 0.62 : 0.58;
+              this.vx = this.chargeDirX * (enraged ? 360 : 300) * speedMult;
+              this.vy = this.chargeDirY * (enraged ? 360 : 300) * speedMult;
+            }
+            this.telegraphProgress = 0;
+          }
+        } else if (this.actionState === 'charge') {
+          this.vx = this.chargeDirX * (enraged ? 360 : 300) * speedMult;
+          this.vy = this.chargeDirY * (enraged ? 360 : 300) * speedMult;
+          if (this.aiTimer <= 0) {
+            this.actionState = 'patrol';
+            this.aiTimer = enraged ? 1.0 : 1.45;
+            this.vx = 0;
+            this.vy = 0;
+          }
+        }
+        break;
+      }
+
+      case 'magma_boss': {
+        const enraged = this.hp < this.maxHp * 0.5;
+        this.aiTimer -= dt;
+        if (this.actionState === 'patrol') {
+          this.telegraphProgress = 0;
+          const speed = (enraged ? 96 : 72) * speedMult;
+          this.vx = dirToPlayer.x * speed;
+          this.vy = dirToPlayer.y * speed;
+          if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+
+          if (this.aiTimer <= 0) {
+            const pattern = this.bossPatternIndex % 3;
+            this.bossPatternIndex += 1;
+            if (pattern === 0) {
+              this.bossAttackKind = 'fireball';
+              this.actionState = 'windup';
+              this.aiTimer = enraged ? 0.36 : 0.5;
+              this.telegraphProgress = 0;
+              this.vx = 0;
+              this.vy = 0;
+            } else if (pattern === 1) {
+              this.bossAttackKind = 'bull_charge';
+              this.chargeDirX = dirToPlayer.x || this.facing;
+              this.chargeDirY = dirToPlayer.y;
+              this.facing = this.chargeDirX >= 0 ? 1 : -1;
+              this.actionState = 'windup';
+              this.aiTimer = enraged ? 0.44 : 0.6;
+              this.telegraphProgress = 0;
+              this.vx = 0;
+              this.vy = 0;
+            } else {
+              this.bossAttackKind = 'lava_ring';
+              this.actionState = 'windup';
+              this.aiTimer = enraged ? 0.38 : 0.52;
+              this.telegraphProgress = 0;
+              this.vx = 0;
+              this.vy = 0;
+            }
+          }
+        } else if (this.actionState === 'windup') {
+          this.vx = 0;
+          this.vy = 0;
+          if (this.bossAttackKind !== 'bull_charge' && Math.abs(dx) > 2) {
+            this.facing = dx >= 0 ? 1 : -1;
+          }
+          const windupDur =
+            this.bossAttackKind === 'fireball'
+              ? enraged ? 0.36 : 0.5
+              : this.bossAttackKind === 'bull_charge'
+                ? enraged ? 0.44 : 0.6
+                : enraged ? 0.38 : 0.52;
+          this.telegraphProgress = Math.min(1, 1 - Math.max(0, this.aiTimer) / windupDur);
+          if (this.aiTimer <= 0) {
+            if (this.bossAttackKind === 'fireball') {
+              const baseAngle = Math.atan2(dy, dx);
+              const offsets = enraged ? [-0.46, -0.23, 0, 0.23, 0.46] : [-0.28, 0, 0.28];
+              const speed = enraged ? 285 : 240;
+              const radius = enraged ? 10 : 9;
+              for (const offset of offsets) {
+                const a = baseAngle + offset;
+                projectiles.push({
+                  x: this.centerX + Math.cos(a) * 30,
+                  y: this.centerY + Math.sin(a) * 30,
+                  vx: Math.cos(a) * speed,
+                  vy: Math.sin(a) * speed,
+                  radius,
+                  damage: this.projectileDamage,
+                  color: '#f97316',
+                  shape: 'orb',
+                });
+              }
+              this.actionState = 'patrol';
+              this.aiTimer = enraged ? 1.05 : 1.5;
+            } else if (this.bossAttackKind === 'lava_ring') {
+              const count = enraged ? 12 : 8;
+              const speed = enraged ? 265 : 225;
+              for (let i = 0; i < count; i++) {
+                const a = (i * Math.PI * 2) / count + this.animTime * 0.35;
+                projectiles.push({
+                  x: this.centerX + Math.cos(a) * 30,
+                  y: this.centerY + Math.sin(a) * 30,
+                  vx: Math.cos(a) * speed,
+                  vy: Math.sin(a) * speed,
+                  radius: 8.5,
+                  damage: this.projectileDamage,
+                  color: i % 2 === 0 ? '#fb923c' : theme.projectile,
+                  shape: 'orb',
+                });
+              }
+              this.actionState = 'patrol';
+              this.aiTimer = enraged ? 1.1 : 1.55;
+            } else {
+              this.actionState = 'charge';
+              this.aiTimer = enraged ? 0.68 : 0.62;
+              this.vx = this.chargeDirX * (enraged ? 355 : 295) * speedMult;
+              this.vy = this.chargeDirY * (enraged ? 355 : 295) * speedMult;
+            }
+            this.telegraphProgress = 0;
+          }
+        } else if (this.actionState === 'charge') {
+          this.vx = this.chargeDirX * (enraged ? 355 : 295) * speedMult;
+          this.vy = this.chargeDirY * (enraged ? 355 : 295) * speedMult;
+          if (this.aiTimer <= 0) {
+            landedShockwave = true;
+            const count = enraged ? 8 : 5;
+            const speed = enraged ? 240 : 200;
+            for (let i = 0; i < count; i++) {
+              const a = (i * Math.PI * 2) / count;
+              projectiles.push({
+                x: this.centerX + Math.cos(a) * 28,
+                y: this.centerY + Math.sin(a) * 28,
+                vx: Math.cos(a) * speed,
+                vy: Math.sin(a) * speed,
+                radius: 7.5,
+                damage: this.projectileDamage,
+                color: i % 2 === 0 ? '#f97316' : theme.projectile,
+                shape: 'orb',
+              });
+            }
+            this.actionState = 'patrol';
+            this.aiTimer = enraged ? 1.0 : 1.45;
+            this.vx = 0;
+            this.vy = 0;
+          }
+        }
+        break;
+      }
+
+      case 'void_boss': {
+        const enraged = this.hp < this.maxHp * 0.5;
+        this.jumpZ = 10 + Math.sin(this.animTime * (enraged ? 5.8 : 3.8) + this.id) * 4;
+        this.aiTimer -= dt;
+        if (this.actionState === 'patrol') {
+          this.telegraphProgress = 0;
+          const speed = (enraged ? 104 : 80) * speedMult;
+          this.vx = dirToPlayer.x * speed;
+          this.vy = dirToPlayer.y * speed;
+          if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+
+          if (this.aiTimer <= 0) {
+            const pattern = this.bossPatternIndex % 3;
+            this.bossPatternIndex += 1;
+            if (pattern === 0) {
+              this.bossAttackKind = 'blink_ring';
+              this.aiTimer = enraged ? 0.3 : 0.44;
+            } else if (pattern === 1) {
+              this.bossAttackKind = 'cosmic_spiral';
+              this.aiTimer = enraged ? 0.34 : 0.48;
+            } else {
+              this.bossAttackKind = 'cross_barrage';
+              this.aiTimer = enraged ? 0.36 : 0.5;
+            }
+            this.actionState = 'windup';
+            this.telegraphProgress = 0;
+            this.vx = 0;
+            this.vy = 0;
+          }
+        } else if (this.actionState === 'windup') {
+          this.vx = 0;
+          this.vy = 0;
+          if (Math.abs(dx) > 2) this.facing = dx >= 0 ? 1 : -1;
+          const windupDur =
+            this.bossAttackKind === 'blink_ring'
+              ? enraged ? 0.3 : 0.44
+              : this.bossAttackKind === 'cosmic_spiral'
+                ? enraged ? 0.34 : 0.48
+                : enraged ? 0.36 : 0.5;
+          this.telegraphProgress = Math.min(1, 1 - Math.max(0, this.aiTimer) / windupDur);
+          if (this.aiTimer <= 0) {
+            if (this.bossAttackKind === 'blink_ring') {
+              const blinkPos = findWalkableSpawnAround(level, playerCx, playerCy, 120, 210);
+              this.x = blinkPos.x - this.w * 0.5;
+              this.y = blinkPos.y - this.h * 0.5;
+              const arrivalAim = normalize(playerCx - this.centerX, playerCy - this.centerY);
+              if (Math.hypot(playerCx - this.centerX, playerCy - this.centerY) > 1) {
+                this.aimDirX = arrivalAim.x;
+                this.aimDirY = arrivalAim.y;
+                this.facing = arrivalAim.x >= 0 ? 1 : -1;
+              }
+              const count = enraged ? 8 : 6;
+              const speed = enraged ? 265 : 220;
+              for (let i = 0; i < count; i++) {
+                const a = (i * Math.PI * 2) / count;
+                projectiles.push({
+                  x: this.centerX + Math.cos(a) * 28,
+                  y: this.centerY + Math.sin(a) * 28,
+                  vx: Math.cos(a) * speed,
+                  vy: Math.sin(a) * speed,
+                  radius: 7.5,
+                  damage: this.projectileDamage,
+                  color: i % 2 === 0 ? '#c084fc' : theme.projectile,
+                  shape: 'orb',
+                });
+              }
+              this.aiTimer = enraged ? 1.05 : 1.5;
+            } else if (this.bossAttackKind === 'cosmic_spiral') {
+              const count = enraged ? 10 : 8;
+              const fastSpeed = enraged ? 265 : 225;
+              const slowSpeed = enraged ? 205 : 170;
+              for (let i = 0; i < count; i++) {
+                const staggered = i % 2 === 1;
+                const a = (i * Math.PI * 2) / count + this.animTime * 0.55 + (staggered ? 0.14 : 0);
+                const speed = staggered ? slowSpeed : fastSpeed;
+                projectiles.push({
+                  x: this.centerX + Math.cos(a) * 26,
+                  y: this.centerY + Math.sin(a) * 26,
+                  vx: Math.cos(a) * speed,
+                  vy: Math.sin(a) * speed,
+                  radius: 7,
+                  damage: this.projectileDamage,
+                  color: staggered ? '#c084fc' : theme.projectile,
+                  shape: 'orb',
+                });
+              }
+              this.aiTimer = enraged ? 1.05 : 1.5;
+            } else {
+              const baseAngle = Math.atan2(dy, dx);
+              const layers = enraged ? 2 : 1;
+              for (let layer = 0; layer < layers; layer++) {
+                const cardinalSpeed = (enraged ? 295 : 250) - layer * 50;
+                const diagonalSpeed = (enraged ? 245 : 205) - layer * 40;
+                for (let i = 0; i < 4; i++) {
+                  const ca = baseAngle + i * (Math.PI * 0.5);
+                  projectiles.push({
+                    x: this.centerX + Math.cos(ca) * (28 + layer * 10),
+                    y: this.centerY + Math.sin(ca) * (28 + layer * 10),
+                    vx: Math.cos(ca) * cardinalSpeed,
+                    vy: Math.sin(ca) * cardinalSpeed,
+                    radius: 7.5,
+                    damage: this.projectileDamage,
+                    color: theme.projectile,
+                    shape: 'orb',
+                  });
+                  const da = baseAngle + Math.PI * 0.25 + i * (Math.PI * 0.5);
+                  projectiles.push({
+                    x: this.centerX + Math.cos(da) * (26 + layer * 10),
+                    y: this.centerY + Math.sin(da) * (26 + layer * 10),
+                    vx: Math.cos(da) * diagonalSpeed,
+                    vy: Math.sin(da) * diagonalSpeed,
+                    radius: 6.5,
+                    damage: this.projectileDamage,
+                    color: '#c084fc',
+                    shape: 'orb',
+                  });
+                }
+              }
+              this.aiTimer = enraged ? 1.15 : 1.6;
+            }
+            this.telegraphProgress = 0;
+            this.actionState = 'patrol';
+          }
+        }
+        break;
+      }
     }
 
     if (!this.dead) {
@@ -984,12 +1531,39 @@ export class Enemy {
       moveHitWall = move.hitX || move.hitY;
 
       if (
-        (this.kind === 'charger' || this.kind === 'phantom') &&
+        (this.kind === 'charger' ||
+          this.kind === 'phantom' ||
+          this.kind === 'frost_boss' ||
+          this.kind === 'magma_boss') &&
         this.actionState === 'charge' &&
         moveHitWall
       ) {
+        if (this.kind === 'magma_boss') {
+          const enraged = this.hp < this.maxHp * 0.5;
+          landedShockwave = true;
+          const count = enraged ? 8 : 5;
+          const speed = enraged ? 240 : 200;
+          for (let i = 0; i < count; i++) {
+            const a = (i * Math.PI * 2) / count;
+            projectiles.push({
+              x: this.centerX + Math.cos(a) * 28,
+              y: this.centerY + Math.sin(a) * 28,
+              vx: Math.cos(a) * speed,
+              vy: Math.sin(a) * speed,
+              radius: 7.5,
+              damage: this.projectileDamage,
+              color: i % 2 === 0 ? '#f97316' : theme.projectile,
+              shape: 'orb',
+            });
+          }
+        }
         this.actionState = 'patrol';
-        this.aiTimer = this.kind === 'phantom' ? 1.45 : 1.1;
+        this.aiTimer =
+          this.kind === 'phantom'
+            ? 1.45
+            : this.kind === 'magma_boss'
+              ? 1.15
+              : 1.1;
         this.vx = 0;
         this.vy = 0;
       }
@@ -1085,6 +1659,28 @@ export class Enemy {
       ctx.restore();
     }
 
+    // Boss glide/bull-charge telegraph aim line
+    if (
+      ((this.kind === 'frost_boss' && this.bossAttackKind === 'glide_charge') ||
+        (this.kind === 'magma_boss' && this.bossAttackKind === 'bull_charge')) &&
+      this.actionState === 'windup'
+    ) {
+      ctx.save();
+      const pulse = 0.6 + Math.sin(this.animTime * 30) * 0.3;
+      ctx.strokeStyle =
+        this.kind === 'frost_boss'
+          ? `rgba(56, 189, 248, ${pulse.toFixed(3)})`
+          : `rgba(249, 115, 22, ${pulse.toFixed(3)})`;
+      ctx.lineWidth = 4;
+      ctx.setLineDash([12, 8]);
+      ctx.beginPath();
+      ctx.moveTo(this.centerX, this.centerY);
+      ctx.lineTo(this.centerX + this.chargeDirX * 260, this.centerY + this.chargeDirY * 260);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.translate(cx, bottomY - this.jumpZ);
     ctx.scale(this.facing, 1);
@@ -1101,6 +1697,14 @@ export class Enemy {
       this.renderBoss(ctx, flash, theme);
     } else if (this.kind === 'grinch_boss') {
       this.renderGrinchBoss(ctx, flash, theme);
+    } else if (this.kind === 'mech_boss') {
+      this.renderMechBoss(ctx, flash, theme);
+    } else if (this.kind === 'frost_boss') {
+      this.renderFrostBoss(ctx, flash, theme);
+    } else if (this.kind === 'magma_boss') {
+      this.renderMagmaBoss(ctx, flash, theme);
+    } else if (this.kind === 'void_boss') {
+      this.renderVoidBoss(ctx, flash, theme);
     } else if (this.kind === 'orbiter') {
       this.renderOrbiter(ctx, flash, theme);
     } else if (this.kind === 'bulwark') {
@@ -3289,6 +3893,691 @@ export class Enemy {
       withHolly: true,
       flash,
       pomScale: 1.15,
+    });
+  }
+
+  private renderMechBoss(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
+    const enraged = this.hp < this.maxHp * 0.5;
+    const windup = this.actionState === 'windup';
+    const leaping = this.actionState === 'leap';
+    const bob = Math.sin(this.animTime * (enraged ? 8 : 4.5)) * (enraged ? 2.4 : 1.5);
+    const step = leaping ? 3 : Math.sin(this.animTime * (enraged ? 11 : 6.2)) * 2.2;
+
+    // Enraged overload aura
+    if (enraged) {
+      const auraR = 58 + Math.sin(this.animTime * 16) * 5;
+      const aura = ctx.createRadialGradient(0, -34 + bob, 14, 0, -34 + bob, auraR);
+      aura.addColorStop(0, 'rgba(249, 115, 22, 0.42)');
+      aura.addColorStop(0.55, 'rgba(239, 68, 68, 0.24)');
+      aura.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, -34 + bob, auraR, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (windup) {
+      const glow = ctx.createRadialGradient(0, -34 + bob, 10, 0, -34 + bob, 44);
+      glow.addColorStop(0, hexToRgba(theme.projectile, 0.32));
+      glow.addColorStop(1, hexToRgba(theme.projectile, 0));
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, -34 + bob, 44, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Twin jetpack thruster flames behind torso
+    const flameLen = (leaping ? 24 : enraged ? 16 : 11) + Math.sin(this.animTime * 32) * 4;
+    for (const tx of [-20, 20]) {
+      ctx.fillStyle = '#334155';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      roundRectPath(ctx, tx - 5, -42 + bob, 10, 18, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = enraged ? '#ef4444' : '#f97316';
+      ctx.beginPath();
+      ctx.moveTo(tx - 4.5, -24 + bob);
+      ctx.lineTo(tx, -24 + bob + flameLen);
+      ctx.lineTo(tx + 4.5, -24 + bob);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(tx - 2.3, -24 + bob);
+      ctx.lineTo(tx, -24 + bob + flameLen * 0.62);
+      ctx.lineTo(tx + 2.3, -24 + bob);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Articulated armored legs & hydraulic boots
+    ctx.fillStyle = flash ? '#e2e8f0' : '#334155';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    roundRectPath(ctx, -18 + step * 0.5, -16, 13, 14, 2.5);
+    roundRectPath(ctx, 5 - step * 0.5, -16, 13, 14, 2.5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = flash ? '#f8fafc' : '#475569';
+    ctx.beginPath();
+    roundRectPath(ctx, -20 + step * 0.5, -6, 17, 6, 2);
+    roundRectPath(ctx, 3 - step * 0.5, -6, 17, 6, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Articulated shoulders & twin shoulder missile pods
+    for (const side of [-1, 1] as const) {
+      const podX = side < 0 ? -36 : 19;
+      ctx.fillStyle = flash ? '#f8fafc' : '#334155';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      roundRectPath(ctx, podX, -58 + bob, 17, 19, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Biome trim stripe on shoulder pod
+      ctx.fillStyle = flash ? '#ffffff' : theme.accent.trim;
+      ctx.fillRect(podX + 2, -55 + bob, 13, 2.5);
+
+      // Exposed warhead tips inside pod
+      const warheadColor = windup || enraged ? '#f97316' : '#38bdf8';
+      for (let row = 0; row < 2; row++) {
+        for (let col = 0; col < 2; col++) {
+          ctx.fillStyle = (row + col) % 2 === 0 ? warheadColor : '#f97316';
+          ctx.beginPath();
+          ctx.arc(podX + 5.2 + col * 6.5, -48.5 + bob + row * 6, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Heavy titanium armored torso
+    const torsoGrad = ctx.createLinearGradient(-22, -52 + bob, 22, -12 + bob);
+    if (flash) {
+      torsoGrad.addColorStop(0, '#ffffff');
+      torsoGrad.addColorStop(1, '#cbd5e1');
+    } else {
+      torsoGrad.addColorStop(0, '#94a3b8');
+      torsoGrad.addColorStop(0.45, '#475569');
+      torsoGrad.addColorStop(1, '#334155');
+    }
+    ctx.fillStyle = torsoGrad;
+    ctx.strokeStyle = flash ? '#ffffff' : '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    roundRectPath(ctx, -23, -52 + bob, 46, 39, [7, 7, 5, 5]);
+    ctx.fill();
+    ctx.stroke();
+
+    // Biome accent chest armor band & riveted steel plates
+    ctx.fillStyle = flash ? '#ffffff' : theme.primary.mid;
+    ctx.fillRect(-20, -49 + bob, 40, 4.5);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    roundRectPath(ctx, -18, -42 + bob, 36, 24, 4);
+    ctx.stroke();
+
+    const rivets: [number, number][] = [
+      [-19, -46 + bob],
+      [19, -46 + bob],
+      [-19, -18 + bob],
+      [19, -18 + bob],
+    ];
+    ctx.fillStyle = '#e2e8f0';
+    for (const [rx, ry] of rivets) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Spinning central reactor core
+    const coreY = -30 + bob;
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(0, coreY, 10.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(0, coreY);
+    ctx.rotate(this.animTime * (enraged ? 7 : 3.2));
+    ctx.strokeStyle = enraged ? '#f97316' : theme.projectile;
+    ctx.lineWidth = 2.2;
+    for (let i = 0; i < 3; i++) {
+      const a = (i * Math.PI * 2) / 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * 9, Math.sin(a) * 9);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.fillStyle = enraged ? '#ef4444' : theme.glow.bright;
+    ctx.beginPath();
+    ctx.arc(0, coreY, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-1.4, coreY - 1.4, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Heavy hydraulic arms
+    for (const side of [-1, 1] as const) {
+      const armX = side < 0 ? -30 : 21;
+      const swing = Math.sin(this.animTime * 6 + side) * 2;
+      ctx.fillStyle = flash ? '#e2e8f0' : '#475569';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      roundRectPath(ctx, armX, -38 + bob + swing, 9, 20, 3);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Armored mech head & scanning red-cyan optic visor
+    ctx.fillStyle = flash ? '#ffffff' : '#64748b';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    roundRectPath(ctx, -16, -68 + bob, 32, 17, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    roundRectPath(ctx, -12, -62.5 + bob, 24, 6.5, 2);
+    ctx.fill();
+
+    // Horizontal scanning beam inside visor
+    const scanX = Math.sin(this.animTime * (enraged ? 9 : 4.5)) * 7;
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(-11, -60.5 + bob, 22, 2.5);
+    ctx.fillStyle = enraged ? '#ef4444' : '#f97316';
+    ctx.beginPath();
+    roundRectPath(ctx, scanX - 4.5, -61.5 + bob, 9, 4.5, 1.5);
+    ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(scanX, -59.2 + bob, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Mini welded festive Santa hat perched on mech head
+    drawSantaHat(ctx, {
+      x: -1,
+      y: -67 + bob,
+      width: 24,
+      height: 18,
+      tilt: 0.14,
+      droop: Math.sin(this.animTime * 5) * 2.2,
+      flash,
+      pomScale: 0.9,
+    });
+  }
+
+  private renderFrostBoss(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
+    const enraged = this.hp < this.maxHp * 0.5;
+    const windup = this.actionState === 'windup';
+    const bob = Math.sin(this.animTime * (enraged ? 7.2 : 3.8)) * (enraged ? 3 : 2.1);
+
+    // Enraged blizzard aura
+    if (enraged || windup) {
+      const auraR = enraged ? 58 + Math.sin(this.animTime * 14) * 5 : 46;
+      const aura = ctx.createRadialGradient(0, -34 + bob, 12, 0, -34 + bob, auraR);
+      aura.addColorStop(0, enraged ? 'rgba(186, 230, 253, 0.45)' : 'rgba(56, 189, 248, 0.32)');
+      aura.addColorStop(0.6, 'rgba(2, 132, 199, 0.22)');
+      aura.addColorStop(1, 'rgba(2, 132, 199, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, -34 + bob, auraR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Flowing royal frost cloak
+    const cloakWave = Math.sin(this.animTime * (enraged ? 9 : 5)) * 4;
+    const cloakGrad = ctx.createLinearGradient(-18, -50 + bob, -40, 0);
+    if (flash) {
+      cloakGrad.addColorStop(0, '#ffffff');
+      cloakGrad.addColorStop(1, '#e0f2fe');
+    } else {
+      cloakGrad.addColorStop(0, '#0284c7');
+      cloakGrad.addColorStop(0.6, '#0369a1');
+      cloakGrad.addColorStop(1, '#0c4a6e');
+    }
+    ctx.fillStyle = cloakGrad;
+    ctx.beginPath();
+    ctx.moveTo(-16, -48 + bob);
+    ctx.quadraticCurveTo(-36, -28 + bob, -38 + cloakWave * 0.4, -4 + cloakWave * 0.4);
+    ctx.lineTo(-22, -9 + cloakWave * 0.3);
+    ctx.lineTo(-10, -2);
+    ctx.lineTo(14, -3);
+    ctx.lineTo(28 + cloakWave * 0.3, -6 - cloakWave * 0.3);
+    ctx.quadraticCurveTo(30, -28 + bob, 16, -48 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = flash ? '#ffffff' : theme.accent.trim;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Crystalline sovereign body/gown
+    const bodyGrad = ctx.createLinearGradient(-18, -56 + bob, 18, -4);
+    if (flash) {
+      bodyGrad.addColorStop(0, '#ffffff');
+      bodyGrad.addColorStop(1, '#e0f2fe');
+    } else {
+      bodyGrad.addColorStop(0, '#f0f9ff');
+      bodyGrad.addColorStop(0.45, '#7dd3fc');
+      bodyGrad.addColorStop(1, '#0284c7');
+    }
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = flash ? '#ffffff' : '#0369a1';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -54 + bob);
+    ctx.lineTo(18, -40 + bob);
+    ctx.lineTo(23, -8 + bob * 0.3);
+    ctx.lineTo(0, -2);
+    ctx.lineTo(-23, -8 + bob * 0.3);
+    ctx.lineTo(-18, -40 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing frost core with biome accent glint
+    const coreY = -30 + bob;
+    ctx.fillStyle = enraged ? '#e0f2fe' : theme.projectile;
+    ctx.strokeStyle = '#f0f9ff';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, coreY - 9);
+    ctx.lineTo(7, coreY);
+    ctx.lineTo(0, coreY + 9);
+    ctx.lineTo(-7, coreY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, coreY, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crystalline head & sovereign eyes
+    ctx.fillStyle = flash ? '#ffffff' : '#f0f9ff';
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, -52 + bob, 13.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Jagged ice crown horns
+    ctx.fillStyle = flash ? '#ffffff' : '#7dd3fc';
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-14, -58 + bob);
+    ctx.lineTo(-20, -78 + bob);
+    ctx.lineTo(-7, -64 + bob);
+    ctx.lineTo(0, -83 + bob);
+    ctx.lineTo(7, -64 + bob);
+    ctx.lineTo(20, -78 + bob);
+    ctx.lineTo(14, -58 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Piercing frost eyes
+    ctx.fillStyle = enraged ? '#38bdf8' : '#0284c7';
+    ctx.beginPath();
+    ctx.moveTo(-6, -54 + bob);
+    ctx.lineTo(-1, -51.5 + bob);
+    ctx.lineTo(-6, -49.5 + bob);
+    ctx.closePath();
+    ctx.moveTo(10, -54 + bob);
+    ctx.lineTo(4, -51.5 + bob);
+    ctx.lineTo(10, -49.5 + bob);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-3.5, -51.7 + bob, 1.2, 0, Math.PI * 2);
+    ctx.arc(7.5, -51.7 + bob, 1.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 4 orbiting ice crystal shards
+    for (let i = 0; i < 4; i++) {
+      const a = this.animTime * (enraged ? 3.8 : 2.3) + (i * Math.PI * 2) / 4;
+      const sx = Math.cos(a) * 34;
+      const sy = -34 + bob + Math.sin(a) * 16;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(a + Math.PI * 0.5);
+      ctx.fillStyle = i % 2 === 0 ? '#7dd3fc' : '#f0f9ff';
+      ctx.strokeStyle = i % 2 === 0 ? '#0284c7' : theme.projectile;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(0, -8);
+      ctx.lineTo(4.2, 0);
+      ctx.lineTo(0, 8);
+      ctx.lineTo(-4.2, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Festive frost-trimmed Santa hat with holly accent
+    drawSantaHat(ctx, {
+      x: 1,
+      y: -63 + bob,
+      width: 24,
+      height: 18,
+      tilt: -0.14,
+      droop: Math.sin(this.animTime * 4.2) * 2.5,
+      withHolly: true,
+      flash,
+      pomScale: 0.9,
+    });
+  }
+
+  private renderMagmaBoss(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
+    const enraged = this.hp < this.maxHp * 0.5;
+    const windup = this.actionState === 'windup';
+    const charging = this.actionState === 'charge';
+    const bob = Math.sin(this.animTime * (enraged ? 7.8 : 4.2)) * (enraged ? 2.6 : 1.7);
+    const step = charging ? 3 : Math.sin(this.animTime * (enraged ? 10 : 6)) * 2;
+
+    // Enraged superheated corona
+    if (enraged || windup || charging) {
+      const auraR = enraged ? 60 + Math.sin(this.animTime * 15) * 6 : 48;
+      const aura = ctx.createRadialGradient(0, -34 + bob, 14, 0, -34 + bob, auraR);
+      aura.addColorStop(0, 'rgba(250, 204, 21, 0.36)');
+      aura.addColorStop(0.55, 'rgba(249, 115, 22, 0.30)');
+      aura.addColorStop(1, 'rgba(28, 25, 23, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, -34 + bob, auraR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Rising ember sparks
+    for (let i = 0; i < 4; i++) {
+      const pt = (this.animTime * (enraged ? 1.5 : 0.9) + i * 0.27) % 1;
+      const ex = Math.sin(i * 2.3 + this.animTime * 2.5) * 24;
+      const ey = -12 - pt * 66;
+      ctx.fillStyle = i % 2 === 0 ? '#facc15' : '#f97316';
+      ctx.globalAlpha = 1 - pt;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 2.2 * (1 - pt * 0.4), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Obsidian legs & feet
+    ctx.fillStyle = flash ? '#e7e5e4' : '#1c1917';
+    ctx.strokeStyle = '#44403c';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    roundRectPath(ctx, -21 + step * 0.5, -14, 15, 14, 3);
+    roundRectPath(ctx, 6 - step * 0.5, -14, 15, 14, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Twin massive molten hammer fists
+    const fistLift = windup ? -14 : charging ? 4 : Math.sin(this.animTime * 5) * 3;
+    for (const side of [-1, 1] as const) {
+      const fx = side < 0 ? -42 : 24;
+      const fy = -34 + bob + fistLift;
+      ctx.fillStyle = flash ? '#fafaf9' : '#44403c';
+      ctx.strokeStyle = '#1c1917';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      roundRectPath(ctx, fx, fy, 18, 22, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Molten striking face glow
+      ctx.fillStyle = enraged ? '#facc15' : '#f97316';
+      ctx.fillRect(fx + 2, fy + 16, 14, 4);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(fx + 4, fy + 7, 10, 3);
+    }
+
+    // Cracked obsidian titan torso
+    const torsoGrad = ctx.createLinearGradient(-26, -54 + bob, 26, -8 + bob);
+    if (flash) {
+      torsoGrad.addColorStop(0, '#ffffff');
+      torsoGrad.addColorStop(1, '#fed7aa');
+    } else {
+      torsoGrad.addColorStop(0, '#44403c');
+      torsoGrad.addColorStop(0.5, '#292524');
+      torsoGrad.addColorStop(1, '#1c1917');
+    }
+    ctx.fillStyle = torsoGrad;
+    ctx.strokeStyle = flash ? '#ffffff' : '#0c0a09';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    roundRectPath(ctx, -27, -54 + bob, 54, 42, [10, 10, 6, 6]);
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing pulsing lava fissures across chest & biome accent glow
+    ctx.strokeStyle = enraged ? '#facc15' : '#f97316';
+    ctx.lineWidth = enraged ? 3 : 2.3;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-18, -46 + bob);
+    ctx.lineTo(-8, -34 + bob);
+    ctx.lineTo(-14, -18 + bob);
+    ctx.moveTo(16, -46 + bob);
+    ctx.lineTo(8, -32 + bob);
+    ctx.lineTo(15, -18 + bob);
+    ctx.stroke();
+
+    // Furnace core ring tinted by biome projectile color
+    const coreY = -31 + bob;
+    ctx.fillStyle = '#f97316';
+    ctx.strokeStyle = theme.projectile;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, coreY, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(0, coreY, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Horned obsidian head & blazing furnace visor eyes
+    ctx.fillStyle = flash ? '#ffffff' : '#292524';
+    ctx.strokeStyle = '#1c1917';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    roundRectPath(ctx, -16, -68 + bob, 32, 18, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Curved volcanic horns
+    ctx.fillStyle = flash ? '#fed7aa' : '#44403c';
+    ctx.beginPath();
+    ctx.moveTo(-14, -66 + bob);
+    ctx.lineTo(-24, -78 + bob);
+    ctx.lineTo(-8, -68 + bob);
+    ctx.closePath();
+    ctx.moveTo(14, -66 + bob);
+    ctx.lineTo(24, -78 + bob);
+    ctx.lineTo(8, -68 + bob);
+    ctx.closePath();
+    ctx.fill();
+
+    // Blazing furnace eyes
+    ctx.fillStyle = '#1c1917';
+    ctx.beginPath();
+    roundRectPath(ctx, -12, -62 + bob, 24, 6.5, 2);
+    ctx.fill();
+    ctx.fillStyle = enraged ? '#fef08a' : '#f97316';
+    ctx.fillRect(-10, -60.5 + bob, 8, 3.5);
+    ctx.fillRect(2, -60.5 + bob, 8, 3.5);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(-8, -60 + bob, 4, 2.2);
+    ctx.fillRect(4, -60 + bob, 4, 2.2);
+
+    // Tiny fire-proof Santa cap perched atop volcanic helm
+    drawSantaHat(ctx, {
+      x: 0,
+      y: -67 + bob,
+      width: 24,
+      height: 17,
+      tilt: -0.14,
+      droop: Math.sin(this.animTime * 4.8) * 2,
+      flash,
+      pomScale: 0.9,
+    });
+  }
+
+  private renderVoidBoss(
+    ctx: CanvasRenderingContext2D,
+    flash: boolean,
+    theme: EnemyBiomeTheme,
+  ): void {
+    const enraged = this.hp < this.maxHp * 0.5;
+    const windup = this.actionState === 'windup';
+    const cy = -36 + Math.sin(this.animTime * (enraged ? 7 : 4)) * 2.5;
+
+    // Outer cosmic distortion aura
+    const auraR = enraged ? 62 + Math.sin(this.animTime * 14) * 5 : windup ? 52 : 46;
+    const aura = ctx.createRadialGradient(0, cy, 12, 0, cy, auraR);
+    aura.addColorStop(0, enraged ? 'rgba(232, 121, 249, 0.4)' : 'rgba(76, 29, 149, 0.36)');
+    aura.addColorStop(0.55, hexToRgba(theme.projectile, 0.22));
+    aura.addColorStop(1, 'rgba(30, 27, 75, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, cy, auraR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotating violet-gold geometric halo rings
+    ctx.save();
+    ctx.translate(0, cy);
+    ctx.rotate(this.animTime * (enraged ? 2.4 : 1.3));
+    ctx.strokeStyle = flash ? '#ffffff' : '#facc15';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 38, 22, 0.35, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(0, cy);
+    ctx.rotate(-this.animTime * (enraged ? 2.8 : 1.6));
+    ctx.strokeStyle = flash ? '#ffffff' : '#c084fc';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 34, 34, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // 4 orbiting void-crystal tendrils
+    for (let i = 0; i < 4; i++) {
+      const a = this.animTime * (enraged ? 3.2 : 1.9) + (i * Math.PI * 2) / 4;
+      const tx = Math.cos(a) * 32;
+      const ty = cy + Math.sin(a) * 24;
+      ctx.strokeStyle = flash ? '#ffffff' : '#4c1d95';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 18, cy + Math.sin(a) * 14);
+      ctx.quadraticCurveTo(tx * 0.72, cy + (ty - cy) * 1.18, tx, ty);
+      ctx.stroke();
+
+      ctx.fillStyle = i % 2 === 0 ? '#c084fc' : theme.projectile;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty - 6);
+      ctx.lineTo(tx + 4.5, ty);
+      ctx.lineTo(tx, ty + 6);
+      ctx.lineTo(tx - 4.5, ty);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Cosmic eye sphere shell
+    const shellGrad = ctx.createRadialGradient(-8, cy - 8, 4, 0, cy, 27);
+    if (flash) {
+      shellGrad.addColorStop(0, '#ffffff');
+      shellGrad.addColorStop(1, '#e9d5ff');
+    } else {
+      shellGrad.addColorStop(0, '#4c1d95');
+      shellGrad.addColorStop(0.65, '#1e1b4b');
+      shellGrad.addColorStop(1, '#09030f');
+    }
+    ctx.fillStyle = shellGrad;
+    ctx.strokeStyle = flash ? '#ffffff' : theme.accent.trim;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, cy, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner bright sclera disk
+    ctx.fillStyle = flash ? '#ffffff' : '#f5f3ff';
+    ctx.beginPath();
+    ctx.ellipse(0, cy, 19, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Player-tracking crimson-violet iris (compensate horizontal ctx.scale(this.facing, 1))
+    const lookX = this.aimDirX * this.facing * 7;
+    const lookY = this.aimDirY * 4.5;
+    ctx.fillStyle = enraged ? '#e11d48' : '#7e22ce';
+    ctx.beginPath();
+    ctx.arc(lookX, cy + lookY, 8.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = enraged ? '#f43f5e' : '#c084fc';
+    ctx.beginPath();
+    ctx.arc(lookX, cy + lookY, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Slit void pupil
+    ctx.fillStyle = '#09030f';
+    ctx.beginPath();
+    ctx.ellipse(lookX, cy + lookY, 2.2, 6.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cosmic star highlight glint
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(lookX - 2.6, cy + lookY - 2.6, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tiny tilted cosmic Santa hat
+    drawSantaHat(ctx, {
+      x: 4,
+      y: cy - 24,
+      width: 24,
+      height: 18,
+      tilt: 0.22,
+      droop: Math.sin(this.animTime * 4.6) * 2.5,
+      flash,
+      pomScale: 0.9,
     });
   }
 }

@@ -74,6 +74,7 @@ export function applyRemoteInputFrame(
   if (flags.weaponWhip) input.pressVirtualAction('weaponWhip');
   if (flags.weaponHammer) input.pressVirtualAction('weaponHammer');
   if (flags.weaponBoomerang) input.pressVirtualAction('weaponBoomerang');
+  if (flags.ultimate) input.pressVirtualAction('ultimate');
 }
 
 export function getCoopSpawnPositions(baseSpawn: Vec2, count: number): Vec2[] {

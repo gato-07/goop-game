@@ -178,6 +178,10 @@ describe('CharacterSelectController', () => {
       'Black Hole',
       'Grito Orko',
       'Torreta Automática',
+      '[R] Danza Umbría',
+      '[R] Supernova Astral',
+      '[R] Furia Titánica',
+      '[R] Fortaleza Orbital',
       'EMPEZAR PARTIDA',
       'VOLVER',
     ];

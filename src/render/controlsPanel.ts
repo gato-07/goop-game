@@ -17,6 +17,7 @@ export const PC_CONTROLS_MAP: readonly ControlsMappingEntry[] = [
   { action: 'Cambiar Arma', keys: 'Q / Tab / 1–4', accent: '#fb923c' },
   { action: 'Pausa / Menú', keys: 'P / Esc', accent: '#94a3b8' },
   { action: 'Silenciar Audio', keys: 'M', accent: '#f472b6' },
+  { action: 'Definitiva', keys: 'R', accent: '#facc15' },
 ];
 
 export interface ControlsHitRect {
@@ -79,7 +80,7 @@ export function getControlsPanelLayout(
 ): { x: number; y: number; w: number; h: number } {
   const w = Math.min(620, Math.max(300, viewW - 32));
   const maxH = Math.max(250, viewH - 28);
-  const desiredH = viewH < 400 ? Math.min(340, maxH) : 390;
+  const desiredH = viewH < 400 ? Math.min(340, maxH) : 430;
   const h = Math.min(desiredH, maxH);
   const x = Math.floor((viewW - w) / 2);
   const minY = 14;
@@ -165,10 +166,10 @@ export function renderControlsPanel(
   ctx.lineTo(panel.x + panel.w - 24, dividerY);
   ctx.stroke();
 
-  // 2-column keycap grid (5 paired rows)
+  // 2-column keycap grid (6 rows, odd last entry centered)
   const padX = panel.w < 380 ? 12 : veryCompact ? 14 : 20;
   const colGap = veryCompact ? 8 : 12;
-  const rowGap = veryCompact ? 4 : compact ? 5 : 7;
+  const rowGap = veryCompact ? 3 : compact ? 3 : 7;
   const innerX = panel.x + padX;
   const innerW = panel.w - padX * 2;
   const colW = Math.floor((innerW - colGap) / 2);
@@ -181,9 +182,9 @@ export function renderControlsPanel(
   const gridH = Math.max(numRows * 26, gridBottom - gridTop);
   const cellH = Math.floor((gridH - rowGap * (numRows - 1)) / numRows);
 
-  const actionFontPx = veryCompact ? 9.5 : compact ? 10.5 : 11.5;
-  const keyFontPx = veryCompact ? 8.5 : compact ? 9.5 : 10.5;
-  const keyPillH = veryCompact ? 14 : compact ? 16 : 19;
+  const actionFontPx = veryCompact ? 9 : compact ? 9.5 : 11.5;
+  const keyFontPx = veryCompact ? 8.5 : compact ? 9 : 10.5;
+  const keyPillH = veryCompact ? 13 : compact ? 15 : 19;
 
   for (let i = 0; i < PC_CONTROLS_MAP.length; i += 1) {
     const entry = PC_CONTROLS_MAP[i];
@@ -210,15 +211,7 @@ export function renderControlsPanel(
     // Subtle accent bar on left edge
     fillRoundedRect(ctx, cellX + 4, cellY + 5, 3, Math.max(8, cellH - 10), 1.5, accent);
 
-    // Action label (top line inside cell)
-    const actionY = cellY + Math.max(8, Math.floor(cellH * 0.31));
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.font = `700 ${actionFontPx}px ${FONT_FAMILY}`;
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillText(entry.action, cellX + 12, actionY);
-
-    // Keycap badge (bottom line inside cell)
+    // Keycap badge position (bottom line inside cell)
     const maxPillW = Math.max(40, colW - 20);
     const estTextW = entry.keys.length * (keyFontPx * 0.62) + 14;
     const pillW = Math.min(maxPillW, Math.max(38, Math.round(estTextW)));
@@ -227,6 +220,14 @@ export function renderControlsPanel(
       cellY + cellH - keyPillH - 3,
       cellY + Math.floor(cellH * 0.5),
     );
+
+    // Action label (centered above keycap badge)
+    const actionY = cellY + Math.max(6, Math.floor((pillY - cellY) / 2));
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 ${actionFontPx}px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(entry.action, cellX + 12, actionY);
 
     fillRoundedRect(
       ctx,

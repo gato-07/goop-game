@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { isBossEnemyKind, type EnemyKind, type WaveDefinition } from '../../engine/types';
 import {
-  ACTIVE_ENDLESS_BOSS_KIND,
+  BOSS_ROTATION,
   RED_BOSS_ORB_CHANCE_BOSS_ARENA,
   RED_BOSS_ORB_CHANCE_NORMAL,
   generateEndlessWaves,
   getArenaCycle,
+  getBossKindForArena,
   isBossArena,
   pickRedOrbBossKind,
   rollRedBossOrbSpawn,
@@ -105,7 +106,7 @@ describe('endlessWaves', () => {
     for (const kind of NON_BOSS_KINDS) {
       expect(kinds3.has(kind)).toBe(true);
     }
-    expect(arena3[3].spawns.some((s) => s.kind === ACTIVE_ENDLESS_BOSS_KIND && s.count === 1)).toBe(true);
+    expect(arena3[3].spawns.some((s) => s.kind === getBossKindForArena(3) && s.count === 1)).toBe(true);
   });
 
   it('generates valid, bounded, progressive waves across endless arenas', () => {
@@ -140,17 +141,18 @@ describe('endlessWaves', () => {
       if (isBossArena(arena)) {
         const finalWave = waves[waves.length - 1];
         expect(
-          finalWave.spawns.some((s) => s.kind === ACTIVE_ENDLESS_BOSS_KIND && s.count === 1),
+          finalWave.spawns.some((s) => s.kind === getBossKindForArena(arena) && s.count === 1),
         ).toBe(true);
       } else {
         expect(hasBoss(waves)).toBe(false);
       }
     }
 
-    for (const bossArena of [3, 6, 9, 12]) {
+    for (const bossArena of [3, 6, 9, 12, 15, 18, 21]) {
       const waves = generateEndlessWaves(bossArena, createSeededRng(bossArena * 17));
       const finalWave = waves[waves.length - 1];
-      const bossGroup = finalWave.spawns.find((s) => s.kind === ACTIVE_ENDLESS_BOSS_KIND);
+      const expectedBoss = getBossKindForArena(bossArena);
+      const bossGroup = finalWave.spawns.find((s) => s.kind === expectedBoss);
       expect(bossGroup?.count).toBe(1);
       expect(finalWave.spawns.length).toBeGreaterThanOrEqual(2);
     }
@@ -209,7 +211,7 @@ describe('endlessWaves', () => {
           if (isBossWave) {
             const bossEntries = wave.spawns.filter((s) => isBossEnemyKind(s.kind));
             expect(bossEntries).toHaveLength(1);
-            expect(bossEntries[0].kind).toBe(ACTIVE_ENDLESS_BOSS_KIND);
+            expect(bossEntries[0].kind).toBe(getBossKindForArena(arena));
             expect(bossEntries[0].count).toBe(1);
           }
 
@@ -239,15 +241,38 @@ describe('endlessWaves', () => {
     }
   });
 
-  it('picks red orb boss kind based on boss/odd vs even non-boss arenas', () => {
-    expect(pickRedOrbBossKind(0)).toBe('boss');
-    expect(pickRedOrbBossKind(1)).toBe('boss');
-    expect(pickRedOrbBossKind(2)).toBe('grinch_boss');
-    expect(pickRedOrbBossKind(3)).toBe('boss');
-    expect(pickRedOrbBossKind(4)).toBe('grinch_boss');
+  it('rotates boss arenas cleanly through all 6 bosses via BOSS_ROTATION', () => {
+    expect(BOSS_ROTATION).toEqual([
+      'grinch_boss',
+      'mech_boss',
+      'frost_boss',
+      'magma_boss',
+      'void_boss',
+      'boss',
+    ]);
+
+    expect(getBossKindForArena(0)).toBe('grinch_boss');
+    expect(getBossKindForArena(1)).toBe('grinch_boss');
+    expect(getBossKindForArena(2)).toBe('grinch_boss');
+    expect(getBossKindForArena(3)).toBe('grinch_boss');
+    expect(getBossKindForArena(6)).toBe('mech_boss');
+    expect(getBossKindForArena(9)).toBe('frost_boss');
+    expect(getBossKindForArena(12)).toBe('magma_boss');
+    expect(getBossKindForArena(15)).toBe('void_boss');
+    expect(getBossKindForArena(18)).toBe('boss');
+    expect(getBossKindForArena(21)).toBe('grinch_boss');
+  });
+
+  it('picks red orb boss kind rotating through all 6 bosses', () => {
+    expect(pickRedOrbBossKind(0)).toBe('mech_boss');
+    expect(pickRedOrbBossKind(1)).toBe('mech_boss');
+    expect(pickRedOrbBossKind(2)).toBe('frost_boss');
+    expect(pickRedOrbBossKind(3)).toBe('magma_boss');
+    expect(pickRedOrbBossKind(4)).toBe('void_boss');
     expect(pickRedOrbBossKind(5)).toBe('boss');
-    expect(pickRedOrbBossKind(6)).toBe('boss');
-    expect(pickRedOrbBossKind(8)).toBe('grinch_boss');
-    expect(pickRedOrbBossKind(9)).toBe('boss');
+    expect(pickRedOrbBossKind(6)).toBe('grinch_boss');
+    expect(pickRedOrbBossKind(7)).toBe('mech_boss');
+    expect(pickRedOrbBossKind(8)).toBe('frost_boss');
+    expect(pickRedOrbBossKind(9)).toBe('magma_boss');
   });
 });

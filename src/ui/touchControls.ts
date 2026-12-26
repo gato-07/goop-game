@@ -1,4 +1,12 @@
-export type TouchAction = 'melee' | 'shoot' | 'dash' | 'swapWeapon' | 'special' | 'pause' | 'mute';
+export type TouchAction =
+  | 'melee'
+  | 'shoot'
+  | 'dash'
+  | 'swapWeapon'
+  | 'special'
+  | 'ultimate'
+  | 'pause'
+  | 'mute';
 export type TouchDisplayMode = 'auto' | 'on' | 'off';
 export type TouchCharacterId = 'ninja' | 'mage' | 'orc' | 'engineer';
 
@@ -27,6 +35,8 @@ export interface TouchControlsHudState {
   characterId?: TouchCharacterId;
   classAbilityReady?: boolean;
   classAbilityCooldownSec?: number;
+  ultimateReady?: boolean;
+  ultimateChargeRatio?: number;
 }
 
 interface ButtonBinding {
@@ -56,6 +66,20 @@ const CLASS_ABILITY_NAMES: Record<TouchCharacterId, string> = {
   mage: 'Black Hole',
   orc: 'Grito Orko',
   engineer: 'Torreta Automática',
+};
+
+const ULTIMATE_GLYPHS: Record<TouchCharacterId, string> = {
+  ninja: '刃',
+  mage: '✸',
+  orc: 'Ω',
+  engineer: '◈',
+};
+
+const CHARACTER_LABELS: Record<TouchCharacterId, string> = {
+  ninja: 'Ninja',
+  mage: 'Mago',
+  orc: 'Orko',
+  engineer: 'Ingeniero',
 };
 
 const WEAPON_LABELS: Record<'blade' | 'whip' | 'hammer' | 'boomerang', string> = {
@@ -167,6 +191,7 @@ export class TouchControlsController {
   private btnAttack: HTMLElement | null = null;
   private btnWeapon: HTMLElement | null = null;
   private btnSpecial: HTMLElement | null = null;
+  private btnUltimate: HTMLElement | null = null;
   private btnDash: HTMLElement | null = null;
   private btnShoot: HTMLElement | null = null;
   private btnMute: HTMLElement | null = null;
@@ -200,6 +225,7 @@ export class TouchControlsController {
     this.btnAttack = document.getElementById('touch-btn-attack');
     this.btnWeapon = document.getElementById('touch-btn-weapon');
     this.btnSpecial = document.getElementById('touch-btn-special');
+    this.btnUltimate = document.getElementById('touch-btn-ultimate');
     this.btnDash = document.getElementById('touch-btn-dash');
     this.btnShoot = document.getElementById('touch-btn-shoot');
     this.btnMute = document.getElementById('touch-btn-mute');
@@ -209,12 +235,20 @@ export class TouchControlsController {
     this.setButtonGlyph(this.btnDash, '⚡');
     this.setButtonGlyph(this.btnShoot, '➤');
 
+    if (this.btnUltimate) {
+      this.btnUltimate.classList?.add('hidden');
+      this.btnUltimate.classList?.remove('ult-ready-pop');
+      this.btnUltimate.setAttribute?.('aria-hidden', 'true');
+      this.btnUltimate.setAttribute?.('aria-disabled', 'true');
+    }
+
     this.buttons = [];
     this.registerButton('touch-btn-attack', 'melee', null);
     this.registerButton('touch-btn-shoot', 'shoot', null);
     this.registerButton('touch-btn-dash', 'dash', null);
     this.registerButton('touch-btn-weapon', 'swapWeapon', null);
     this.registerButton('touch-btn-special', 'special', null);
+    this.registerButton('touch-btn-ultimate', 'ultimate', null);
     this.registerButton('touch-btn-pause', 'pause', null);
     this.registerButton('touch-btn-mute', 'mute', null);
 
@@ -264,6 +298,14 @@ export class TouchControlsController {
       this.btnWeapon.classList.remove('no-energy');
     }
 
+    if (this.btnUltimate) {
+      this.btnUltimate.classList?.add('hidden');
+      this.btnUltimate.classList?.remove('ult-ready-pop');
+      this.btnUltimate.setAttribute?.('aria-hidden', 'true');
+      this.btnUltimate.setAttribute?.('aria-disabled', 'true');
+      this.setDataAttribute(this.btnUltimate, 'character', undefined);
+    }
+
     this.mobileActive = false;
     this.touchDetected = false;
     this.firstGestureFired = false;
@@ -278,6 +320,7 @@ export class TouchControlsController {
     this.btnAttack = null;
     this.btnWeapon = null;
     this.btnSpecial = null;
+    this.btnUltimate = null;
     this.btnDash = null;
     this.btnShoot = null;
     this.btnMute = null;
@@ -394,6 +437,31 @@ export class TouchControlsController {
     if (this.btnSpecial) {
       this.btnSpecial.classList.toggle('on-cooldown', !effectiveReady);
       this.btnSpecial.setAttribute('aria-disabled', String(!effectiveReady));
+    }
+
+    const showUlt = shouldShow && Boolean(state.ultimateReady);
+    if (this.btnUltimate) {
+      this.btnUltimate.classList?.toggle('hidden', !showUlt);
+      this.btnUltimate.classList?.toggle('ult-ready-pop', showUlt);
+      this.btnUltimate.setAttribute?.('aria-hidden', String(!showUlt));
+      this.btnUltimate.setAttribute?.('aria-disabled', String(!showUlt));
+      if (showUlt && state.characterId) {
+        this.setButtonGlyph(this.btnUltimate, ULTIMATE_GLYPHS[state.characterId]);
+        this.setDataAttribute(this.btnUltimate, 'character', state.characterId);
+        this.btnUltimate.setAttribute?.(
+          'aria-label',
+          `Definitiva lista: ${CHARACTER_LABELS[state.characterId]}`,
+        );
+      } else {
+        if (showUlt) {
+          this.setButtonGlyph(this.btnUltimate, '★');
+          this.btnUltimate.setAttribute?.('aria-label', 'Definitiva lista');
+        } else {
+          this.btnUltimate.setAttribute?.('aria-label', 'Habilidad Definitiva');
+          this.clearActionButtonState('ultimate');
+        }
+        this.setDataAttribute(this.btnUltimate, 'character', undefined);
+      }
     }
 
     if (this.btnDash) {
@@ -775,9 +843,17 @@ export class TouchControlsController {
       clearInterval(button.intervalId);
       button.intervalId = null;
     }
-    button.el.classList.remove('pressed');
+    button.el.classList?.remove('pressed');
     if (wasHeld) {
       this.sink?.setVirtualActionHeld?.(button.action, false);
+    }
+  }
+
+  private clearActionButtonState(action: TouchAction): void {
+    for (const button of this.buttons) {
+      if (button.action === action) {
+        this.clearButtonState(button);
+      }
     }
   }
 

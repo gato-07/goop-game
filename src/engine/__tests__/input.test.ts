@@ -343,4 +343,22 @@ describe('InputManager touch and virtual inputs', () => {
     expect(input.isPressed('shoot')).toBe(false);
     expect(input.isReleased('shoot')).toBe(true);
   });
+
+  it('binds KeyR to ultimate and not restart', () => {
+    fakeWindow.dispatch('keydown', makeKeyEvent('KeyR'));
+    input.update();
+
+    expect(input.isPressed('ultimate')).toBe(true);
+    expect(input.isDown('ultimate')).toBe(true);
+    expect(input.isPressed('restart')).toBe(false);
+    expect(input.isDown('restart')).toBe(false);
+
+    input.consumeQueued();
+    fakeWindow.dispatch('keyup', makeKeyEvent('KeyR'));
+    input.update();
+
+    expect(input.isDown('ultimate')).toBe(false);
+    expect(input.isReleased('ultimate')).toBe(true);
+    expect(input.isDown('restart')).toBe(false);
+  });
 });

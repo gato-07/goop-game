@@ -98,6 +98,40 @@ describe('rpgIcons Canvas2D helpers', () => {
     expect(mock.strokeCount()).toBeGreaterThan(6);
   });
 
+  it.each(['ninja', 'mage', 'orc', 'engineer'] as const)(
+    'draws class-matched Goop portrait for characterId="%s" in normal and low-HP states without throwing',
+    (characterId) => {
+      const mock = createMinimalCtxMock();
+      expect('roundRect' in mock.ctx).toBe(false);
+
+      expect(() =>
+        drawGoopPortrait(mock.ctx, 48, 48, 26, {
+          activeElement: 'none',
+          hpRatio: 0.9,
+          arenaNumber: 2,
+          animTime: 1.1,
+          characterId,
+        }),
+      ).not.toThrow();
+
+      expect(() =>
+        drawGoopPortrait(mock.ctx, 120, 48, 26, {
+          activeElement: 'voltaic',
+          hpRatio: 0.2,
+          arenaNumber: 5,
+          animTime: 2.3,
+          characterId,
+        }),
+      ).not.toThrow();
+
+      expect(mock.fillTextCalls).toContain('ARENA 2');
+      expect(mock.fillTextCalls).toContain('ARENA 5');
+      expect(mock.saveCount()).toBe(mock.restoreCount());
+      expect(mock.fillCount()).toBeGreaterThan(12);
+      expect(mock.strokeCount()).toBeGreaterThan(8);
+    },
+  );
+
   it.each(['full', 'half', 'empty'] as const)(
     'draws heart icon cleanly for fillState="%s"',
     (fillState) => {

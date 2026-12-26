@@ -2186,4 +2186,315 @@ export class SoundEngine {
       delay: 0.02,
     });
   }
+
+  public playUltimateReady(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Bright golden charge-up ping
+    this.playToneBurst(ctx, {
+      freqStart: 1046.5,
+      freqEnd: 1567.98,
+      duration: 0.09,
+      oscType: 'triangle',
+      gainPeak: 0.15,
+      attack: 0.004,
+    });
+
+    // Triumphant ascending crystalline-gold fanfare: C5 -> G5 -> C6 -> E6
+    const notes = [523.25, 783.99, 1046.5, 1318.51];
+    notes.forEach((freq, idx) => {
+      const isLast = idx === notes.length - 1;
+      this.playMetallicRing(ctx, {
+        baseFreq: freq,
+        duration: isLast ? 0.52 : 0.28 + idx * 0.04,
+        gainPeak: isLast ? 0.16 : 0.12 + idx * 0.01,
+        attack: 0.003,
+        delay: 0.03 + idx * 0.075,
+        detuneHz: 3.5 + idx * 0.8,
+        partials: [1.0, 2.0, 3.0],
+        decayRatio: 0.74,
+      });
+    });
+
+    // Airy golden sparkle shimmer
+    this.playWetNoise(ctx, {
+      filterStart: 2800,
+      filterMid: 6800,
+      filterEnd: 4200,
+      midRatio: 0.55,
+      filterType: 'bandpass',
+      q: 3.6,
+      duration: 0.42,
+      gainPeak: 0.09,
+      attack: 0.025,
+      delay: 0.06,
+    });
+  }
+
+  public playUltimateCast(characterId: 'ninja' | 'mage' | 'orc' | 'engineer'): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    switch (characterId) {
+      case 'ninja': {
+        // Rapid twin blade whooshes
+        this.playWetNoise(ctx, {
+          filterStart: 3200,
+          filterMid: 1200,
+          filterEnd: 340,
+          midRatio: 0.35,
+          filterType: 'bandpass',
+          q: 2.2,
+          duration: 0.18,
+          gainPeak: 0.32,
+          attack: 0.002,
+        });
+        this.playWetNoise(ctx, {
+          filterStart: 4200,
+          filterMid: 1550,
+          filterEnd: 380,
+          midRatio: 0.32,
+          filterType: 'bandpass',
+          q: 2.6,
+          duration: 0.19,
+          gainPeak: 0.34,
+          attack: 0.002,
+          delay: 0.085,
+        });
+        this.playWetNoise(ctx, {
+          filterStart: 4800,
+          filterEnd: 1800,
+          filterType: 'highpass',
+          q: 1.4,
+          duration: 0.14,
+          gainPeak: 0.2,
+          attack: 0.002,
+          delay: 0.04,
+        });
+
+        // Shadow sub snap
+        this.playToneBurst(ctx, {
+          freqStart: 240,
+          freqEnd: 48,
+          duration: 0.22,
+          oscType: 'triangle',
+          gainPeak: 0.26,
+          attack: 0.003,
+        });
+
+        // Dramatic shadow chord shimmer (D4 / A4 / D5)
+        const shadowChord = [293.66, 440, 587.33];
+        shadowChord.forEach((freq, idx) => {
+          this.playMetallicRing(ctx, {
+            baseFreq: freq,
+            duration: 0.48 - idx * 0.03,
+            gainPeak: 0.11 + idx * 0.01,
+            attack: 0.004,
+            delay: 0.06 + idx * 0.035,
+            detuneHz: 5.5 + idx * 1.2,
+            partials: [1.0, 2.0, 2.98],
+            decayRatio: 0.72,
+          });
+        });
+        break;
+      }
+
+      case 'mage': {
+        // Deep cosmic supernova boom
+        this.playToneBurst(ctx, {
+          freqStart: 240,
+          freqEnd: 38,
+          duration: 0.62,
+          oscType: 'sine',
+          gainPeak: 0.38,
+          attack: 0.02,
+        });
+        this.playFormantSweep(ctx, {
+          freqStart: 180,
+          freqEnd: 46,
+          filterStart: 320,
+          filterMid: 1450,
+          filterEnd: 140,
+          midRatio: 0.28,
+          filterType: 'lowpass',
+          q: 4.5,
+          oscType: 'sawtooth',
+          duration: 0.56,
+          gainPeak: 0.22,
+          attack: 0.018,
+          wobbleRate: 30,
+          wobbleDepth: 16,
+        });
+        this.playWetNoise(ctx, {
+          filterStart: 260,
+          filterMid: 1950,
+          filterEnd: 280,
+          midRatio: 0.36,
+          filterType: 'bandpass',
+          q: 2.2,
+          duration: 0.58,
+          gainPeak: 0.3,
+          attack: 0.015,
+        });
+
+        // Shimmering astral ring cascade
+        const astralNotes = [587.33, 880, 1174.66];
+        astralNotes.forEach((freq, idx) => {
+          this.playMetallicRing(ctx, {
+            baseFreq: freq,
+            duration: 0.56,
+            gainPeak: 0.12,
+            attack: 0.008,
+            delay: 0.04 + idx * 0.06,
+            detuneHz: 6.5 + idx * 1.1,
+            partials: [1.0, 1.5, 2.0, 3.0],
+            decayRatio: 0.78,
+          });
+        });
+        this.playWetNoise(ctx, {
+          filterStart: 3400,
+          filterEnd: 7200,
+          filterType: 'highpass',
+          q: 1.5,
+          duration: 0.38,
+          gainPeak: 0.12,
+          attack: 0.03,
+          delay: 0.08,
+        });
+        break;
+      }
+
+      case 'orc': {
+        // Massive sub-bass seismic roar
+        this.playToneBurst(ctx, {
+          freqStart: 150,
+          freqEnd: 34,
+          duration: 0.58,
+          oscType: 'sawtooth',
+          gainPeak: 0.32,
+          attack: 0.012,
+        });
+        this.playFormantSweep(ctx, {
+          freqStart: 260,
+          freqEnd: 88,
+          filterStart: 880,
+          filterMid: 1500,
+          filterEnd: 280,
+          midRatio: 0.32,
+          filterType: 'bandpass',
+          q: 3.8,
+          oscType: 'sawtooth',
+          duration: 0.5,
+          gainPeak: 0.24,
+          attack: 0.015,
+        });
+
+        // Triple seismic shock pulse
+        const pulseDelays = [0, 0.13, 0.26];
+        pulseDelays.forEach((delay, idx) => {
+          this.playToneBurst(ctx, {
+            freqStart: 128 - idx * 8,
+            freqEnd: 36,
+            duration: 0.24,
+            oscType: 'sine',
+            gainPeak: 0.38 - idx * 0.04,
+            attack: 0.003,
+            delay,
+          });
+          this.playWetNoise(ctx, {
+            filterStart: 1850 - idx * 200,
+            filterEnd: 220,
+            filterType: 'bandpass',
+            q: 2.0,
+            duration: 0.2,
+            gainPeak: 0.3 - idx * 0.03,
+            attack: 0.003,
+            delay,
+          });
+        });
+        break;
+      }
+
+      case 'engineer': {
+        // Hydraulic lock clacks & pressurized hiss
+        this.playToneBurst(ctx, {
+          freqStart: 2100,
+          freqEnd: 840,
+          duration: 0.032,
+          oscType: 'square',
+          gainPeak: 0.18,
+          attack: 0.0015,
+        });
+        this.playToneBurst(ctx, {
+          freqStart: 2550,
+          freqEnd: 960,
+          duration: 0.03,
+          oscType: 'square',
+          gainPeak: 0.18,
+          attack: 0.0015,
+          delay: 0.055,
+        });
+        this.playWetNoise(ctx, {
+          filterStart: 2800,
+          filterEnd: 5800,
+          filterType: 'highpass',
+          q: 1.5,
+          duration: 0.095,
+          gainPeak: 0.18,
+          attack: 0.002,
+          delay: 0.02,
+        });
+
+        // Sky-to-ground EMP laser zap
+        this.playToneBurst(ctx, {
+          freqStart: 3200,
+          freqEnd: 110,
+          duration: 0.28,
+          oscType: 'sawtooth',
+          gainPeak: 0.28,
+          attack: 0.002,
+          delay: 0.095,
+        });
+        this.playFormantSweep(ctx, {
+          freqStart: 1800,
+          freqEnd: 220,
+          filterStart: 5200,
+          filterMid: 1800,
+          filterEnd: 380,
+          midRatio: 0.38,
+          filterType: 'bandpass',
+          q: 5.5,
+          oscType: 'square',
+          duration: 0.3,
+          gainPeak: 0.18,
+          attack: 0.003,
+          delay: 0.095,
+          wobbleRate: 56,
+          wobbleDepth: 120,
+        });
+        this.playWetNoise(ctx, {
+          filterStart: 6200,
+          filterEnd: 1100,
+          filterType: 'bandpass',
+          q: 2.8,
+          duration: 0.26,
+          gainPeak: 0.26,
+          attack: 0.002,
+          delay: 0.1,
+        });
+        // Ground-impact EMP sub thud
+        this.playToneBurst(ctx, {
+          freqStart: 165,
+          freqEnd: 40,
+          duration: 0.26,
+          oscType: 'sine',
+          gainPeak: 0.34,
+          attack: 0.003,
+          delay: 0.14,
+        });
+        break;
+      }
+    }
+  }
 }

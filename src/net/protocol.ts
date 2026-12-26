@@ -26,6 +26,7 @@ export const ACTION_MASK = {
   shootHeld: 256,
   weaponHammer: 512,
   weaponBoomerang: 1024,
+  ultimate: 2048,
 } as const;
 
 export function generateRoomCode(rng?: () => number): string {
@@ -73,6 +74,7 @@ export interface InputActionFlags {
   shootHeld?: boolean;
   weaponHammer?: boolean;
   weaponBoomerang?: boolean;
+  ultimate?: boolean;
 }
 
 export function encodeActionMask(flags: InputActionFlags): number {
@@ -88,6 +90,7 @@ export function encodeActionMask(flags: InputActionFlags): number {
   if (flags.shootHeld) mask |= ACTION_MASK.shootHeld;
   if (flags.weaponHammer) mask |= ACTION_MASK.weaponHammer;
   if (flags.weaponBoomerang) mask |= ACTION_MASK.weaponBoomerang;
+  if (flags.ultimate) mask |= ACTION_MASK.ultimate;
   return mask;
 }
 
@@ -104,6 +107,7 @@ export function decodeActionMask(mask: number): Required<InputActionFlags> {
     shootHeld: (mask & ACTION_MASK.shootHeld) !== 0,
     weaponHammer: (mask & ACTION_MASK.weaponHammer) !== 0,
     weaponBoomerang: (mask & ACTION_MASK.weaponBoomerang) !== 0,
+    ultimate: (mask & ACTION_MASK.ultimate) !== 0,
   };
 }
 
@@ -161,6 +165,8 @@ export interface NetPlayerSnapshot {
   characterId?: CharacterId;
   classAbilityCooldown?: number;
   orcRoarActive?: boolean;
+  ultimateCharge?: number;
+  orcUltActive?: boolean;
 }
 
 export interface NetBlackHoleSnapshot {
@@ -185,6 +191,7 @@ export interface NetTurretSnapshot {
   maxLife: number;
   hurtFlashTimer: number;
   muzzleFlashTimer: number;
+  overcharged?: boolean;
 }
 
 export interface NetShadowCloneSnapshot {
@@ -237,7 +244,8 @@ export interface NetProjectileSnapshot {
     | 'cryo_shard'
     | 'boomerang'
     | 'gift_bomb'
-    | 'spectral_dagger';
+    | 'spectral_dagger'
+    | 'mech_missile';
   angle?: number;
   arcWidth?: number;
   life: number;
@@ -506,7 +514,8 @@ function isProjectileShape(v: unknown): v is NonNullable<NetProjectileSnapshot['
     v === 'cryo_shard' ||
     v === 'boomerang' ||
     v === 'gift_bomb' ||
-    v === 'spectral_dagger'
+    v === 'spectral_dagger' ||
+    v === 'mech_missile'
   );
 }
 
@@ -583,7 +592,10 @@ function isNetPlayerSnapshot(v: unknown): v is NetPlayerSnapshot {
     (v.characterId === undefined || isCharacterId(v.characterId)) &&
     (v.classAbilityCooldown === undefined ||
       (isFiniteNumber(v.classAbilityCooldown) && v.classAbilityCooldown >= 0)) &&
-    (v.orcRoarActive === undefined || typeof v.orcRoarActive === 'boolean')
+    (v.orcRoarActive === undefined || typeof v.orcRoarActive === 'boolean') &&
+    (v.ultimateCharge === undefined ||
+      (isFiniteNumber(v.ultimateCharge) && v.ultimateCharge >= 0 && v.ultimateCharge <= 100)) &&
+    (v.orcUltActive === undefined || typeof v.orcUltActive === 'boolean')
   );
 }
 
@@ -622,7 +634,8 @@ function isNetTurretSnapshot(v: unknown): v is NetTurretSnapshot {
     isFiniteNumber(v.hurtFlashTimer) &&
     v.hurtFlashTimer >= 0 &&
     isFiniteNumber(v.muzzleFlashTimer) &&
-    v.muzzleFlashTimer >= 0
+    v.muzzleFlashTimer >= 0 &&
+    (v.overcharged === undefined || typeof v.overcharged === 'boolean')
   );
 }
 

@@ -70,6 +70,8 @@ export interface PlayerRenderState {
   characterId?: CharacterId;
   isShadowClone?: boolean;
   orcRoarActive?: boolean;
+  ultimateReady?: boolean;
+  orcUltActive?: boolean;
 }
 
 interface ClassVisualStyle {
@@ -503,12 +505,34 @@ function drawScarf(
   ctx.restore();
 }
 
-function buildSlimeBodyPath(ctx: CanvasRenderingContext2D, runBob: number, animTime: number): void {
+function buildSlimeBodyPath(
+  ctx: CanvasRenderingContext2D,
+  runBob: number,
+  animTime: number,
+  characterId?: CharacterId,
+): void {
   const topY = -32 + runBob;
   const drip1 = Math.sin(animTime * 4.4) * 0.9;
   const drip2 = Math.sin(animTime * 5.2 + 1.8) * 1.1;
   const drip3 = Math.sin(animTime * 4.7 + 3.4) * 0.85;
   const drip4 = Math.sin(animTime * 5.6 + 4.9) * 0.75;
+
+  if (characterId === 'orc') {
+    // Broader, brawnier war-slime silhouette with muscular shoulders
+    const orcTopY = -32.6 + runBob;
+    ctx.beginPath();
+    ctx.moveTo(-15.2, -15.5 + runBob * 0.6);
+    ctx.bezierCurveTo(-16.1, -26.8 + runBob, -10.8, orcTopY, 0, orcTopY);
+    ctx.bezierCurveTo(10.8, orcTopY, 16.1, -26.8 + runBob, 15.2, -15.5 + runBob * 0.6);
+    ctx.bezierCurveTo(16.0, -7.2 + runBob * 0.2, 15.4, -2.5, 12.8, -1.5 + drip4 * 0.4);
+    ctx.quadraticCurveTo(9.8, 0.7 + drip4, 6.8, -1.3 + drip3 * 0.3);
+    ctx.quadraticCurveTo(3.4, 0.9 + drip3, 0.2, -1.4 + drip2 * 0.2);
+    ctx.quadraticCurveTo(-3.4, 0.8 + drip2, -6.9, -1.3 + drip1 * 0.3);
+    ctx.quadraticCurveTo(-10.4, 0.6 + drip1, -13.2, -1.7 + drip1 * 0.3);
+    ctx.bezierCurveTo(-15.5, -3.2, -16.0, -7.4 + runBob * 0.2, -15.2, -15.5 + runBob * 0.6);
+    ctx.closePath();
+    return;
+  }
 
   ctx.beginPath();
   ctx.moveTo(-12.6, -15 + runBob * 0.6);
@@ -535,11 +559,12 @@ function drawSlimeBody(
   style: ClassVisualStyle,
 ): void {
   const topY = -32 + runBob;
+  const isOrc = p.characterId === 'orc';
 
   ctx.save();
-  buildSlimeBodyPath(ctx, runBob, p.animTime);
+  buildSlimeBodyPath(ctx, runBob, p.animTime, p.characterId);
 
-  const bodyGrad = ctx.createLinearGradient(-4, topY, 5, 0);
+  const bodyGrad = ctx.createLinearGradient(isOrc ? -5 : -4, topY, isOrc ? 6 : 5, 0);
   if (dashing) {
     bodyGrad.addColorStop(0, style.dashBodyStops[0]);
     bodyGrad.addColorStop(0.42, style.dashBodyStops[1]);
@@ -560,23 +585,23 @@ function drawSlimeBody(
   ctx.clip();
 
   // Soft translucent inner core glow
-  const coreGlow = ctx.createRadialGradient(-2, -19 + runBob, 1, -2, -19 + runBob, 14);
+  const coreGlow = ctx.createRadialGradient(-2, -19 + runBob, 1, -2, -19 + runBob, isOrc ? 17 : 14);
   coreGlow.addColorStop(0, dashing ? 'rgba(255, 255, 255, 0.72)' : style.coreGlowInner);
   coreGlow.addColorStop(0.6, style.coreGlowOuter);
   coreGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = coreGlow;
-  ctx.fillRect(-15, topY - 2, 30, 38);
+  ctx.fillRect(isOrc ? -18 : -15, topY - 2, isOrc ? 36 : 30, 38);
 
   // Subtle lower-right depth shade
   ctx.fillStyle = dashing ? 'rgba(15, 23, 42, 0.14)' : style.depthShade;
   ctx.beginPath();
-  ctx.ellipse(6.5, -5.5 + runBob * 0.2, 11, 9, -0.3, 0, Math.PI * 2);
+  ctx.ellipse(isOrc ? 8 : 6.5, -5.5 + runBob * 0.2, isOrc ? 13 : 11, 9, -0.3, 0, Math.PI * 2);
   ctx.fill();
 
   // Warm bounce highlight along bottom ooze rim
   ctx.fillStyle = style.bounceRim;
   ctx.beginPath();
-  ctx.ellipse(-2, -1.6, 8.5, 2.3, 0, 0, Math.PI * 2);
+  ctx.ellipse(-2, -1.6, isOrc ? 10.5 : 8.5, 2.3, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // 4 animated rising internal air bubbles
@@ -606,10 +631,10 @@ function drawSlimeBody(
   if (dashing) {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
     ctx.beginPath();
-    ctx.moveTo(-14, -8 + runBob);
+    ctx.moveTo(-16, -8 + runBob);
     ctx.lineTo(2, -33 + runBob);
     ctx.lineTo(9, -33 + runBob);
-    ctx.lineTo(-7, -8 + runBob);
+    ctx.lineTo(-9, -8 + runBob);
     ctx.closePath();
     ctx.fill();
   }
@@ -617,15 +642,15 @@ function drawSlimeBody(
   ctx.restore();
 
   // Gooey outer contour
-  buildSlimeBodyPath(ctx, runBob, p.animTime);
+  buildSlimeBodyPath(ctx, runBob, p.animTime, p.characterId);
   ctx.strokeStyle = dashing ? style.dashContour : style.outerContour;
-  ctx.lineWidth = 1.35;
+  ctx.lineWidth = isOrc ? 1.65 : 1.35;
   ctx.lineJoin = 'round';
   ctx.stroke();
 
   // Shadow clone indigo spectral tint overlay
   if (p.isShadowClone) {
-    buildSlimeBodyPath(ctx, runBob, p.animTime);
+    buildSlimeBodyPath(ctx, runBob, p.animTime, p.characterId);
     ctx.fillStyle = 'rgba(49, 46, 129, 0.5)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(129, 140, 248, 0.9)';
@@ -636,13 +661,13 @@ function drawSlimeBody(
   // Crisp curved upper-left specular jelly highlight
   ctx.fillStyle = dashing ? 'rgba(255, 255, 255, 0.78)' : 'rgba(255, 255, 255, 0.62)';
   ctx.beginPath();
-  ctx.ellipse(-6.1, -24.8 + runBob, 4.3, 2.2, -0.58, 0, Math.PI * 2);
+  ctx.ellipse(isOrc ? -7.4 : -6.1, -24.8 + runBob, isOrc ? 4.8 : 4.3, 2.2, -0.58, 0, Math.PI * 2);
   ctx.fill();
 
   // Secondary pinpoint shine dot
   ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
   ctx.beginPath();
-  ctx.arc(-9.3, -20 + runBob, 1.05, 0, Math.PI * 2);
+  ctx.arc(isOrc ? -10.8 : -9.3, -20 + runBob, 1.05, 0, Math.PI * 2);
   ctx.fill();
 
   // Thin forward rim highlight
@@ -650,7 +675,7 @@ function drawSlimeBody(
   ctx.lineWidth = 1;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.arc(1.5, -18.5 + runBob, 10.2, -0.95, -0.18);
+  ctx.arc(isOrc ? 3.2 : 1.5, -18.5 + runBob, isOrc ? 11.2 : 10.2, -0.95, -0.18);
   ctx.stroke();
 
   ctx.restore();
@@ -664,28 +689,47 @@ function drawHeadband(
   dashing: boolean,
   style: ClassVisualStyle,
 ): void {
-  const bandY = -27.5 + runBob;
+  const isNinja = p.characterId === 'ninja';
+  const isOrc = p.characterId === 'orc';
+  const bandY = (isOrc ? -26.8 : -27.5) + runBob;
+  const halfW = isOrc ? 13.4 : 12.7;
   const freq = dashing ? 28 : 12 + speedRatio * 8;
-  const tailLen = dashing ? 14 : 9 + speedRatio * 4;
-  const w1 = Math.sin(p.animTime * freq) * 2.2;
-  const w2 = Math.sin(p.animTime * (freq * 0.92) + 1.5) * 2.6;
+  const tailLen = isNinja
+    ? dashing
+      ? 26
+      : 19 + speedRatio * 6
+    : dashing
+      ? 14
+      : 9 + speedRatio * 4;
+  const w1 = Math.sin(p.animTime * freq) * (isNinja ? 3.2 : 2.2);
+  const w2 = Math.sin(p.animTime * (freq * 0.92) + 1.5) * (isNinja ? 3.6 : 2.6);
 
   ctx.save();
 
   // Twin fluttering knot tails behind the head
   ctx.fillStyle = style.bandTailBack;
   ctx.beginPath();
-  ctx.moveTo(-12.2, bandY + 2);
-  ctx.quadraticCurveTo(-12.2 - tailLen * 0.55, bandY + 1 + w2 * 0.6, -12.2 - tailLen, bandY + 6 + w2);
-  ctx.quadraticCurveTo(-12.2 - tailLen * 0.5, bandY + 5.5 + w2 * 0.4, -12.2, bandY + 3.8);
+  ctx.moveTo(-halfW + 0.5, bandY + 2);
+  ctx.quadraticCurveTo(
+    -halfW - tailLen * 0.55,
+    bandY + 1 + w2 * 0.65,
+    -halfW - tailLen,
+    bandY + (isNinja ? 9.5 : 6) + w2,
+  );
+  ctx.quadraticCurveTo(-halfW - tailLen * 0.5, bandY + (isNinja ? 7.2 : 5.5) + w2 * 0.4, -halfW + 0.5, bandY + 3.8);
   ctx.closePath();
   ctx.fill();
 
   ctx.fillStyle = style.bandTailFront;
   ctx.beginPath();
-  ctx.moveTo(-12.4, bandY + 1.3);
-  ctx.quadraticCurveTo(-12.4 - tailLen * 0.55, bandY - 1.5 + w1 * 0.7, -12.4 - tailLen - 2, bandY + 2.5 + w1);
-  ctx.quadraticCurveTo(-12.4 - tailLen * 0.5, bandY + 3 + w1 * 0.4, -12.4, bandY + 3.4);
+  ctx.moveTo(-halfW + 0.3, bandY + 1.3);
+  ctx.quadraticCurveTo(
+    -halfW - tailLen * 0.55,
+    bandY - (isNinja ? 2.4 : 1.5) + w1 * 0.75,
+    -halfW - tailLen - (isNinja ? 4.5 : 2),
+    bandY + (isNinja ? 3.4 : 2.5) + w1,
+  );
+  ctx.quadraticCurveTo(-halfW - tailLen * 0.5, bandY + (isNinja ? 4.6 : 3) + w1 * 0.4, -halfW + 0.3, bandY + 3.4);
   ctx.closePath();
   ctx.fill();
 
@@ -696,10 +740,10 @@ function drawHeadband(
   bandGrad.addColorStop(1, style.bandStops[2]);
   ctx.fillStyle = bandGrad;
   ctx.beginPath();
-  ctx.moveTo(-12.7, bandY + 0.3);
-  ctx.quadraticCurveTo(0, bandY - 1.2, 12.6, bandY + 0.3);
-  ctx.lineTo(12.8, bandY + 4);
-  ctx.quadraticCurveTo(0, bandY + 2.7, -12.8, bandY + 4);
+  ctx.moveTo(-halfW, bandY + 0.3);
+  ctx.quadraticCurveTo(0, bandY - 1.2, halfW - 0.1, bandY + 0.3);
+  ctx.lineTo(halfW + 0.1, bandY + 4);
+  ctx.quadraticCurveTo(0, bandY + 2.7, -halfW - 0.1, bandY + 4);
   ctx.closePath();
   ctx.fill();
 
@@ -707,16 +751,16 @@ function drawHeadband(
   ctx.strokeStyle = style.bandSeam;
   ctx.lineWidth = 0.9;
   ctx.beginPath();
-  ctx.moveTo(-12.7, bandY + 4);
-  ctx.quadraticCurveTo(0, bandY + 2.7, 12.7, bandY + 4);
+  ctx.moveTo(-halfW, bandY + 4);
+  ctx.quadraticCurveTo(0, bandY + 2.7, halfW, bandY + 4);
   ctx.stroke();
 
   // Subtle top highlight trim
   ctx.strokeStyle = style.bandHighlight;
   ctx.lineWidth = 0.85;
   ctx.beginPath();
-  ctx.moveTo(-11.2, bandY + 0.6);
-  ctx.quadraticCurveTo(0, bandY - 0.7, 11.2, bandY + 0.6);
+  ctx.moveTo(-halfW + 1.5, bandY + 0.6);
+  ctx.quadraticCurveTo(0, bandY - 0.7, halfW - 1.5, bandY + 0.6);
   ctx.stroke();
 
   // Tied knot on the rear edge
@@ -724,9 +768,22 @@ function drawHeadband(
   ctx.strokeStyle = style.bandSeam;
   ctx.lineWidth = 0.8;
   ctx.beginPath();
-  ctx.arc(-12.4, bandY + 2.2, 2.2, 0, Math.PI * 2);
+  ctx.arc(-halfW + 0.3, bandY + 2.2, 2.2, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+
+  // Engineer: brass steampunk helmet rivets on headband rim
+  if (p.characterId === 'engineer') {
+    ctx.fillStyle = '#fef3c7';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 0.55;
+    for (const rx of [-8.5, -2.8, 3.2, 8.8]) {
+      ctx.beginPath();
+      ctx.arc(rx, bandY + 2.0, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
 
   ctx.restore();
 }
@@ -848,65 +905,580 @@ function drawVisorAndEyes(
     ctx.lineTo(rightX + 1.5, eyeY + 0.3);
     ctx.stroke();
   } else {
-    // Warm glowing idle/run eyes
-    for (const ex of [leftX, rightX]) {
-      const glow = ctx.createRadialGradient(ex, eyeY, 0.5, ex, eyeY, 3.6);
-      glow.addColorStop(0, style.eyeGlow);
-      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(ex, eyeY, 3.6, 0, Math.PI * 2);
-      ctx.fill();
+    // Class-distinct expressive eyes when idle/running
+    if (p.characterId === 'ninja') {
+      // Sharp glowing cyan-crimson shinobi eyes
+      for (const [idx, ex] of [leftX, rightX].entries()) {
+        const outerGlow = idx === 0 ? 'rgba(34, 211, 238, 0.56)' : 'rgba(251, 113, 133, 0.56)';
+        const eyeCore = idx === 0 ? '#67e8f9' : '#fda4af';
+        const eyeMid = idx === 0 ? '#06b6d4' : '#f43f5e';
+        const glow = ctx.createRadialGradient(ex, eyeY, 0.4, ex, eyeY, 4.2);
+        glow.addColorStop(0, outerGlow);
+        glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(ex, eyeY, 4.2, 0, Math.PI * 2);
+        ctx.fill();
 
-      ctx.fillStyle = style.eyeIdle;
-      ctx.beginPath();
-      ctx.roundRect(ex - 1.65, eyeY - 2.1, 3.3, 4.2, 1.3);
-      ctx.fill();
+        const slope = idx === 0 ? 1 : -1;
+        ctx.fillStyle = eyeMid;
+        ctx.beginPath();
+        ctx.moveTo(ex - 2.3, eyeY - 1.5 * slope);
+        ctx.lineTo(ex + 2.3, eyeY + 0.2 * slope);
+        ctx.lineTo(ex + 1.8, eyeY + 1.8);
+        ctx.lineTo(ex - 2.1, eyeY + 1.3);
+        ctx.closePath();
+        ctx.fill();
 
-      ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = eyeCore;
+        ctx.beginPath();
+        ctx.arc(ex, eyeY + 0.1, 1.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (p.characterId === 'mage') {
+      // Glowing cyan mystic almond/diamond eyes
+      for (const ex of [leftX, rightX]) {
+        const glow = ctx.createRadialGradient(ex, eyeY, 0.4, ex, eyeY, 4.5);
+        glow.addColorStop(0, 'rgba(56, 189, 248, 0.66)');
+        glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(ex, eyeY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(ex, eyeY - 2.8);
+        ctx.lineTo(ex + 2.0, eyeY);
+        ctx.lineTo(ex, eyeY + 2.6);
+        ctx.lineTo(ex - 2.0, eyeY);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#f0f9ff';
+        ctx.beginPath();
+        ctx.arc(ex, eyeY - 0.3, 0.95, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (p.characterId === 'orc') {
+      // Fierce furrowed war-brow amber eyes
+      for (const [idx, ex] of [leftX, rightX].entries()) {
+        const glow = ctx.createRadialGradient(ex, eyeY, 0.4, ex, eyeY, 4.0);
+        glow.addColorStop(0, 'rgba(251, 146, 60, 0.62)');
+        glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(ex, eyeY, 4.0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const dir = idx === 0 ? 1 : -1;
+        ctx.fillStyle = '#fb923c';
+        ctx.beginPath();
+        ctx.moveTo(ex - 2.1 * dir, eyeY - 1.9);
+        ctx.lineTo(ex + 2.1 * dir, eyeY - 0.2);
+        ctx.lineTo(ex + 1.8 * dir, eyeY + 2.0);
+        ctx.lineTo(ex - 1.8 * dir, eyeY + 1.6);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(ex, eyeY + 0.3, 0.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Heavy furrowed brow lines pressing down above eyes
+      ctx.strokeStyle = '#052e16';
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(ex - 0.55, eyeY - 0.9, 0.65, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(leftX - 2.5, eyeY - 2.9);
+      ctx.lineTo(leftX + 2.4, eyeY - 0.9);
+      ctx.moveTo(rightX + 2.5, eyeY - 2.9);
+      ctx.lineTo(rightX - 2.4, eyeY - 0.9);
+      ctx.stroke();
+    } else if (p.characterId === 'engineer') {
+      // Glowing cyan goggle lenses inside brass rims
+      for (const ex of [leftX, rightX]) {
+        const lensGrad = ctx.createRadialGradient(ex - 0.8, eyeY - 0.9, 0.3, ex, eyeY, 3.8);
+        lensGrad.addColorStop(0, '#f0f9ff');
+        lensGrad.addColorStop(0.55, '#38bdf8');
+        lensGrad.addColorStop(1, '#0284c7');
+        ctx.fillStyle = lensGrad;
+        ctx.beginPath();
+        ctx.arc(ex, eyeY, 3.55, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.beginPath();
+        ctx.arc(ex - 1.15, eyeY - 1.15, 1.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // Default warm glowing idle/run eyes (100% backward-compatible)
+      for (const ex of [leftX, rightX]) {
+        const glow = ctx.createRadialGradient(ex, eyeY, 0.5, ex, eyeY, 3.6);
+        glow.addColorStop(0, style.eyeGlow);
+        glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(ex, eyeY, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = style.eyeIdle;
+        ctx.beginPath();
+        ctx.roundRect(ex - 1.65, eyeY - 2.1, 3.3, 4.2, 1.3);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ex - 0.55, eyeY - 0.9, 0.65, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 
   // Class-specific face/visor accents
   if (p.characterId === 'orc') {
-    // Small twin ivory tusk dots below visor
-    ctx.fillStyle = '#fef9c3';
-    ctx.strokeStyle = '#14532d';
-    ctx.lineWidth = 0.7;
+    // Crimson war-paint streaks on cheeks beside visor
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.92)';
+    ctx.lineWidth = 1.65;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(1.2, vy + vh - 0.2);
-    ctx.lineTo(2.4, vy + vh + 2.8);
-    ctx.lineTo(3.8, vy + vh - 0.2);
+    ctx.moveTo(-6.8, eyeY + 1.4);
+    ctx.lineTo(-4.0, eyeY + 4.8);
+    ctx.moveTo(-9.4, eyeY + 3.2);
+    ctx.lineTo(-6.8, eyeY + 6.4);
+    ctx.moveTo(11.6, eyeY + 1.8);
+    ctx.lineTo(13.8, eyeY + 4.4);
+    ctx.stroke();
+
+    // Prominent curved ivory bottom tusks curving boldly upward
+    ctx.fillStyle = '#fefce8';
+    ctx.strokeStyle = '#14532d';
+    ctx.lineWidth = 0.85;
+    ctx.lineJoin = 'round';
+    // Left tusk
+    ctx.beginPath();
+    ctx.moveTo(-0.5, vy + vh + 0.8);
+    ctx.quadraticCurveTo(-2.6, vy + vh - 0.8, -1.6, vy + vh - 4.8);
+    ctx.quadraticCurveTo(0.8, vy + vh - 1.6, 2.5, vy + vh + 0.8);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-
+    // Right tusk
     ctx.beginPath();
-    ctx.moveTo(7.4, vy + vh - 0.2);
-    ctx.lineTo(8.8, vy + vh + 2.8);
-    ctx.lineTo(10.0, vy + vh - 0.2);
+    ctx.moveTo(9.0, vy + vh + 0.8);
+    ctx.quadraticCurveTo(11.8, vy + vh - 0.6, 12.2, vy + vh - 5.2);
+    ctx.quadraticCurveTo(13.6, vy + vh - 1.4, 11.4, vy + vh + 1.2);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
   } else if (p.characterId === 'engineer') {
-    // Brass goggle lens rims encircling the visor eyes
-    ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 1.25;
+    // Brass goggle strap wrapping around rear head
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.arc(leftX, eyeY, 3.25, 0, Math.PI * 2);
+    ctx.moveTo(-12.8, eyeY);
+    ctx.lineTo(leftX - 4.0, eyeY);
     ctx.stroke();
+
+    // Heavy twin brass steampunk goggle bezels encircling glowing cyan lenses
+    for (const ex of [leftX, rightX]) {
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.arc(ex, eyeY, 4.1, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(ex, eyeY, 4.05, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(ex, eyeY - 4.05, 0.7, 0, Math.PI * 2);
+      ctx.arc(ex, eyeY + 4.05, 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Copper nose bridge rivet between goggle rims
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.arc(rightX, eyeY, 3.25, 0, Math.PI * 2);
-    ctx.stroke();
-    // Tiny nose bridge rivet between goggle rims
-    ctx.beginPath();
-    ctx.moveTo(leftX + 3.2, eyeY);
-    ctx.lineTo(rightX - 3.2, eyeY);
+    ctx.moveTo(leftX + 3.9, eyeY);
+    ctx.lineTo(rightX - 3.9, eyeY);
     ctx.stroke();
   }
+
+  ctx.restore();
+}
+
+function drawMageRuneCircle(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  cx: number,
+  bottomY: number,
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(p.animTime * 3.8);
+  const rx = 21 + pulse * 1.5;
+  const ry = 8.2 + pulse * 0.6;
+  const cy = bottomY - 1.5;
+
+  ctx.save();
+  ctx.strokeStyle = '#a855f7';
+  ctx.globalAlpha = 0.34 + pulse * 0.16;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  } else {
+    ctx.arc(cx, cy, ry, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = '#38bdf8';
+  ctx.globalAlpha = 0.42 + pulse * 0.18;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(cx, cy, rx * 0.72, ry * 0.72, 0, 0, Math.PI * 2);
+  } else {
+    ctx.arc(cx, cy, ry * 0.72, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+
+  // Slowly orbiting arcane glyph dots along circle rim
+  ctx.fillStyle = '#e0f2fe';
+  for (let i = 0; i < 6; i += 1) {
+    const a = p.animTime * 1.6 + (i * Math.PI) / 3;
+    const gx = cx + Math.cos(a) * rx * 0.86;
+    const gy = cy + Math.sin(a) * ry * 0.86;
+    ctx.globalAlpha = 0.5 + 0.4 * Math.sin(p.animTime * 5 + i);
+    ctx.beginPath();
+    ctx.arc(gx, gy, 1.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawClassBackAccents(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  runBob: number,
+  speedRatio: number,
+  dashing: boolean,
+): void {
+  if (p.characterId === 'ninja') {
+    ctx.save();
+    // Subtle swirling dark-indigo shadow wisps trailing behind shinobi
+    const wispWave = Math.sin(p.animTime * 6.4);
+    for (let i = 0; i < 3; i += 1) {
+      const t = (p.animTime * 1.6 + i * 0.34) % 1;
+      const wx = -12 - t * (16 + speedRatio * 10);
+      const wy = -8 - i * 7.5 + runBob * 0.4 + Math.sin(t * Math.PI * 2 + i) * 3.5;
+      ctx.globalAlpha = Math.sin(t * Math.PI) * 0.42;
+      ctx.fillStyle = i % 2 === 0 ? '#1e1b4b' : '#4338ca';
+      ctx.beginPath();
+      ctx.arc(wx, wy, 4.2 - t * 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 0.35;
+    ctx.strokeStyle = '#6366f1';
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-11, -14 + runBob);
+    ctx.quadraticCurveTo(-22, -20 + wispWave * 4, -27, -11 - wispWave * 3);
+    ctx.stroke();
+
+    // Crossed mini katana / kunai hilt strapped diagonally behind shoulder
+    ctx.globalAlpha = 1;
+    // Primary katana sheath peeking upward behind left shoulder
+    ctx.save();
+    ctx.translate(-9.5, -24.5 + runBob * 0.7);
+    ctx.rotate(-0.68);
+    // Scabbard
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 0.7;
+    ctx.fillRect(-1.5, -2, 3.0, 26);
+    // Gold tsuba guard
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(-3.8, -3.5, 7.6, 2.0);
+    // Wrapped crimson hilt
+    ctx.fillStyle = '#e11d48';
+    ctx.fillRect(-1.7, -12.5, 3.4, 9.2);
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(-1.7, -10.5);
+    ctx.lineTo(1.7, -8.5);
+    ctx.moveTo(-1.7, -7.5);
+    ctx.lineTo(1.7, -5.5);
+    ctx.stroke();
+    // Gold pommel cap
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(-2.0, -13.6, 4.0, 1.5);
+    ctx.restore();
+
+    // Secondary mini kunai crossing opposite shoulder
+    ctx.save();
+    ctx.translate(6.5, -24.5 + runBob * 0.7);
+    ctx.rotate(0.72);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(-1.1, -1.5, 2.2, 12);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(-1.2, -7.5, 2.4, 6.2);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.arc(0, -9.2, 1.9, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.restore();
+  } else if (p.characterId === 'mage') {
+    // Flowing royal-violet arcane cape billowing behind
+    const airLift = !p.grounded ? Math.max(-5, Math.min(6, p.vy * 0.014)) : 0;
+    const freq = dashing ? 20 : 8 + speedRatio * 5;
+    const w1 = Math.sin(p.animTime * freq) * (2.6 + speedRatio * 2.0);
+    const w2 = Math.cos(p.animTime * freq * 0.85 + 0.8) * (2.4 + speedRatio * 1.8);
+    const tailLen = dashing ? 32 : 24 + speedRatio * 6;
+
+    ctx.save();
+    const capeGrad = ctx.createLinearGradient(-4, -22 + runBob, -tailLen, 0 + airLift);
+    capeGrad.addColorStop(0, '#4c1d95');
+    capeGrad.addColorStop(0.55, '#6d28d9');
+    capeGrad.addColorStop(1, '#312e81');
+    ctx.fillStyle = capeGrad;
+    ctx.beginPath();
+    ctx.moveTo(-6, -23 + runBob);
+    ctx.bezierCurveTo(
+      -15,
+      -20 + runBob + w1 * 0.4,
+      -tailLen + 2,
+      -12 + runBob + w2 * 0.7,
+      -tailLen,
+      -1 + airLift + w1,
+    );
+    ctx.quadraticCurveTo(-tailLen * 0.62, 2 + w2 * 0.5, -13, -1 + runBob * 0.2);
+    ctx.lineTo(-5, -2.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner starry cyan lining glimpse along lower hem
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-tailLen + 1.5, -1.5 + airLift + w1);
+    ctx.quadraticCurveTo(-tailLen * 0.62, 1.4 + w2 * 0.5, -13, -1.5 + runBob * 0.2);
+    ctx.stroke();
+
+    // Gold embroidered stars along cape back
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(-16.5, -9.5 + runBob * 0.5 + w1 * 0.35, 1.1, 0, Math.PI * 2);
+    ctx.arc(-21.5, -4.5 + airLift * 0.5 + w2 * 0.5, 0.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Festive snowy white fur cape collar edge
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.94)';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-11.5, -20.5 + runBob);
+    ctx.quadraticCurveTo(-5, -18 + runBob, 2, -20 + runBob);
+    ctx.stroke();
+    ctx.restore();
+  } else if (p.characterId === 'engineer') {
+    // Rotating brass cogwheel backpack with rising tiny steam puffs
+    const packX = -15.8;
+    const packY = -19.5 + runBob * 0.7;
+    const pulse = 0.65 + 0.35 * Math.sin(p.animTime * 6.5);
+    const spin = p.animTime * (dashing ? 8.5 : 2.6 + speedRatio * 2.2);
+
+    ctx.save();
+    // Rising animated steam puffs above exhaust pipe
+    for (let i = 0; i < 3; i += 1) {
+      const t = (p.animTime * 1.45 + i * 0.33) % 1;
+      const sx = packX + 2.4 - t * 5.2 + Math.sin(t * 7 + i) * 1.2;
+      const sy = packY - 4.5 - t * 13.5;
+      const sr = 1.5 + t * 2.4;
+      ctx.globalAlpha = (1 - t) * 0.62;
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Miniature brass exhaust pipe
+    ctx.fillStyle = '#b45309';
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 0.8;
+    ctx.fillRect(packX + 0.9, packY - 5.2, 3.2, 5.5);
+    ctx.strokeRect(packX + 0.9, packY - 5.2, 3.2, 5.5);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(packX + 0.4, packY - 5.8, 4.2, 1.4);
+
+    // Steel/copper tech housing
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 0.9;
+    ctx.fillRect(packX, packY, 6.2, 12.2);
+    ctx.strokeRect(packX, packY, 6.2, 12.2);
+
+    // Glowing cyan boiler core slit
+    ctx.fillStyle = `rgba(56, 189, 248, ${pulse.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(packX + 3.1, packY + 7.6, 1.85, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.arc(packX + 2.7, packY + 7.2, 0.7, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Visible rotating 8-tooth brass cogwheel on side of backpack
+    const gx = packX + 0.4;
+    const gy = packY + 4.4;
+    ctx.save();
+    ctx.translate(gx, gy);
+    ctx.rotate(spin);
+    ctx.fillStyle = '#f59e0b';
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 0.75;
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i * Math.PI) / 4;
+      const tx = Math.cos(a) * 5.8;
+      const ty = Math.sin(a) * 5.8;
+      ctx.fillRect(tx - 1.2, ty - 1.2, 2.4, 2.4);
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#78350f';
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(-1.2, -1.2, 0.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+  }
+}
+
+function drawWizardHat(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  runBob: number,
+  speedRatio: number,
+  dashing: boolean,
+): void {
+  const sway =
+    Math.sin(p.animTime * (dashing ? 18 : 6.5)) * (2.1 + speedRatio * 2.1) + (dashing ? 3.5 : 0);
+  const baseY = -27.2 + runBob;
+
+  ctx.save();
+  ctx.translate(-0.6, baseY);
+  ctx.rotate(-0.08);
+
+  // Curved wide royal-violet wizard brim
+  ctx.fillStyle = '#4c1d95';
+  ctx.strokeStyle = '#1e1b4b';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.ellipse(0, 0.2, 16.8, 4.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Tall pointed crooked wizard cone sweeping gracefully back
+  const tipX = -10.5 - sway;
+  const tipY = -24.5;
+  const coneGrad = ctx.createLinearGradient(0, 0, tipX, tipY);
+  coneGrad.addColorStop(0, '#6d28d9');
+  coneGrad.addColorStop(0.58, '#581c87');
+  coneGrad.addColorStop(1, '#312e81');
+  ctx.fillStyle = coneGrad;
+  ctx.beginPath();
+  ctx.moveTo(-10.2, -0.5);
+  ctx.quadraticCurveTo(-5.8, -14.5, tipX, tipY);
+  ctx.quadraticCurveTo(3.2, -15.5, 9.8, -0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#2e1065';
+  ctx.lineWidth = 1.05;
+  ctx.stroke();
+
+  // Subtle gold arcane stars stamped on the wizard hat cone
+  const drawMiniStar = (sx: number, sy: number, r: number): void => {
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - r);
+    ctx.lineTo(sx + r * 0.34, sy - r * 0.34);
+    ctx.lineTo(sx + r, sy);
+    ctx.lineTo(sx + r * 0.34, sy + r * 0.34);
+    ctx.lineTo(sx, sy + r);
+    ctx.lineTo(sx - r * 0.34, sy + r * 0.34);
+    ctx.lineTo(sx - r, sy);
+    ctx.lineTo(sx - r * 0.34, sy - r * 0.34);
+    ctx.closePath();
+    ctx.fill();
+  };
+  drawMiniStar(2.2, -8.5, 2.3);
+  drawMiniStar(-4.0, -14.2, 1.7);
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath();
+  ctx.arc(-1.8, -5.8, 0.95, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Gold ribbon band right above winter fur rim
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(-9.9, -2.5);
+  ctx.quadraticCurveTo(0, -4.1, 9.6, -2.5);
+  ctx.stroke();
+
+  // Festive winter white fur rim along hat base
+  ctx.fillStyle = '#f8fafc';
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 0.7;
+  for (let i = -3; i <= 3; i += 1) {
+    const fx = i * 3.1;
+    const fy = -0.3 + Math.abs(i) * 0.28;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Glowing gold pom-pom dangling from pointed tip
+  const pomHalo = ctx.createRadialGradient(tipX, tipY + 0.8, 0.6, tipX, tipY + 0.8, 5.8);
+  pomHalo.addColorStop(0, 'rgba(254, 240, 138, 0.9)');
+  pomHalo.addColorStop(0.5, 'rgba(250, 204, 21, 0.42)');
+  pomHalo.addColorStop(1, 'rgba(250, 204, 21, 0)');
+  ctx.fillStyle = pomHalo;
+  ctx.beginPath();
+  ctx.arc(tipX, tipY + 0.8, 5.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#fde047';
+  ctx.strokeStyle = '#d97706';
+  ctx.lineWidth = 0.75;
+  ctx.beginPath();
+  ctx.arc(tipX, tipY + 0.8, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fefce8';
+  ctx.beginPath();
+  ctx.arc(tipX - 0.8, tipY, 0.95, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.restore();
 }
@@ -916,62 +1488,328 @@ function drawClassBodyAccents(
   p: PlayerRenderState,
   runBob: number,
 ): void {
-  if (p.characterId === 'mage') {
-    // Floating arcane cyan rune sparkle accent beside crown
-    const floatY = -31 + runBob + Math.sin(p.animTime * 4.8) * 2.2;
-    const floatX = -15 + Math.cos(p.animTime * 3.1) * 1.4;
+  if (p.characterId === 'ninja') {
+    // Dark shinobi face mask wrapping snug across the lower face
+    const my = -14.2 + runBob;
     ctx.save();
-    ctx.fillStyle = '#38bdf8';
+    const maskGrad = ctx.createLinearGradient(-12, my, 12, -2);
+    maskGrad.addColorStop(0, '#0f172a');
+    maskGrad.addColorStop(0.55, '#1e293b');
+    maskGrad.addColorStop(1, '#090d16');
+    ctx.fillStyle = maskGrad;
     ctx.beginPath();
-    ctx.moveTo(floatX, floatY - 3.6);
-    ctx.lineTo(floatX + 1.2, floatY - 1.1);
-    ctx.lineTo(floatX + 3.6, floatY);
-    ctx.lineTo(floatX + 1.2, floatY + 1.1);
-    ctx.lineTo(floatX, floatY + 3.6);
-    ctx.lineTo(floatX - 1.2, floatY + 1.1);
-    ctx.lineTo(floatX - 3.6, floatY);
-    ctx.lineTo(floatX - 1.2, floatY - 1.1);
+    ctx.moveTo(-12.5, my - 1.2);
+    ctx.quadraticCurveTo(0, my + 2.6, 12.6, my - 1.2);
+    ctx.bezierCurveTo(12.8, -7.8 + runBob * 0.2, 11.4, -3.4, 8.8, -2.8);
+    ctx.quadraticCurveTo(0, -1.6, -9.2, -3.0);
+    ctx.bezierCurveTo(-11.8, -3.8, -12.7, -8.2 + runBob * 0.2, -12.5, my - 1.2);
     ctx.closePath();
     ctx.fill();
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+
+    // Subtle cloth folds and crimson shinobi trim accent
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(-7.5, my + 3.2);
+    ctx.quadraticCurveTo(1, my + 5.1, 8.5, my + 2.8);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#f43f5e';
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(-10.5, my + 0.1);
+    ctx.quadraticCurveTo(0, my + 3.4, 10.6, my + 0.1);
+    ctx.stroke();
+    ctx.restore();
+  } else if (p.characterId === 'mage') {
+    // Gold star clasp on chest robe collar
+    ctx.save();
+    ctx.fillStyle = '#fde047';
+    ctx.strokeStyle = '#b45309';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.arc(2.5, -10.5 + runBob * 0.4, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Orbiting glowing sapphire arcane crystal beside the mage
+    const orbitAngle = p.animTime * 2.8;
+    const crysX = Math.cos(orbitAngle) * 18.5;
+    const crysY = -22 + runBob + Math.sin(orbitAngle * 1.5) * 4.5;
+    const halo = ctx.createRadialGradient(crysX, crysY, 0.5, crysX, crysY, 6.8);
+    halo.addColorStop(0, 'rgba(56, 189, 248, 0.82)');
+    halo.addColorStop(0.55, 'rgba(59, 130, 246, 0.32)');
+    halo.addColorStop(1, 'rgba(59, 130, 246, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(crysX, crysY, 6.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#2563eb';
+    ctx.strokeStyle = '#bae6fd';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(crysX, crysY - 5.2);
+    ctx.lineTo(crysX + 2.9, crysY);
+    ctx.lineTo(crysX, crysY + 5.2);
+    ctx.lineTo(crysX - 2.9, crysY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
 
     ctx.fillStyle = '#e0f2fe';
     ctx.beginPath();
-    ctx.arc(floatX, floatY, 1.0, 0, Math.PI * 2);
+    ctx.moveTo(crysX, crysY - 3.6);
+    ctx.lineTo(crysX + 1.4, crysY - 0.3);
+    ctx.lineTo(crysX, crysY + 1.8);
+    ctx.lineTo(crysX - 1.4, crysY - 0.3);
+    ctx.closePath();
     ctx.fill();
 
+    // Floating companion rune sparkle
     const s2x = 13.5 + Math.sin(p.animTime * 3.8 + 1.4) * 1.2;
     const s2y = -27 + runBob + Math.cos(p.animTime * 5.2) * 1.8;
     ctx.fillStyle = '#c084fc';
     ctx.beginPath();
-    ctx.arc(s2x, s2y, 1.25, 0, Math.PI * 2);
+    ctx.arc(s2x, s2y, 1.35, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+  } else if (p.characterId === 'orc') {
+    ctx.save();
+    // Heavy brass studded belt across broader orc waist
+    const beltY = -9.6 + runBob * 0.25;
+    ctx.fillStyle = '#451a03';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-14.6, beltY);
+    ctx.quadraticCurveTo(0, beltY + 2.1, 14.6, beltY);
+    ctx.lineTo(14.3, beltY + 4.8);
+    ctx.quadraticCurveTo(0, beltY + 6.9, -14.3, beltY + 4.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Brass studs along belt
+    ctx.fillStyle = '#f59e0b';
+    for (const sx of [-10.5, -5.8, 8.8, 12.2]) {
+      ctx.beginPath();
+      ctx.arc(sx, beltY + 2.8, 1.05, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Chunky central brass buckle
+    ctx.fillStyle = '#d97706';
+    ctx.strokeStyle = '#fef3c7';
+    ctx.lineWidth = 0.8;
+    ctx.fillRect(-1.5, beltY + 0.8, 7.6, 5.2);
+    ctx.strokeRect(-1.5, beltY + 0.8, 7.6, 5.2);
+
+    // Spiked dark-iron shoulder pauldrons on both flanks
+    const drawPauldron = (px: number, dir: number): void => {
+      const py = -16.5 + runBob * 0.45;
+      // Steel spikes jutting outward/upward
+      ctx.fillStyle = '#cbd5e1';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(px + dir * 1.2, py - 2.6);
+      ctx.lineTo(px + dir * 4.8, py - 7.4);
+      ctx.lineTo(px + dir * 4.6, py - 0.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(px + dir * 2.4, py + 0.2);
+      ctx.lineTo(px + dir * 7.2, py - 1.8);
+      ctx.lineTo(px + dir * 3.8, py + 3.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Dark-iron curved guard plate
+      ctx.fillStyle = '#334155';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.arc(px, py + 0.8, 4.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Brass rivet rim detail
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(px + dir * 1.2, py + 0.8, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    drawPauldron(-13.8, -1);
+    drawPauldron(12.2, 1);
+
     ctx.restore();
   } else if (p.characterId === 'engineer') {
-    // Compact copper tech pack with glowing cyan power dot on rear flank
-    const packX = -15.6;
-    const packY = -17.5 + runBob * 0.7;
-    const pulse = 0.65 + 0.35 * Math.sin(p.animTime * 6.5);
     ctx.save();
-    ctx.fillStyle = '#475569';
-    ctx.strokeStyle = '#78350f';
+    // Stitched leather toolbelt around lower waist
+    const beltY = -9.4 + runBob * 0.25;
+    ctx.fillStyle = '#78350f';
+    ctx.strokeStyle = '#451a03';
     ctx.lineWidth = 0.9;
-    ctx.fillRect(packX, packY, 5.2, 10.2);
-    ctx.strokeRect(packX, packY, 5.2, 10.2);
-
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(packX + 0.8, packY + 1, 3.6, 2);
-
-    ctx.fillStyle = `rgba(56, 189, 248, ${pulse.toFixed(3)})`;
     ctx.beginPath();
-    ctx.arc(packX + 2.6, packY + 6.4, 1.85, 0, Math.PI * 2);
+    ctx.moveTo(-12.3, beltY);
+    ctx.quadraticCurveTo(0, beltY + 1.8, 12.3, beltY);
+    ctx.lineTo(12.0, beltY + 4.2);
+    ctx.quadraticCurveTo(0, beltY + 6.0, -12.0, beltY + 4.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Small leather side utility pouch
+    ctx.fillStyle = '#92400e';
+    ctx.strokeStyle = '#451a03';
+    ctx.fillRect(-9.2, beltY + 0.4, 4.8, 5.2);
+    ctx.strokeRect(-9.2, beltY + 0.4, 4.8, 5.2);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(-7.4, beltY + 1.8, 1.3, 1.3);
+
+    // Glowing cyan wrench-core emblem centered on front chest/belt
+    const ecx = 2.6;
+    const ecy = beltY + 2.6;
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(ecx, ecy, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Mini silver wrench silhouette crossing emblem
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(ecx - 1.8, ecy + 1.8);
+    ctx.lineTo(ecx + 1.8, ecy - 1.8);
+    ctx.stroke();
+
+    // Glowing cyan core dot
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(ecx, ecy, 1.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f0f9ff';
+    ctx.beginPath();
+    ctx.arc(ecx - 0.35, ecy - 0.35, 0.55, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#e0f2fe';
-    ctx.beginPath();
-    ctx.arc(packX + 2.2, packY + 6.0, 0.7, 0, Math.PI * 2);
-    ctx.fill();
     ctx.restore();
   }
+}
+
+function drawUltimateReadyAura(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  cx: number,
+  centerY: number,
+  bottomY: number,
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(p.animTime * 6.2);
+  ctx.save();
+
+  // Gentle golden ground sparkle halo
+  ctx.strokeStyle = '#facc15';
+  ctx.globalAlpha = 0.32 + pulse * 0.28;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(cx, bottomY - 2, 22 + pulse * 2.5, 9 + pulse * 1.1, 0, 0, Math.PI * 2);
+  } else {
+    ctx.arc(cx, bottomY - 2, 18 + pulse * 2, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+
+  // Orbiting 4-point golden stars around player
+  const starCount = 4;
+  for (let i = 0; i < starCount; i += 1) {
+    const a = p.animTime * 2.9 + (i * Math.PI * 2) / starCount;
+    const sx = cx + Math.cos(a) * (22 + pulse * 2.2);
+    const sy = centerY - 2 + Math.sin(a) * 14.5;
+    const r = 3.0 + 0.8 * Math.sin(p.animTime * 8 + i * 1.5);
+    const inner = r * 0.32;
+
+    ctx.globalAlpha = 0.72 + pulse * 0.24;
+    ctx.fillStyle = i % 2 === 0 ? '#fde047' : '#facc15';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - r);
+    ctx.lineTo(sx + inner, sy - inner);
+    ctx.lineTo(sx + r, sy);
+    ctx.lineTo(sx + inner, sy + inner);
+    ctx.lineTo(sx, sy + r);
+    ctx.lineTo(sx - inner, sy + inner);
+    ctx.lineTo(sx - r, sy);
+    ctx.lineTo(sx - inner, sy - inner);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawOrcUltAura(
+  ctx: CanvasRenderingContext2D,
+  p: PlayerRenderState,
+  cx: number,
+  bottomY: number,
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(p.animTime * 16);
+  const outerRx = 35 + pulse * 7;
+  const outerRy = 16.5 + pulse * 3.5;
+
+  ctx.save();
+  // Colossal golden seismic ground ring
+  ctx.strokeStyle = '#facc15';
+  ctx.globalAlpha = 0.62 + pulse * 0.3;
+  ctx.lineWidth = 3.4;
+  ctx.beginPath();
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(cx, bottomY - 2, outerRx, outerRy, 0, 0, Math.PI * 2);
+  } else {
+    ctx.arc(cx, bottomY - 2, outerRy, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+
+  // Inner emerald shockwave ring
+  ctx.strokeStyle = '#22c55e';
+  ctx.globalAlpha = 0.58 + (1 - pulse) * 0.32;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(cx, bottomY - 2, outerRx * 0.78, outerRy * 0.78, 0, 0, Math.PI * 2);
+  } else {
+    ctx.arc(cx, bottomY - 2, outerRy * 0.78, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+
+  // Soft translucent golden-emerald base wash
+  ctx.fillStyle = '#fde047';
+  ctx.globalAlpha = 0.14 + pulse * 0.08;
+  ctx.beginPath();
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(cx, bottomY - 2, outerRx * 0.9, outerRy * 0.9, 0, 0, Math.PI * 2);
+  } else {
+    ctx.arc(cx, bottomY - 2, outerRy * 0.9, 0, Math.PI * 2);
+  }
+  ctx.fill();
+
+  // Fierce rising battle embers (gold, emerald, orange streaks)
+  for (let i = 0; i < 8; i += 1) {
+    const t = (p.animTime * 2.9 + i * 0.125) % 1;
+    const ex = cx + Math.sin(i * 2.4 + p.animTime * 6.5) * (20 + (i % 3) * 5);
+    const ey = bottomY - 4 - t * 44;
+    ctx.globalAlpha = Math.sin(t * Math.PI) * 0.92;
+    ctx.fillStyle = i % 3 === 0 ? '#fde047' : i % 3 === 1 ? '#4ade80' : '#fb923c';
+    ctx.fillRect(ex - 1.5, ey - 3.6, 3.0, 7.2);
+  }
+  ctx.restore();
 }
 
 function drawOrcRoarAura(
@@ -1844,8 +2682,16 @@ export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRende
     drawCoopGroundRing(ctx, cx, bottomY, ringColor);
   }
 
+  if (p.characterId === 'mage' && !p.downed && !p.isShadowClone) {
+    drawMageRuneCircle(ctx, p, cx, bottomY);
+  }
+
   if (p.orcRoarActive && !p.downed) {
     drawOrcRoarAura(ctx, p, cx, bottomY);
+  }
+
+  if (p.orcUltActive && !p.downed) {
+    drawOrcUltAura(ctx, p, cx, bottomY);
   }
 
   if (!p.isShadowClone) {
@@ -1854,6 +2700,9 @@ export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRende
   drawContactShadow(ctx, p, cx, bottomY);
   if ((p.weaponChargeRatio ?? 0) > 0.05 && !p.downed && !p.isShadowClone) {
     drawWeaponChargeAura(ctx, p, cx, bottomY);
+  }
+  if (p.ultimateReady && !p.downed && !p.isShadowClone) {
+    drawUltimateReadyAura(ctx, p, cx, centerY, bottomY);
   }
 
   ctx.save();
@@ -1871,21 +2720,54 @@ export function renderPlayerSprite(ctx: CanvasRenderingContext2D, p: PlayerRende
     drawDashAura(ctx, runBob);
   }
 
-  drawScarf(ctx, p, runBob, speedRatio, dashing, style);
+  if (p.characterId !== 'mage') {
+    drawScarf(ctx, p, runBob, speedRatio, dashing, style);
+  }
+  drawClassBackAccents(ctx, p, runBob, speedRatio, dashing);
   drawSlimeBody(ctx, p, runBob, dashing, style);
   drawClassBodyAccents(ctx, p, runBob);
-  drawHeadband(ctx, p, runBob, speedRatio, dashing, style);
+  if (p.characterId !== 'mage') {
+    drawHeadband(ctx, p, runBob, speedRatio, dashing, style);
+  }
   drawVisorAndEyes(ctx, p, runBob, style);
-  drawSantaHat(ctx, {
-    x: -0.5,
-    y: -27.2 + runBob,
-    width: 27,
-    height: 20,
-    tilt: -0.1,
-    droop:
-      Math.sin(p.animTime * (dashing ? 22 : 9)) * (2.2 + speedRatio * 2.4) + (dashing ? 3.5 : 0),
-    withHolly: true,
-  });
+  if (p.characterId === 'mage') {
+    drawWizardHat(ctx, p, runBob, speedRatio, dashing);
+  } else if (p.characterId === 'orc') {
+    drawSantaHat(ctx, {
+      x: 1.5,
+      y: -27.2 + runBob,
+      width: 19,
+      height: 14,
+      tilt: 0.22,
+      droop:
+        Math.sin(p.animTime * (dashing ? 22 : 9)) * (1.8 + speedRatio * 1.8) + (dashing ? 2.5 : 0),
+      withHolly: true,
+      pomScale: 0.85,
+    });
+  } else if (p.characterId === 'engineer') {
+    drawSantaHat(ctx, {
+      x: -0.8,
+      y: -27.8 + runBob,
+      width: 24,
+      height: 17,
+      tilt: -0.14,
+      droop:
+        Math.sin(p.animTime * (dashing ? 22 : 9)) * (2.0 + speedRatio * 2.1) + (dashing ? 3.0 : 0),
+      withHolly: true,
+      pomScale: 0.9,
+    });
+  } else {
+    drawSantaHat(ctx, {
+      x: -0.5,
+      y: -27.2 + runBob,
+      width: 27,
+      height: 20,
+      tilt: -0.1,
+      droop:
+        Math.sin(p.animTime * (dashing ? 22 : 9)) * (2.2 + speedRatio * 2.4) + (dashing ? 3.5 : 0),
+      withHolly: true,
+    });
+  }
   drawWeapon(ctx, p, runBob, style);
 
   ctx.restore();

@@ -48,8 +48,8 @@ function createMinimalSpyContext(): { ctx: CanvasRenderingContext2D; texts: stri
 }
 
 describe('controlsPanel', () => {
-  it('defines all 10 PC control bindings', () => {
-    expect(PC_CONTROLS_MAP).toHaveLength(10);
+  it('defines all 11 PC control bindings', () => {
+    expect(PC_CONTROLS_MAP).toHaveLength(11);
     expect(PC_CONTROLS_MAP).toEqual([
       expect.objectContaining({ action: 'Moverse', keys: 'WASD / Flechas' }),
       expect.objectContaining({ action: 'Dash / Esquivar', keys: 'Shift / Espacio / L' }),
@@ -61,6 +61,7 @@ describe('controlsPanel', () => {
       expect.objectContaining({ action: 'Cambiar Arma', keys: 'Q / Tab / 1–4' }),
       expect.objectContaining({ action: 'Pausa / Menú', keys: 'P / Esc' }),
       expect.objectContaining({ action: 'Silenciar Audio', keys: 'M' }),
+      expect.objectContaining({ action: 'Definitiva', keys: 'R', accent: '#facc15' }),
     ]);
   });
 
@@ -88,7 +89,7 @@ describe('controlsPanel', () => {
     }
   });
 
-  it('renders heading, all 10 bindings, tip, and back button without using roundRect or measureText', () => {
+  it('renders heading, all 11 bindings, tip, and back button without using roundRect or measureText', () => {
     const { ctx, texts } = createMinimalSpyContext();
     renderControlsPanel(ctx, 960, 540, false, 0);
 

@@ -108,6 +108,10 @@ const ALL_KINDS: EnemyKind[] = [
   'charger',
   'boss',
   'grinch_boss',
+  'mech_boss',
+  'frost_boss',
+  'magma_boss',
+  'void_boss',
   'orbiter',
   'bulwark',
   'bomber',
@@ -764,5 +768,278 @@ describe('Grinch Boss', () => {
     flashGrinch.takeDamage(1, 0, 0);
     const spy = createSpyCanvasContext();
     expect(() => flashGrinch.render(spy.ctx)).not.toThrow();
+  });
+});
+
+describe('Wave 2 Unique Bosses', () => {
+  it('constructs mech, frost, magma, and void bosses with expected dimensions, stomp immunity, knockback resist, stagger, and no Nv.X badge', () => {
+    const specs: Array<{
+      kind: EnemyKind;
+      w: number;
+      h: number;
+      stompImmune: boolean;
+    }> = [
+      { kind: 'mech_boss', w: 68, h: 68, stompImmune: true },
+      { kind: 'frost_boss', w: 64, h: 66, stompImmune: false },
+      { kind: 'magma_boss', w: 70, h: 68, stompImmune: true },
+      { kind: 'void_boss', w: 66, h: 66, stompImmune: false },
+    ];
+
+    specs.forEach((spec, idx) => {
+      const boss = new Enemy(500 + idx, spec.kind, 320, 320, 3, 4);
+      expect(boss.w).toBe(spec.w);
+      expect(boss.h).toBe(spec.h);
+      expect(boss.stompImmune).toBe(spec.stompImmune);
+
+      const scaled = computeEnemyScaledStats(spec.kind, 4);
+      expect(boss.maxHp).toBe(scaled.maxHp);
+      expect(boss.contactDamage).toBe(scaled.contactDamage);
+      expect(boss.projectileDamage).toBe(scaled.projectileDamage);
+      expect(boss.scoreValue).toBe(scaled.scoreValue);
+
+      // 0.25x knockback resist
+      boss.takeDamage(40, 200, -100);
+      expect(boss.vx).toBeCloseTo(50, 4);
+      expect(boss.vy).toBeCloseTo(-25, 4);
+
+      // 0.5x stagger duration
+      boss.applyStagger(1.0);
+      expect(boss.staggerTimer).toBeCloseTo(0.5, 4);
+
+      // Omit overhead Nv.X badge & small world-space HP bar
+      const textCalls: string[] = [];
+      const worldFillRectCalls: number[][] = [];
+      let transformDepth = 0;
+      const recorder = createSpyCanvasContext();
+      const raw = recorder.ctx as unknown as Record<string, unknown>;
+      raw.save = (): void => {
+        transformDepth += 1;
+      };
+      raw.restore = (): void => {
+        transformDepth -= 1;
+      };
+      raw.fillText = (text: string): void => {
+        textCalls.push(text);
+      };
+      raw.measureText = (text: string) => ({ width: text.length * 6 });
+      raw.fillRect = (x: number, y: number, w: number, h: number): void => {
+        if (transformDepth === 0) {
+          worldFillRectCalls.push([x, y, w, h]);
+        }
+      };
+
+      expect(() => boss.render(recorder.ctx)).not.toThrow();
+      expect(textCalls).toHaveLength(0);
+      expect(worldFillRectCalls).toHaveLength(0);
+
+      // Enraged + hurt flash render safely across biomes
+      boss.hp = Math.floor(boss.maxHp * 0.4);
+      boss.takeDamage(1, 0, 0);
+      expect(() => boss.render(createSpyCanvasContext().ctx)).not.toThrow();
+    });
+  });
+
+  it('mech_boss cycles twin mech_missile pods, jetpack slam shockwave, and radial plasma spiral (normal & enraged)', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const level = makeOpenArena(2, 28, 22);
+    const playerRect: Rect = { x: 260, y: 260, w: 24, h: 24 };
+
+    const runCycle = (enraged: boolean) => {
+      const boss = new Enemy(enraged ? 521 : 520, 'mech_boss', 520, 340, 2);
+      if (enraged) boss.hp = Math.floor(boss.maxHp * 0.4);
+      const events: ReturnType<Enemy['update']>[] = [];
+      let renderedLeap = false;
+      for (let i = 0; i < 240 && events.length < 3; i++) {
+        const out = boss.update(0.05, playerRect, level);
+        expect(Number.isFinite(boss.x)).toBe(true);
+        expect(Number.isFinite(boss.y)).toBe(true);
+        if (!renderedLeap && boss.jumpZ > 15) {
+          expect(() => boss.render(createSpyCanvasContext().ctx)).not.toThrow();
+          renderedLeap = true;
+        }
+        if (out.projectiles.length > 0 || out.landedShockwave) {
+          events.push(out);
+        }
+      }
+      expect(renderedLeap).toBe(true);
+      expect(events).toHaveLength(3);
+      return events;
+    };
+
+    const normal = runCycle(false);
+    expect(normal[0].projectiles).toHaveLength(6);
+    expect(normal[0].projectiles.every((p) => p.shape === 'mech_missile')).toBe(true);
+    expect(normal[0].projectiles.every((p) => p.color === '#f97316' || p.color === '#38bdf8')).toBe(true);
+    expect(normal[1].landedShockwave).toBe(true);
+    expect(normal[1].projectiles).toHaveLength(6);
+    expect(normal[2].projectiles).toHaveLength(8);
+    expect(normal[2].projectiles.every((p) => p.color === getEnemyBiomeTheme(2).projectile)).toBe(true);
+
+    const enraged = runCycle(true);
+    expect(enraged[0].projectiles).toHaveLength(8);
+    expect(enraged[0].projectiles.every((p) => p.shape === 'mech_missile')).toBe(true);
+    expect(enraged[1].landedShockwave).toBe(true);
+    expect(enraged[1].projectiles).toHaveLength(8);
+    expect(enraged[2].projectiles).toHaveLength(10);
+    expect(enraged[2].projectiles.every((p) => p.color === getEnemyBiomeTheme(2).projectile)).toBe(true);
+  });
+
+  it('frost_boss cycles cryo_shard fan, counter-rotating twin rings, and icy glide charge (normal & enraged)', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const level = makeOpenArena(2, 28, 22);
+    const playerRect: Rect = { x: 260, y: 260, w: 24, h: 24 };
+
+    const runCycle = (enraged: boolean) => {
+      const boss = new Enemy(enraged ? 531 : 530, 'frost_boss', 520, 340, 2);
+      if (enraged) boss.hp = Math.floor(boss.maxHp * 0.4);
+      const events: ReturnType<Enemy['update']>[] = [];
+      let maxSpeed = 0;
+      let renderedChargeWindup = false;
+      for (let i = 0; i < 240; i++) {
+        const out = boss.update(0.05, playerRect, level);
+        const speed = Math.hypot(boss.vx, boss.vy);
+        if (speed > maxSpeed) maxSpeed = speed;
+        if (events.length === 2 && !renderedChargeWindup && boss.vx === 0 && boss.vy === 0 && i > 40) {
+          expect(() => boss.render(createSpyCanvasContext().ctx)).not.toThrow();
+          renderedChargeWindup = true;
+        }
+        if (out.projectiles.length > 0 || out.landedShockwave) {
+          events.push(out);
+          if (events.length === 3) break;
+        }
+      }
+      return { events, maxSpeed, renderedChargeWindup };
+    };
+
+    const normal = runCycle(false);
+    expect(normal.events[0].projectiles).toHaveLength(5);
+    expect(normal.events[0].projectiles.every((p) => p.shape === 'cryo_shard')).toBe(true);
+    expect(normal.events[0].projectiles.every((p) => p.color === '#38bdf8' || p.color === '#bae6fd')).toBe(true);
+    expect(normal.events[1].projectiles).toHaveLength(16);
+    expect(normal.events[1].projectiles.filter((p) => p.shape === 'cryo_shard')).toHaveLength(8);
+    expect(normal.events[1].projectiles.filter((p) => p.shape === 'orb')).toHaveLength(8);
+    expect(normal.renderedChargeWindup).toBe(true);
+    expect(normal.maxSpeed).toBeCloseTo(300, 1);
+
+    const enraged = runCycle(true);
+    expect(enraged.events[0].projectiles).toHaveLength(7);
+    expect(enraged.events[0].projectiles.every((p) => p.shape === 'cryo_shard')).toBe(true);
+    expect(enraged.events[1].projectiles).toHaveLength(16);
+    expect(enraged.maxSpeed).toBeCloseTo(360, 1);
+  });
+
+  it('magma_boss cycles heavy fireballs, bull-charge shockwave (end & wall hit), and lava ring (normal & enraged)', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const level = makeOpenArena(3, 32, 26);
+    const playerRect: Rect = { x: 260, y: 260, w: 24, h: 24 };
+
+    const runCycle = (enraged: boolean) => {
+      const boss = new Enemy(enraged ? 541 : 540, 'magma_boss', 640, 420, 3);
+      if (enraged) boss.hp = Math.floor(boss.maxHp * 0.4);
+      const events: ReturnType<Enemy['update']>[] = [];
+      let maxSpeed = 0;
+      let renderedChargeWindup = false;
+      for (let i = 0; i < 240 && events.length < 3; i++) {
+        const out = boss.update(0.05, playerRect, level);
+        const speed = Math.hypot(boss.vx, boss.vy);
+        if (speed > maxSpeed) maxSpeed = speed;
+        if (events.length === 1 && !renderedChargeWindup && boss.vx === 0 && boss.vy === 0) {
+          expect(() => boss.render(createSpyCanvasContext().ctx)).not.toThrow();
+          renderedChargeWindup = true;
+        }
+        if (out.projectiles.length > 0 || out.landedShockwave) {
+          events.push(out);
+        }
+      }
+      expect(events).toHaveLength(3);
+      return { events, maxSpeed, renderedChargeWindup };
+    };
+
+    const normal = runCycle(false);
+    expect(normal.events[0].projectiles).toHaveLength(3);
+    expect(normal.events[0].projectiles.every((p) => p.color === '#f97316' && p.radius === 9)).toBe(true);
+    expect(normal.renderedChargeWindup).toBe(true);
+    expect(normal.maxSpeed).toBeCloseTo(295, 1);
+    expect(normal.events[1].landedShockwave).toBe(true);
+    expect(normal.events[2].projectiles).toHaveLength(8);
+    expect(
+      normal.events[2].projectiles.every(
+        (p) => p.color === '#fb923c' || p.color === getEnemyBiomeTheme(3).projectile,
+      ),
+    ).toBe(true);
+
+    const enraged = runCycle(true);
+    expect(enraged.events[0].projectiles).toHaveLength(5);
+    expect(enraged.events[0].projectiles.every((p) => p.color === '#f97316' && p.radius === 10)).toBe(true);
+    expect(enraged.maxSpeed).toBeCloseTo(355, 1);
+    expect(enraged.events[1].landedShockwave).toBe(true);
+    expect(enraged.events[2].projectiles).toHaveLength(12);
+
+    // Wall-hit bull-charge shockwave in tight arena
+    const tightLevel = makeOpenArena(3, 12, 10);
+    const wallBoss = new Enemy(542, 'magma_boss', 180, 180, 3);
+    const nearWallPlayer: Rect = { x: 80, y: 168, w: 24, h: 24 };
+    const wallEvents: ReturnType<Enemy['update']>[] = [];
+    for (let i = 0; i < 160 && wallEvents.length < 2; i++) {
+      const out = wallBoss.update(0.05, nearWallPlayer, tightLevel);
+      if (out.projectiles.length > 0 || out.landedShockwave) {
+        wallEvents.push(out);
+      }
+    }
+    expect(wallEvents).toHaveLength(2);
+    expect(wallEvents[1].landedShockwave).toBe(true);
+    expect(wallBoss.vx).toBe(0);
+    expect(wallBoss.vy).toBe(0);
+  });
+
+  it('void_boss blinks to walkable tile with arrival ring, fires cosmic spiral, and singularity cross-barrage (normal & enraged)', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const level = makeOpenArena(3, 28, 22);
+    const playerRect: Rect = { x: 280, y: 280, w: 24, h: 24 };
+    const playerCx = playerRect.x + playerRect.w * 0.5;
+    const playerCy = playerRect.y + playerRect.h * 0.5;
+
+    const runCycle = (enraged: boolean) => {
+      const boss = new Enemy(enraged ? 551 : 550, 'void_boss', 760, 560, 3);
+      if (enraged) boss.hp = Math.floor(boss.maxHp * 0.4);
+      const events: ReturnType<Enemy['update']>[] = [];
+      let blinkedValid = false;
+      for (let i = 0; i < 240 && events.length < 3; i++) {
+        const prevX = boss.centerX;
+        const prevY = boss.centerY;
+        const out = boss.update(0.05, playerRect, level);
+        const jumpDist = Math.hypot(boss.centerX - prevX, boss.centerY - prevY);
+        if (jumpDist > 80 && !blinkedValid) {
+          const distFromPlayer = Math.hypot(boss.centerX - playerCx, boss.centerY - playerCy);
+          expect(distFromPlayer).toBeGreaterThanOrEqual(80);
+          expect(distFromPlayer).toBeLessThanOrEqual(240);
+          const col = Math.floor(boss.centerX / level.tileSize);
+          const row = Math.floor(boss.centerY / level.tileSize);
+          expect(level.tiles[row][col]).not.toBe('wall');
+          blinkedValid = true;
+        }
+        if (out.projectiles.length > 0 || out.landedShockwave) {
+          events.push(out);
+        }
+      }
+      expect(blinkedValid).toBe(true);
+      expect(events).toHaveLength(3);
+      return events;
+    };
+
+    const normal = runCycle(false);
+    expect(normal[0].projectiles).toHaveLength(6);
+    expect(
+      normal[0].projectiles.every(
+        (p) => p.color === '#c084fc' || p.color === getEnemyBiomeTheme(3).projectile,
+      ),
+    ).toBe(true);
+    expect(normal[1].projectiles).toHaveLength(8);
+    expect(normal[2].projectiles).toHaveLength(8);
+
+    const enraged = runCycle(true);
+    expect(enraged[0].projectiles).toHaveLength(8);
+    expect(enraged[1].projectiles).toHaveLength(10);
+    expect(enraged[2].projectiles).toHaveLength(16);
   });
 });

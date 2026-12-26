@@ -4,11 +4,14 @@ import { circleIntersectsArc, normalize, segmentIntersectsCircle } from '../../e
 import { moveAndCollideTopDown, resolveSoftSeparation } from '../../engine/physics';
 import { Enemy } from '../../entities/enemy';
 import { Player } from '../../entities/player';
+import { Game } from '../game';
 import { LEVELS, parseLevel } from '../../levels/levels';
 import {
+  BOSS_ROTATION,
   RED_BOSS_ORB_CHANCE_BOSS_ARENA,
   RED_BOSS_ORB_CHANCE_NORMAL,
   generateEndlessWaves,
+  getBossKindForArena,
   isBossArena,
   pickRedOrbBossKind,
   rollRedBossOrbSpawn,
@@ -21,7 +24,11 @@ import {
 import { getArenaEnemyLevelRange, rollEnemyLevelForArena } from '../../systems/scaling';
 import { createDefaultStats } from '../../entities/player';
 import { PlayerBuild, RELIC_CATALOG, RELIC_ORDER } from '../../systems/stats';
-import { CHARACTER_CATALOG, CHARACTER_ORDER } from '../../systems/characters';
+import {
+  CHARACTER_CATALOG,
+  CHARACTER_ORDER,
+  ULTIMATE_MAX_CHARGE,
+} from '../../systems/characters';
 import { MAGIC_CHARGE_DURATION } from '../../systems/magic';
 
 function createMockInput(
@@ -599,12 +606,35 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
     expect(rollRedBossOrbSpawn(3, () => RED_BOSS_ORB_CHANCE_BOSS_ARENA - 0.01)).toBe(true);
     expect(rollRedBossOrbSpawn(3, () => RED_BOSS_ORB_CHANCE_BOSS_ARENA + 0.01)).toBe(false);
 
-    // Boss kind selection
-    expect(pickRedOrbBossKind(1)).toBe('boss');
-    expect(pickRedOrbBossKind(2)).toBe('grinch_boss');
-    expect(pickRedOrbBossKind(3)).toBe('boss');
-    expect(pickRedOrbBossKind(4)).toBe('grinch_boss');
-    expect(pickRedOrbBossKind(6)).toBe('boss');
+    // Boss kind selection (Red Orb rotation)
+    expect(pickRedOrbBossKind(1)).toBe('mech_boss');
+    expect(pickRedOrbBossKind(2)).toBe('frost_boss');
+    expect(pickRedOrbBossKind(3)).toBe('magma_boss');
+    expect(pickRedOrbBossKind(4)).toBe('void_boss');
+    expect(pickRedOrbBossKind(5)).toBe('boss');
+    expect(pickRedOrbBossKind(6)).toBe('grinch_boss');
+  });
+
+  it('rotates all 6 bosses across arenas 3, 6, 9, 12, 15, and 18', () => {
+    const arenas = [3, 6, 9, 12, 15, 18];
+    const expected: readonly string[] = [
+      'grinch_boss',
+      'mech_boss',
+      'frost_boss',
+      'magma_boss',
+      'void_boss',
+      'boss',
+    ];
+    expect(BOSS_ROTATION).toEqual(expected);
+
+    for (let i = 0; i < arenas.length; i++) {
+      const arena = arenas[i];
+      const expectedBoss = expected[i];
+      expect(getBossKindForArena(arena)).toBe(expectedBoss);
+      const waves = generateEndlessWaves(arena, createSeededRng(1000 + arena));
+      const finalWave = waves[waves.length - 1];
+      expect(finalWave.spawns.some((s) => s.kind === expectedBoss)).toBe(true);
+    }
   });
 
   it('integrates procedural infinite arenas, endless waves, and relative enemy level scaling', () => {
@@ -630,9 +660,10 @@ describe('PlayerBuild + Player + Enemy Integration', () => {
       }
 
       if (arena % 3 === 0) {
+        const expectedBoss = getBossKindForArena(arena);
         const finalWave = level.waves[level.waves.length - 1];
-        expect(finalWave.spawns.some((s) => s.kind === 'grinch_boss')).toBe(true);
-        const bossLvl = rollEnemyLevelForArena(arena, 'grinch_boss');
+        expect(finalWave.spawns.some((s) => s.kind === expectedBoss)).toBe(true);
+        const bossLvl = rollEnemyLevelForArena(arena, expectedBoss);
         expect(bossLvl).toBe(range.max + 1);
       }
     }
@@ -736,5 +767,319 @@ describe('Hold-Shoot Magic & Character Class Abilities', () => {
     orc.update(0.016, createMockInput(['shoot']), level, stats);
     expect(baseline.update(0.20, createMockInput(['shoot']), level, stats).shoot).toBeNull();
     expect(orc.update(0.20, createMockInput(['shoot']), level, stats).shoot).not.toBeNull();
+  });
+});
+
+describe('Class Ultimates ([R])', () => {
+  it('charges ultimate cleanly, caps at ULTIMATE_MAX_CHARGE, returns true only on ready transition, and resets state', () => {
+    const player = new Player(100, 100);
+    expect(player.ultimateCharge).toBe(0);
+    expect(player.getUltimateChargeRatio()).toBe(0);
+    expect(player.isUltimateReady()).toBe(false);
+
+    // Invalid / non-positive amounts ignored
+    expect(player.addUltimateCharge(0)).toBe(false);
+    expect(player.addUltimateCharge(-20)).toBe(false);
+    expect(player.addUltimateCharge(Number.NaN)).toBe(false);
+    expect(player.ultimateCharge).toBe(0);
+
+    // Partial charge
+    expect(player.addUltimateCharge(60)).toBe(false);
+    expect(player.ultimateCharge).toBe(60);
+    expect(player.getUltimateChargeRatio()).toBeCloseTo(0.6, 5);
+    expect(player.isUltimateReady()).toBe(false);
+
+    // Transition to ready (capped at 100)
+    expect(player.addUltimateCharge(80)).toBe(true);
+    expect(player.ultimateCharge).toBe(ULTIMATE_MAX_CHARGE);
+    expect(player.getUltimateChargeRatio()).toBe(1);
+    expect(player.isUltimateReady()).toBe(true);
+
+    // Already ready -> returns false
+    expect(player.addUltimateCharge(25)).toBe(false);
+    expect(player.ultimateCharge).toBe(ULTIMATE_MAX_CHARGE);
+
+    // Reset clears charge and orc ult timer
+    player.orcUltBuffTimer = 5;
+    player.resetUltimateState();
+    expect(player.ultimateCharge).toBe(0);
+    expect(player.isUltimateReady()).toBe(false);
+    expect(player.isOrcUltActive()).toBe(false);
+  });
+
+  it('emits ultimate for all 4 classes on ultimate press, resets charge to 0, and applies Ninja/Orc buffs', () => {
+    const level = parseLevel(LEVELS[0]);
+    const stats = { ...createDefaultStats(), energyRegen: 0 };
+
+    for (const characterId of CHARACTER_ORDER) {
+      const meta = CHARACTER_CATALOG[characterId];
+      const player = new Player(level.playerSpawn.x, level.playerSpawn.y);
+      player.characterId = characterId;
+
+      // Blocked before full charge
+      player.addUltimateCharge(ULTIMATE_MAX_CHARGE - 1);
+      const blocked = player.update(0.016, createMockInput(['ultimate']), level, stats);
+      expect(blocked.ultimate).toBeNull();
+      expect(player.ultimateCharge).toBe(ULTIMATE_MAX_CHARGE - 1);
+
+      // Fires at full charge
+      player.addUltimateCharge(1);
+      const out = player.update(0.016, createMockInput(['ultimate']), level, stats);
+      expect(out.ultimate).not.toBeNull();
+      expect(out.ultimate?.characterId).toBe(characterId);
+      expect(out.ultimate?.ultimateId).toBe(meta.ultimate.id);
+      expect(player.ultimateCharge).toBe(0);
+      expect(player.isUltimateReady()).toBe(false);
+
+      if (characterId === 'ninja') {
+        expect(player.invulnTimer).toBeGreaterThanOrEqual(
+          CHARACTER_CATALOG.ninja.ultimate.invulnDuration - 0.02,
+        );
+      } else if (characterId === 'orc') {
+        expect(player.isOrcUltActive()).toBe(true);
+        expect(player.orcUltBuffTimer).toBeGreaterThan(7.9);
+        expect(player.invulnTimer).toBeGreaterThanOrEqual(
+          CHARACTER_CATALOG.orc.ultimate.invulnDuration - 0.02,
+        );
+      }
+
+      // Cannot re-trigger after charge reset
+      const second = player.update(0.016, createMockInput(['ultimate']), level, stats);
+      expect(second.ultimate).toBeNull();
+    }
+  });
+
+  it('uses stronger Orc Coloso speed/cooldown buff without stacking multiplicatively with Orc Roar', () => {
+    const level = parseLevel(LEVELS[0]);
+    const stats = { ...createDefaultStats(), energyRegen: 0 };
+    const baseline = new Player(level.playerSpawn.x, level.playerSpawn.y);
+    const orc = new Player(level.playerSpawn.x, level.playerSpawn.y);
+    orc.characterId = 'orc';
+    orc.energy = 100;
+    orc.addUltimateCharge(ULTIMATE_MAX_CHARGE);
+
+    // Activate both Orc Roar and Orc Ult together
+    const out = orc.update(0.016, createMockInput(['special', 'ultimate']), level, stats);
+    expect(out.classAbility?.abilityId).toBe('orc_roar');
+    expect(out.ultimate?.ultimateId).toBe('orc_ult');
+    expect(orc.isOrcRoarActive()).toBe(true);
+    expect(orc.isOrcUltActive()).toBe(true);
+
+    for (let i = 0; i < 16; i++) {
+      baseline.update(0.016, createMockInput([], ['right']), level, stats);
+      orc.update(0.016, createMockInput([], ['right']), level, stats);
+    }
+    // Should be 1.40x, NOT 1.40 * 1.28 = 1.792x
+    expect(orc.vx).toBeCloseTo(
+      baseline.vx * CHARACTER_CATALOG.orc.ultimate.moveSpeedMult,
+      1,
+    );
+
+    // Melee cooldown should be 0.20 * 0.60 = 0.12s (ready after 0.125s)
+    baseline.update(0.016, createMockInput(['melee']), level, stats);
+    orc.update(0.016, createMockInput(['melee']), level, stats);
+    expect(baseline.update(0.125, createMockInput(['melee']), level, stats).attack).toBeNull();
+    expect(orc.update(0.125, createMockInput(['melee']), level, stats).attack).not.toBeNull();
+  });
+
+  it('executes all 4 ultimates in Game, preserves charge across arenas, syncs music themes, and renders safely on minimal mocks', () => {
+    const noop = (): void => {};
+    const grad = { addColorStop: noop };
+    const ctx = {
+      save: noop,
+      restore: noop,
+      beginPath: noop,
+      closePath: noop,
+      moveTo: noop,
+      lineTo: noop,
+      arc: noop,
+      arcTo: noop,
+      rect: noop,
+      fillRect: noop,
+      strokeRect: noop,
+      clearRect: noop,
+      fill: noop,
+      stroke: noop,
+      fillText: noop,
+      strokeText: noop,
+      measureText: (t: string) => ({ width: t.length * 7 }),
+      roundRect: noop,
+      ellipse: noop,
+      clip: noop,
+      quadraticCurveTo: noop,
+      bezierCurveTo: noop,
+      setLineDash: noop,
+      translate: noop,
+      rotate: noop,
+      scale: noop,
+      transform: noop,
+      createRadialGradient: () => grad,
+      createLinearGradient: () => grad,
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      globalAlpha: 1,
+      shadowColor: '',
+      shadowBlur: 0,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+    };
+    const canvas = {
+      width: 1280,
+      height: 720,
+      style: { cursor: 'default' },
+      getContext: () => ctx,
+    } as unknown as HTMLCanvasElement;
+
+    const game = new Game(canvas) as unknown as {
+      mode: string;
+      player: Player;
+      build: PlayerBuild;
+      enemies: Enemy[];
+      projectiles: Array<{ shape?: string; pierce: number; vx: number; vy: number; radius: number; damage: number; fromPlayer: boolean; life: number; maxLife: number; color: string; gravity: number; hitIds: Set<number>; id: number; x: number; y: number }>;
+      shadowClones: Array<{ ownerId: string; mirrorSide?: -1 | 1 }>;
+      blackHoles: Array<{ pullRadius: number; life: number }>;
+      turrets: Array<{ overcharged?: boolean; maxHp: number; fireInterval: number }>;
+      lightningBeams: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+      hurtVignetteTimer: number;
+      music: { getTheme: () => string };
+      syncMusicTheme: () => void;
+      loadArena: (n: number, resetRun?: boolean) => void;
+      executeUltimate: (
+        ev: { characterId: string; ultimateId: string; originX: number; originY: number; angle: number },
+        actor: Player,
+        actorBuild: PlayerBuild,
+        stats: ReturnType<typeof createDefaultStats>,
+      ) => void;
+      render: () => void;
+    };
+
+    const stats = createDefaultStats();
+
+    // Music theme sync across modes
+    game.mode = 'title';
+    game.syncMusicTheme();
+    expect(game.music.getTheme()).toBe('menu');
+
+    game.mode = 'upgrade';
+    game.syncMusicTheme();
+    expect(game.music.getTheme()).toBe('shop');
+
+    game.mode = 'gameover';
+    game.syncMusicTheme();
+    expect(game.music.getTheme()).toBe('gameover');
+
+    game.mode = 'playing';
+    game.enemies = [new Enemy(101, 'crawler', 400, 400)];
+    game.syncMusicTheme();
+    expect(game.music.getTheme()).toBe('combat');
+
+    game.enemies = [new Enemy(102, 'mech_boss', 450, 400)];
+    game.syncMusicTheme();
+    expect(game.music.getTheme()).toBe('boss');
+
+    // Charge preservation across arenas vs resetRun
+    game.player.addUltimateCharge(65);
+    game.loadArena(2, false);
+    expect(game.player.ultimateCharge).toBe(65);
+    game.loadArena(1, true);
+    expect(game.player.ultimateCharge).toBe(0);
+
+    // 1. Ninja Ult -> 2 mirror shadow clones + 12 piercing slash_wave projectiles
+    game.projectiles = [];
+    game.shadowClones = [];
+    game.player.characterId = 'ninja';
+    game.executeUltimate(
+      { characterId: 'ninja', ultimateId: 'ninja_ult', originX: game.player.centerX, originY: game.player.centerY, angle: 0 },
+      game.player,
+      game.build,
+      stats,
+    );
+    expect(game.shadowClones).toHaveLength(2);
+    expect(game.shadowClones.map((c) => c.mirrorSide).sort()).toEqual([-1, 1]);
+    expect(game.projectiles.filter((p) => p.shape === 'slash_wave')).toHaveLength(12);
+
+    // 2. Mage Ult -> Mega Black Hole + all 4 elemental statuses on enemy inside blast
+    game.blackHoles = [];
+    const mageTarget = new Enemy(201, 'bulwark', game.player.centerX + 80, game.player.centerY);
+    mageTarget.maxHp = 5000;
+    mageTarget.hp = 5000;
+    game.enemies = [mageTarget];
+    game.player.characterId = 'mage';
+    game.executeUltimate(
+      { characterId: 'mage', ultimateId: 'mage_ult', originX: game.player.centerX, originY: game.player.centerY, angle: 0 },
+      game.player,
+      game.build,
+      stats,
+    );
+    expect(game.blackHoles).toHaveLength(1);
+    expect(game.blackHoles[0].pullRadius).toBe(CHARACTER_CATALOG.mage.ultimate.megaPullRadius);
+    expect(game.blackHoles[0].life).toBe(CHARACTER_CATALOG.mage.ultimate.megaDuration);
+    expect(mageTarget.corroded).toBe(true);
+    expect(mageTarget.burning).toBe(true);
+    expect(mageTarget.chilled || mageTarget.frozen).toBe(true);
+
+    // 3. Orc Ult -> heals +35% HP & staggers nearby enemy
+    game.player.characterId = 'orc';
+    game.player.hp = Math.round(game.player.maxHp * 0.4);
+    const prevHp = game.player.hp;
+    const orcTarget = new Enemy(301, 'bulwark', game.player.centerX + 90, game.player.centerY);
+    orcTarget.maxHp = 5000;
+    orcTarget.hp = 5000;
+    game.enemies = [orcTarget];
+    game.executeUltimate(
+      { characterId: 'orc', ultimateId: 'orc_ult', originX: game.player.centerX, originY: game.player.centerY, angle: 0 },
+      game.player,
+      game.build,
+      stats,
+    );
+    expect(game.player.hp).toBe(prevHp + Math.round(game.player.maxHp * 0.35));
+    expect(orcTarget.hp).toBeLessThan(5000);
+
+    // 4. Engineer Ult -> 2 overcharged mega-turrets (allowed up to 3 total) + orbital EMP beams
+    game.turrets = [];
+    game.lightningBeams = [];
+    game.player.characterId = 'engineer';
+    game.enemies = [
+      new Enemy(401, 'bulwark', game.player.centerX + 100, game.player.centerY),
+      new Enemy(402, 'bulwark', game.player.centerX - 100, game.player.centerY),
+    ];
+    game.executeUltimate(
+      { characterId: 'engineer', ultimateId: 'engineer_ult', originX: game.player.centerX, originY: game.player.centerY, angle: 0 },
+      game.player,
+      game.build,
+      stats,
+    );
+    expect(game.turrets).toHaveLength(2);
+    expect(game.turrets.every((t) => t.overcharged)).toBe(true);
+    expect(game.turrets[0].fireInterval).toBe(CHARACTER_CATALOG.engineer.ultimate.turretFireInterval);
+    expect(game.lightningBeams.length).toBeGreaterThanOrEqual(4);
+
+    // Render safely with mech_missile, overcharged turrets, hurt vignette, and all 6 bosses
+    game.hurtVignetteTimer = 0.3;
+    game.projectiles.push({
+      id: 999,
+      x: game.player.centerX + 40,
+      y: game.player.centerY,
+      vx: 260,
+      vy: 0,
+      radius: 9,
+      damage: 20,
+      fromPlayer: false,
+      life: 2,
+      maxLife: 2,
+      color: '#ef4444',
+      gravity: 0,
+      pierce: 0,
+      shape: 'mech_missile',
+      hitIds: new Set(),
+    });
+    for (const bossKind of BOSS_ROTATION) {
+      game.enemies = [new Enemy(500, bossKind, game.player.centerX + 120, game.player.centerY)];
+      expect(() => game.render()).not.toThrow();
+    }
   });
 });
